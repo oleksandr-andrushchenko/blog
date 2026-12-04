@@ -175,6 +175,7 @@
             try {
               let payload = ['pinterest', 'facebook'].includes(button.dataset.platform) ? {event_id: crypto.randomUUID()} : {}
               let data
+              let claimRetries = 0
               do {
                 const response = await fetch(button.dataset.shareUrl, {
                   method: 'POST', credentials: 'include', headers: {'Content-Type': 'application/json'},
@@ -182,6 +183,13 @@
                   ...(button.dataset.platform === 'facebook' ? {signal: AbortSignal.timeout(45000)} : {})
                 })
                 data = await response.json()
+                if (response.status === 429 && data.details?.code === 'threads_claim_busy'
+                    && button.dataset.platform === 'threads' && claimRetries < 2) {
+                  claimRetries += 1
+                  await new Promise(resolve => setTimeout(resolve, 1000 * claimRetries))
+                  data = {status: 'processing'}
+                  continue
+                }
                 if (!response.ok) {
                   const error = new Error(typeof data.details === 'string' ? data.details : 'Could not share this article.')
                   error.canRetry = !preparingMedia && [401, 403, 404, 409, 413, 415, 422, 429].includes(response.status)

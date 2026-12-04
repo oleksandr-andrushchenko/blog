@@ -11,6 +11,21 @@
 {% else %}
 <p>Your deletion request has been received. The account and its contributions are being removed.</p>
 <p>Keep this private link and refresh the page to check progress.</p>
+<form id="retry-account-deletion" novalidate>
+    <input type="hidden" name="code" value="{{ deletion_code }}">
+    <button class="btn btn-outline-dark" type="submit">Retry deletion</button>
+</form>
+<script>
+    document.addEventListener("DOMContentLoaded", () => {
+        handleFormSubmit("#retry-account-deletion", {{ url('retry-account-deletion', absolute=True) | tojson }}, {
+            authRequired: false,
+            resetOnSuccess: false,
+            successMessage: "Deletion recovery requested.",
+            errorMessage: "Could not queue a retry. Automatic recovery remains active.",
+            onSuccess: result => { if (result.state === "complete") window.location.reload() }
+        })
+    })
+</script>
 {% endif %}
 <p>For connected-provider settings and information about shared files, see <a href="{{ url('account-deletion') }}">account deletion</a>.</p>
 {% endblock %}

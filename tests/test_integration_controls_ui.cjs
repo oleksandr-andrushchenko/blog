@@ -41,7 +41,7 @@ for (const provider of ['telegram', 'threads', 'linkedin', 'pinterest']) {
       runInNewContext(script, {
         document: {getElementById, createElement: () => element(), addEventListener(event, handler) {handler()}},
         window: {location: {href: 'https://example/profile'}, addEventListener(event, handler) {if (event === 'focus') onFocus = handler}},
-        URL, setTimeout, clearTimeout,
+        URL, AbortSignal, setTimeout, clearTimeout,
         fetch: async (url, options) => ({
           ok: options.method === 'DELETE' ? !failDisconnect : !failStatus,
           json: async () => url.endsWith('/boards') ? {boards: [{id: '123', name: 'Example board'}], board_id: '123'}

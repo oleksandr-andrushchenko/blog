@@ -20,26 +20,33 @@
                     </div>
 
                     <div class="d-flex flex-wrap align-items-center gap-2 mt-1">
-                        <time class="article-comment-created-at text-secondary small"
-                              datetime="{{ article_comment.created_at | iso_utc }}">
-                            <i class="bi bi-clock me-1"
-                               aria-hidden="true"></i>{{ (article_comment.created_at / 1000) | unix_to_full_date }}
-                        </time>
+                        <span class="small text-secondary"><i class="bi bi-clock me-1"
+                               aria-hidden="true"></i><time data-local-date class="article-comment-created-at text-secondary small"
+                              datetime="{{ article_comment.created_at | iso_utc }}">{{ (article_comment.created_at / 1000) | unix_to_full_date }}</time></span>
 
                         {% if article_comment.updated_at and article_comment.updated_at - article_comment.created_at > 86_400_000 %}
                             <span class="article-comment-updated-at badge rounded-pill text-bg-light fw-normal">
-                            edited {{ (article_comment.updated_at / 1000) | unix_to_full_date }}
+                            edited <time data-local-date datetime="{{ article_comment.updated_at | iso_utc }}">{{ (article_comment.updated_at / 1000) | unix_to_full_date }}</time>
                         </span>
                         {% endif %}
                     </div>
                 </div>
             </div>
 
+            {% if article_comment.reply_to_id and article %}
+                <a class="small" href="{{ article_url(article, comment=article_comment.reply_to_id) }}#comment-{{ article_comment.reply_to_id | replace('#', '-') }}">Original comment</a>
+            {% endif %}
             <div class="article-comment-text border-start border-3 ps-3 mt-3 text-body text-break">
                 {{ article_comment.text }}
             </div>
 
             {% include "fragments/comment-impressions.html" %}
+            {% if cur_user and cur_user.status == UserStatus.ACTIVE and article and check_auth(cur_user, Permission.CREATE_ARTICLE_COMMENT) %}
+                <button type="button" class="btn btn-outline-dark btn-sm mt-2"
+                        data-reply-to="{{ article_comment.id }}" data-reply-author="{{ user.name }}">
+                    <i class="bi bi-reply" aria-hidden="true"></i> Reply
+                </button>
+            {% endif %}
         </div>
     </div>
 </article>

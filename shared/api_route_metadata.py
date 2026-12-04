@@ -25,6 +25,7 @@ API_URL_ROUTES = {
     "send-direct-message": "/messages/{user_id}",
     "read-direct-messages": "/messages/{user_id}/read",
     "delete-account": "/users/{user_id}/deletion",
+    "retry-account-deletion": "/account-deletion/retry",
     "provider-data-deletion": "/auth/{provider}/data-deletion",
     "linkedin-connection": "/users/{user_id}/integrations/linkedin",
     "linkedin-callback": "/integrations/linkedin/callback",

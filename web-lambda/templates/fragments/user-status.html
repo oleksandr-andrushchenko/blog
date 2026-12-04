@@ -23,6 +23,19 @@
                         {% endfor %}
                     </div>
                 </fieldset>
+                <div id="user-ban-duration-fields" class="mb-3{% if user.status != UserStatus.BANNED %} d-none{% endif %}">
+                    <label class="form-label" for="user-ban-duration">Ban duration</label>
+                    <select class="form-select" id="user-ban-duration" name="ban_duration">
+                        {% if user.ban_until %}<option value="" selected>Keep current expiry</option>{% endif %}
+                        <option value="forever">Permanent</option>
+                        <option value="1h">1 hour</option>
+                        <option value="1d">1 day</option>
+                        <option value="1w">1 week</option>
+                    </select>
+                    {% if user.ban_until %}
+                        <p class="form-text mb-0">Current expiry <time data-ban-expiry datetime="{{ user.ban_until | iso_utc }}">{{ user.ban_until | iso_utc }}</time></p>
+                    {% endif %}
+                </div>
                 <label class="form-label" for="user-status-comment">Ban reason</label>
                 <textarea class="form-control" id="user-status-comment" name="comment" rows="3"
                           aria-describedby="user-status-help">{{ user.comment or '' }}</textarea>
@@ -37,7 +50,13 @@
       document.addEventListener("DOMContentLoaded", () => {
         const form = document.getElementById("user-status-form")
         const comment = form.elements.comment
-        const updateSelection = () => {comment.setAttribute("aria-required", String(form.elements.status.value === "banned"))}
+        const duration = form.elements.ban_duration
+        const updateSelection = () => {
+          const banning = form.elements.status.value === "banned"
+          comment.setAttribute("aria-required", String(banning))
+          duration.disabled = !banning
+          document.getElementById("user-ban-duration-fields").classList.toggle("d-none", !banning)
+        }
         form.querySelectorAll('input[name="status"]').forEach(input => input.addEventListener("change", updateSelection))
         updateSelection()
         handleFormSubmit("#user-status-form", form.action, {
@@ -48,7 +67,12 @@
                        errorMessage: "Please enter a ban reason."}]
           },
           loadingText: "Saving...",
-          prepareData: data => ({status: data.status, comment: data.status === "banned" ? data.comment : null}),
+          prepareData: data => {
+            const banning = data.status === "banned"
+            const changes = {status: data.status, comment: banning ? data.comment : null}
+            if (banning && data.ban_duration) changes.ban_duration = data.ban_duration
+            return changes
+          },
           beforeSubmit: data => {
             if (data.status === "banned" && !data.comment) {
               comment.classList.add("is-invalid")

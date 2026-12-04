@@ -3,7 +3,13 @@
 def handler(event, context):
     if not isinstance(event, dict):
         raise ValueError('Invalid background task')
+    if isinstance(event.get('Records'), list):
+        from moderation_email import run_stream_event
+        return run_stream_event(event)
     task = event.get('task')
+    if task == 'expire-user-ban':
+        from user_ban_scheduler import run_event
+        return run_event(event)
     if task == 'sync-profile':
         from profile_sync_service import run_profile_sync_event
         return run_profile_sync_event(event)

@@ -13,6 +13,8 @@ function setup(responseStatus = 200) {
     addEventListener(_event, callback) {this.change = callback}
   }))
   const comment = {name: "comment", value: "", required: false}
+  const duration = {name: "ban_duration", value: "forever"}
+  const durationFields = {classList: {toggle() {}}}
   const button = {disabled: false}
   const form = {action: "/users/example/status", listeners: {}, elements: {comment, status: {
     get value() {return radios.find(radio => radio.checked).value}
@@ -20,18 +22,19 @@ function setup(responseStatus = 200) {
   let reloads = 0
   const requests = []
   const context = {window: {location: {reload() {reloads++}}},
-    document: {getElementById: () => form, addEventListener: (_event, callback) => callback()},
+    document: {getElementById: id => id === "user-status-form" ? form : durationFields,
+      addEventListener: (_event, callback) => callback()},
     fetch: async (url, settings) => {
       requests.push({url, data: JSON.parse(settings.body)})
       return {ok: responseStatus === 200, status: responseStatus,
         json: async () => responseStatus === 200 ? "/profile" : {message: "Permission denied"}}
     }}
-  installFormSubmit(context, [{selector: "#user-status-form", form, fields: [...radios, comment]}])
+  installFormSubmit(context, [{selector: "#user-status-form", form, fields: [...radios, comment, duration]}])
   form.elements.status = {get value() {return radios.find(radio => radio.checked).value}}
   const queryAll = form.querySelectorAll
   form.querySelectorAll = selector => selector === 'input[name="status"]' ? radios : queryAll(selector)
   runInNewContext(script, context)
-  return {form, comment, button, requests, reloads: () => reloads,
+  return {form, comment, duration, button, requests, reloads: () => reloads,
     select(value) {
       radios.forEach(radio => {radio.checked = radio.value === value})
       radios[0].change()
@@ -48,8 +51,9 @@ test("banning requires a nonblank inline reason and preserves the draft", async 
   assert.equal(app.comment.focused, true)
   assert.equal(app.button.disabled, false)
   app.comment.value = " Needs moderation "
+  app.duration.value = "1w"
   await app.submit()
-  assert.deepEqual(app.requests[0].data, {status: "banned", comment: "Needs moderation"})
+  assert.deepEqual(app.requests[0].data, {status: "banned", comment: "Needs moderation", ban_duration: "1w"})
   assert.equal(app.comment.value, " Needs moderation ")
   assert.equal(app.reloads(), 1)
 })

@@ -136,8 +136,10 @@
                         {% include "fragments/user-meta.html" %}
                     {% endwith %}
 
-                    {% include "fragments/engagement-statistics.html" %}
-                    {% include "fragments/user-control.html" %}
+                    {% if not banned_session %}
+                        {% include "fragments/engagement-statistics.html" %}
+                        {% include "fragments/user-control.html" %}
+                    {% endif %}
                 </div>
             </div>
         </div>
@@ -171,9 +173,11 @@
                 </div>
             {% endif %}
 
-            <div class="profile-block {{ {"def": 12, "md": 6, "lg": 4} | col_classes }}">
-                {% include "fragments/user-tag-subscriptions.html" %}
-            </div>
+            {% if not banned_session %}
+                <div class="profile-block {{ {"def": 12, "md": 6, "lg": 4} | col_classes }}">
+                    {% include "fragments/user-tag-subscriptions.html" %}
+                </div>
+            {% endif %}
 
             <div class="profile-block {{ {"def": 12} | col_classes }} mb-4">
                 {% include "fragments/user-articles.html" %}

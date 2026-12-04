@@ -9,7 +9,7 @@
   Authorization for one action does not authorize another; a commit command does not authorize a push.
 - Questions about commands (for example, "make deploy-site-files?") request an
   explanation or validation, not execution. Do not treat them as deployment authorization.
-- When the user requests tests, run `make tests`. When the user authorizes deployment,
+- When the user authorizes deployment,
   use `make deployment` (an alias for `make deploy`) for a full deployment, or follow an
   explicitly requested target such as `make deploy`. Use scoped targets such as
   `make deploy-web-lambda`, `make deploy-api-lambda`, `make deploy-img-lambda`, or
@@ -38,14 +38,16 @@
   resulting stash commit ID, and verify success and a clean working tree before
   applying the task patch. Do not use `--all`: ignored environment files and local
   configuration must remain available. Stop dependent steps if any command fails.
-- Apply only the task patch, run the required checks, inspect the staged diff,
-  and commit only its explicit files/hunks. Keep commits focused by logical concern.
+- Apply only the task patch and inspect the staged diff after staging is authorized.
+  Follow the pre-commit testing workflow below and commit only the isolated files and hunks.
 - Deploy from that isolated state. For infrastructure-only CloudFormation updates,
   compare the starting template with production, preserve existing stack parameters
   (especially Lambda ZIP keys) and stack tags, and override only intended values.
   Review a change set before executing it; do not blindly run `make deploy-infra`
   when local `.env.prod` values could introduce unrelated updates. Preserve the
   existing template-upload bucket for templates exceeding the inline size limit.
+  Review every page of the resolved change set with `--include-property-values`.
+  Verify actual before/after properties when code changes cause dependent ARN references to be reevaluated.
 - Restore unrelated work with `git stash apply <recorded-stash-id>`, including if
   deployment fails or is blocked. Retain the stash until restoration is verified;
   resolve conflicts without discarding parallel edits. Verify original file contents
@@ -55,8 +57,8 @@
 
 ## Change scope and verification
 
-- When committing, split unrelated work into separate commits by logical concern. Include relevant tests and
-  documentation with each change.
+- When committing, split unrelated work into separate commits by logical concern. Include any relevant
+  test and documentation changes with the work they cover.
 - Keep refactors scoped to the layer being changed. Do not change controllers for template-only work when templates
   can define their own presentation data.
 - Prefer existing project functions and framework or library primitives for common behavior. Add dependencies only
@@ -65,8 +67,13 @@
   imports that are not referenced.
 - Format updated files consistently with repository conventions and any applicable `.editorconfig`; verify formatting
   before handing off work, including `git diff --check`.
-- Run `make tests` after functional changes and before handing off work. It runs pytest in the isolated
-  `docker-compose.test.yml` stack with its own DynamoDB table, rather than the development database. Functional tests
+- Add or update tests only when needed, such as when existing coverage misses a regression or an assertion
+  must reflect an intentional behavior change. Do not run tests during development or when handing changes
+  over for review.
+- Before each explicitly authorized commit, run the full repository test suite against the changes intended
+  for that commit. Run both `make tests` and `node --test tests/test_*_ui.cjs`. Commit only if both pass.
+  If the candidate changes after testing, rerun both commands before committing it.
+- `make tests` runs pytest in the isolated `docker-compose.test.yml` stack with its own DynamoDB table. Functional tests
   call the test services through `API_TEST_BASE_URL` and `WEB_TEST_BASE_URL` and use their own database connections for
   fixtures and assertions.
 - The isolated test stack mounts tracked `tests/site-config.json` over `shared/data.json` in both Lambdas
@@ -157,14 +164,14 @@
   and initialize them after dependencies are available, using `DOMContentLoaded` for dependencies loaded with `defer`.
 - Homepage article autocomplete lives in `web-lambda/templates/fragments/article-search.html`.
   Reuse the existing category context and published-only tag API; preserve returned legacy/Unicode tag
-  keys when navigating. Run `node tests/test_home_search_ui.cjs` when changing finder behavior.
+  keys when navigating. Finder behavior is covered by `tests/test_home_search_ui.cjs`.
 - Listing filter toolbars use the shared `filter-toolbar`, `filter-fields`, and `filter-controls`
   classes with borderless, unpadded containers and the same responsive collapse behavior.
 - Topic directory prefix search lives in `web-lambda/templates/fragments/topic-search.html` and uses the
   API tag fragment directly. Keep normalized prefixes, stale-request guards, and pagination replacement consistent.
-  Run `node tests/test_topic_search_ui.cjs` when changing this behavior.
+  Prefix search is covered by `tests/test_topic_search_ui.cjs`.
 - Article listing category controls load the category catalog for their options. Omit an empty
-  category on form serialization; it is not a valid slug. Run `node tests/test_article_filters_ui.cjs` for filter changes.
+  category on form serialization; it is not a valid slug. Filter behavior is covered by `tests/test_article_filters_ui.cjs`.
 - Initialize Masonry through `data-masonry-options` rather than its `data-masonry` auto-initialization; keep initial and
   dynamically appended cards covered by shared relayout behavior.
 
@@ -249,7 +256,7 @@
   secrets API-owned; do not copy credentials into the web Lambda to decide which settings to show.
 - Provider connect buttons use outline-dark while disconnected and dark when connected; reset the style
   after a successful disconnect. Connect-login-method, Add support link, and Add crypto wallet buttons
-  use outline-dark. Run `node tests/test_integration_controls_ui.cjs` when changing connection controls.
+  use outline-dark. Connection controls are covered by `tests/test_integration_controls_ui.cjs`.
 - Profile tabs share one profile save button; Telegram connections are saved separately through the API. Preserve
   hash-based tab selection and reveal invalid fields in hidden tabs before focusing them.
 
@@ -376,14 +383,22 @@
   and referrers. Erasure must conditionally remove the Page pointer without deleting a replacement.
 - Share only the article title, public preview, canonical URL, category/topic hashtags and optional
   cover. Record confirmed `facebook_publish` independently of `facebook_share_click`. Keep receipts
-  guarded and preserve remote success when local history fails. See [Facebook Page publishing](docs/facebook-page-integration.md)
-  and run `node --test tests/test_facebook_page_ui.cjs` for UI changes.
+  guarded and preserve remote success when local history fails. See [Facebook Page publishing](docs/facebook-page-integration.md).
+  The UI is covered by `tests/test_facebook_page_ui.cjs`.
 
 ## Background work, erasure, and worktrees
 
-- `background_handler.handler` dispatches profile sync, creator clicks, account deletion, and deletion recovery.
+- `background_handler.handler` dispatches profile sync, creator clicks, account deletion, moderation, and deletion recovery.
   It shares the API ZIP but has its own Lambda. API, web, worker, and infrastructure updates ship together only
   after explicit deployment authorization. Local services use bounded thread pools.
+- Banned sessions can read the public catalog, sign out, and request account deletion. Private pages, account activity,
+  and mutations remain guarded. Temporary bans store UTC millisecond deadlines and opaque schedule IDs. The expiry
+  worker verifies the current schedule, deadline, and account state before restoring access. Keep moderation emails
+  in the status transaction and dispatch them from a keys-only DynamoDB stream. Claims prevent duplicate SES sends.
+- The private erasure status page can requeue the same durable job through a JSON request. Preserve the scheduled
+  recovery rule, throttle repeated manual retries, and exclude bearer codes from request URLs and logs.
+- Comment replies keep the parent ID within the same article. Guard the parent at write time, preserve text-only
+  legacy comments, and notify eligible parent authors after persistence without duplicating the article owner email.
 - Profile saves atomically persist `PROFILE_SYNC` with profile/slug edits. Propagate identities in bounded
   checkpointed transactions; unchanged saves resume interrupted work. Keep content timestamps intact.
 - Signed creator click events include a unique `jti`. Authenticate expiry at API receipt, return 202 after
@@ -423,7 +438,7 @@
   `btn-outline-dark`, never `btn-outline-secondary`. Keep status meaning explicit in labels and icons.
   Latest/Popular sort buttons use dark for the active selection and light for inactive choices.
   Article comment submission uses a small `btn-outline-dark` button.
-  See `docs/examme-ports.md` for source commits, maintenance setup, delivery behavior, and JavaScript regression harnesses. Run those harnesses when changing their features.
+  See `docs/examme-ports.md` for source commits, maintenance setup, delivery behavior, and JavaScript regression coverage.
 - Category image normalization uses `scripts/normalize_public_images.py` through scripts-production. Review the
   dry run before `--apply`; retain host-mounted checkpoints, preserve prior shared objects, and verify variants
   before replacing references. The script does not register webhooks, invalidate caches, or delete public assets.
@@ -445,15 +460,15 @@
   canonical article URL and a bounded message; do not introduce a web proxy or restore global moderation handlers.
 - The shared image fragment accepts independent `caption` and `alt` values. Omitted captions inherit alt;
   explicit empty captions stay empty. Keep both values escaped. See `docs/promptcatalog-presentation-ports.md`.
-- Run `node tests/test_article_controls_ui.cjs` for moderation and `node tests/test_user_report_ui.cjs` for both
-  report forms, alongside shared form/notification startup harnesses and the required isolated Python suite.
+- Article moderation is covered by `tests/test_article_controls_ui.cjs`. Both report forms are covered by
+  `tests/test_user_report_ui.cjs`.
 
 - Profile actions share the wrapping `#user-controls` row. Keep user impression fragments inline
   without vertical margins, including API replacements, and the profile hero overflow visible for dropdowns.
 - User status and report dropdowns live in owning web fragments, use explicit shared-form validation,
   and retain moderator/self restrictions. Banning requires a reason; activation clears the saved reason.
   User reports use the dedicated report API, canonical profile URLs with ID fallback, and a 1,000-character
-  message budget. Run `node tests/test_user_status_ui.cjs` and `node tests/test_user_report_ui.cjs`.
+  message budget. These controls are covered by `tests/test_user_status_ui.cjs` and `tests/test_user_report_ui.cjs`.
 
 - Profile calendars must follow every activity query page, including hidden-only pages. Current article/comment
   counters cannot establish whether historical activity exists. Limit recent entries separately from calendar totals.
@@ -526,7 +541,7 @@
   `SITE_*` social URLs are independent of connections and publishing credentials.
 - Isolated Python test services load `tests/support/sitecustomize.py` before application imports. Real
   external transports must be mocked. The test network has no public egress, and the shared audit log makes
-  even caught outbound attempts fail the suite. Run `make tests` and relevant Node UI harnesses.
+  even caught outbound attempts fail the suite.
 
 - Public labels call article tags “Topics.” Keep existing `/tags` URLs, route names, field names,
   stored keys, and saved user-provided names compatible; this is presentation terminology.

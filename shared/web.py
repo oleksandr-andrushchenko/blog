@@ -145,8 +145,9 @@ async def resolve(function, request):
 
 
 class Application(Starlette):
-    def __init__(self, **kwargs):
-        super().__init__()
+    def __init__(self, *, request_policy=None, **kwargs):
+        super().__init__(**kwargs)
+        self.request_policy = request_policy
         self.router.redirect_slashes = False
         self.url_routes = []
 
@@ -172,6 +173,8 @@ class Application(Starlette):
         def register(endpoint):
             async def dispatch(request):
                 request.scope["route_name"] = name
+                if self.request_policy is not None:
+                    await self.request_policy(request, name)
                 result = await resolve(endpoint, request)
                 if isinstance(result, Response): return result
                 if status_code == 204: return Response(status_code=204)

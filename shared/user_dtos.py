@@ -82,15 +82,26 @@ class UserImpressionAction(StrEnum):
     BLOCK = "block"
 
 
+BAN_DURATIONS_MS = {'1h': 3_600_000, '1d': 86_400_000, '1w': 604_800_000, 'forever': None}
+
+
 @dataclass(slots=True)
 class UpdateUserStatusDTO(BaseDTO):
     status: UserStatus
     comment: str | None = None
+    ban_duration: str | object = UNSET
 
     def __post_init__(self):
         self.status = UserStatus(self.status)
-        if self.status == UserStatus.BANNED and not self.comment:
-            raise ValueError("Comment is required when banning a user")
+        if self.status == UserStatus.BANNED:
+            if not isinstance(self.comment, str) or not self.comment.strip():
+                raise ValueError("Comment is required when banning a user")
+            self.comment = self.comment.strip()
+        if self.ban_duration is not UNSET and (
+            self.status != UserStatus.BANNED or not isinstance(self.ban_duration, str)
+            or self.ban_duration not in BAN_DURATIONS_MS
+        ):
+            raise ValueError("Choose a ban duration of 1 hour, 1 day, 1 week, or forever")
 
 
 @dataclass(slots=True)

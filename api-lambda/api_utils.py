@@ -3,6 +3,7 @@ from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from urllib.parse import unquote, urlparse
+from uuid import uuid4
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 from app_config import (
@@ -16,6 +17,8 @@ from article_dtos import (
 from basic_dtos import ContactMessageDTO, FileDTO, ImageFileDTO, UNSET
 from category_dtos import UpdateCategoryDTO
 from email_service import send_email
+from moderation_email import deliver_local as deliver_local_moderation_email, queue_email as queue_moderation_email
+from user_ban_scheduler import arm as arm_user_ban, disarm as disarm_user_ban, expiry_key as user_ban_expiry_key
 from profile_sync_service import add_profile_sync, dispatch_profile_sync
 from engagement_service import add_statistics_update, guard_reaction, write_reaction
 from redirect_dtos import UpsertRedirectDTO
@@ -26,7 +29,9 @@ from shared_utils import (
     Category, Permission, Redirect, UserStatus, add_dynamodb_update_transact,
     add_update_category_published_count_transact, get_articles, get_dynamodb_item,
     get_categories, get_tags, logger, get_user, get_article, ArticleNotFoundError, ArticleComment,
-    get_url, get_articles_url, get_article_url, get_users_url, get_user_url,
+    get_url, get_articles_url, get_article_url, get_article_comment_url, get_users_url, get_user_url,
+    add_dynamodb_user_update_transact, add_dynamodb_put_transact, add_dynamodb_delete_transact, utc_now,
+    DynamoDBTransactionError,
     get_static_url, get_latest_articles, get_latest_users, verify_authorization,
 )
 from query_dtos import (
@@ -34,7 +39,7 @@ from query_dtos import (
 )
 from tag_subscription_dtos import TagSubscriptionDTO
 from user_dtos import (
-    UpdateUserDTO, UpdateUserImpressionDTO, UpdateUserStatusDTO,
+    BAN_DURATIONS_MS, UpdateUserDTO, UpdateUserImpressionDTO, UpdateUserStatusDTO,
     UserImpressionAction,
 )
 from validation import normalize_slug, validate_catalog_text, validate_category_slug, validate_catalog_description
@@ -837,6 +842,23 @@ def create_article_comment(article: Article, article_comment_dto: ArticleComment
         "created_at": now,
     }
 
+    parent_key = None
+    parent_author_id = None
+    if article_comment_dto.reply_to_id:
+        from app_config import get_dynamodb_table_name
+
+        parent_key = (f"POST#{article.id}", f"COMMENT#{article_comment_dto.reply_to_id}")
+        parent = get_dynamodb_item(*parent_key, consistent_read=True)
+        if not parent:
+            raise HTTPException(404, {"field": "reply_to_id", "message": "The original comment is unavailable."})
+        parent_author_id = parent["user_id"]
+        article_comment_item["reply_to_id"] = article_comment_dto.reply_to_id
+        transacts.append({"ConditionCheck": {
+            "TableName": get_dynamodb_table_name(),
+            "Key": dict(zip(("pk", "sk"), parent_key)),
+            "ConditionExpression": "attribute_exists(pk)",
+        }})
+
     add_dynamodb_put_transact(transacts, (f"POST#{article.id}", f"COMMENT#{comment_id}"), article_comment_item)
     add_dynamodb_article_update_transact(transacts, article, deltas={"comments_count": 1})
     add_activity_counter(transacts, cur_user.id, "comment.created", now)
@@ -859,21 +881,35 @@ def create_article_comment(article: Article, article_comment_dto: ArticleComment
         dynamodb_transact_write(transacts)
     except DynamoDBTransactionError as e:
         if e.is_conditional():
-            raise SlugDuplicationError(field="title")
+            if parent_key and not get_dynamodb_item(*parent_key, consistent_read=True):
+                raise HTTPException(404, {"field": "reply_to_id", "message": "The original comment is unavailable."}) from None
+            raise SlugDuplicationError(field="title") from None
         raise
 
-    context = (
-        get_article_url(req, article, absolute=True) + "#comment-" + comment_id.replace("#", "-")
-        if req is not None else {"article_id": article.id, "comment_id": comment_id}
-    )
-    logger.info("New comment added", extra={"context": context})
     comment = article_comment_from_dynamodb(article_comment_item)
-    if cur_user.id != article.owner_id:
+    if comment.reply_to_id:
+        comment_url = get_article_comment_url(req, article, comment, focus=True, absolute=True)
+    else:
+        comment_url = get_article_url(req, article, absolute=True) + '#comment-' + comment.id.replace('#', '-')
+    context = comment_url if req is not None else {'article_id': article.id, 'comment_id': comment_id}
+    logger.info("New comment added", extra={"context": context})
+    if cur_user.id != article.owner_id and article.owner_id != parent_author_id:
         safe_execute('Article comment email', _send_account_notification,
                      article_owner, 'notify_article_comments', 'New comment on your article',
                      f'{cur_user.name} commented on your article “{article.title}”.', article, req,
                      detail=comment.text,
-                     target_url=get_article_url(req, article, absolute=True) + '#comment-' + comment.id.replace('#', '-'))
+                     target_url=comment_url)
+    if parent_author_id and parent_author_id != cur_user.id:
+        def notify_parent_author():
+            parent_author = get_user(parent_author_id)
+            _send_account_notification(
+                parent_author, 'notify_article_comments', 'New reply to your comment',
+                f'{cur_user.name} replied to your comment on “{article.title}”.', article, req,
+                detail=comment.text, event_id=comment.id, actor_id=cur_user.id,
+                target_url=get_article_comment_url(req, article, comment, focus=True, absolute=True),
+            )
+
+        safe_execute('Article comment reply notification', notify_parent_author)
     return comment
 
 
@@ -1009,31 +1045,93 @@ def update_user(user: User, update_user_dto: UpdateUserDTO, cur_user: User, req)
 
 
 def update_user_status(user: User, update_user_status_dto: UpdateUserStatusDTO, cur_user: User, req) -> None:
-    # logger.debug(f"update_user_status: user: {user}, cur_user: {cur_user}")
     verify_authorization(cur_user, Permission.UPDATE_USER_STATUS)
-
     if cur_user.status == UserStatus.BANNED:
         raise UserBannedError()
-
-    changes = update_user_status_dto.get_changes()
-    if not changes:
+    if cur_user.id == user.id:
         return
-    if not "comment" in changes:
-        changes["comment"] = None
 
-    status = changes["status"]
-    changes["user_status_pk"] = f"USER#{status}"
+    previous_status = user.status
+    previous_schedule = user.ban_schedule_id
+    status = update_user_status_dto.status
+    duration = update_user_status_dto.ban_duration
+    if status == UserStatus.ACTIVE:
+        deadline, schedule_id = None, None
+    elif duration is UNSET:
+        deadline, schedule_id = user.ban_until, previous_schedule
+    elif (duration_ms := BAN_DURATIONS_MS[duration]) is None:
+        deadline, schedule_id = None, None
+    else:
+        deadline, schedule_id = utc_now() + duration_ms, uuid4().hex
+
+    new_schedule = schedule_id if schedule_id != previous_schedule else None
+    if new_schedule:
+        try:
+            arm_user_ban(new_schedule, deadline)
+        except Exception as error:
+            disarm_user_ban(new_schedule)
+            logger.warning('Could not schedule a temporary user ban')
+            raise HTTPException(503, 'Could not schedule this ban. Please try again') from error
 
     transacts = []
-
     add_dynamodb_user_update_transact(transacts, cur_user)
+    actor_guard = transacts[-1]['Update']
+    actor_guard['ConditionExpression'] += ' AND (attribute_not_exists(#actor_status) OR #actor_status = :active)'
+    actor_guard['ExpressionAttributeNames']['#actor_status'] = 'status'
+    actor_guard['ExpressionAttributeValues'][':active'] = UserStatus.ACTIVE
+    add_dynamodb_user_update_transact(transacts, user, {
+        'status': status, 'user_status_pk': f'USER#{status}',
+        'comment': update_user_status_dto.comment if status == UserStatus.BANNED else None,
+        'ban_until': deadline, 'ban_schedule_id': schedule_id,
+    })
+    guard = transacts[-1]['Update']
+    guard['ConditionExpression'] += (
+        ' AND (#new_status = :previous_status OR attribute_not_exists(#new_status))'
+        if previous_status == UserStatus.ACTIVE else ' AND #new_status = :previous_status'
+    )
+    guard['ExpressionAttributeValues'][':previous_status'] = previous_status
+    if previous_schedule:
+        guard['ConditionExpression'] += ' AND #new_ban_schedule_id = :previous_schedule'
+        guard['ExpressionAttributeValues'][':previous_schedule'] = previous_schedule
+    else:
+        guard['ConditionExpression'] += ' AND attribute_not_exists(#new_ban_schedule_id)'
+    if new_schedule:
+        add_dynamodb_put_transact(transacts, user_ban_expiry_key(new_schedule), {
+            'user_id': user.id, 'ban_until': deadline,
+        }, new_pk_only=True)
+    if previous_schedule and previous_schedule != schedule_id:
+        add_dynamodb_delete_transact(transacts, user_ban_expiry_key(previous_schedule))
+    email_key = None
+    if previous_status != status or previous_schedule != schedule_id:
+        if status == UserStatus.ACTIVE:
+            action = 'lifted'
+        elif deadline is None:
+            action = 'permanent'
+        else:
+            action = 'rescheduled' if previous_status == UserStatus.BANNED else 'temporary'
+        email_key = queue_moderation_email(
+            transacts, user.id, action,
+            reason=update_user_status_dto.comment if status == UserStatus.BANNED else None, ban_until=deadline,
+        )
+    try:
+        dynamodb_transact_write(transacts)
+    except DynamoDBTransactionError as error:
+        if not error.is_conditional():
+            raise
+        disarm_user_ban(new_schedule)
+        raise HTTPException(409, 'The user status changed. Reload and try again') from error
 
-    if cur_user.id != user.id:
-        add_dynamodb_user_update_transact(transacts, user, changes, {})
-
-    # logger.debug(transacts)
-
-    dynamodb_transact_write(transacts)
+    if previous_schedule and previous_schedule != schedule_id:
+        disarm_user_ban(previous_schedule)
+    deliver_local_moderation_email(email_key)
+    if previous_status != status or previous_schedule != schedule_id:
+        logger.info('User status changed', extra={'context': {
+            'previous_status': previous_status,
+            'status': status,
+            'ban_until': deadline,
+            'url': get_user_url(req, user, absolute=True) if req else None,
+            **({'by': get_user_url(req, cur_user, absolute=True)} if req and cur_user and cur_user.id != user.id else {}),
+        }})
 
 
 def update_article_status(article: Article, update_article_status_dto: UpdateArticleStatusDTO, cur_user: User,

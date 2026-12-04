@@ -63,7 +63,7 @@ def verify_webhook(secret):
         raise HTTPException(403, "Invalid Telegram webhook authentication")
 
 
-def telegram_call(method, *, files=None, **payload):
+def telegram_call(method, *, files=None, timeout=8, **payload):
     # urllib avoids HTTP client INFO request logs exposing bot tokens embedded in URLs.
     content_type = 'application/json'
     data = json.dumps(jsonable(payload)).encode()
@@ -84,7 +84,7 @@ def telegram_call(method, *, files=None, **payload):
         data=data, headers={"Content-Type": content_type}, method="POST",
     )
     try:
-        with urlopen(request, timeout=8) as response:
+        with urlopen(request, timeout=timeout) as response:
             result = json.load(response)
     except HTTPError as error:
         if error.code == 429:
@@ -276,9 +276,9 @@ def _start_connection(message, nonce):
                   }}]], "resize_keyboard": True, "one_time_keyboard": True})
 
 
-def _verify_posting(channel_id, telegram_user_id, bot_id):
+def _verify_posting(channel_id, telegram_user_id, bot_id, *, timeout=8):
     for member_id in (telegram_user_id, bot_id):
-        member = telegram_call("getChatMember", chat_id=channel_id, user_id=member_id)
+        member = telegram_call("getChatMember", chat_id=channel_id, user_id=member_id, timeout=timeout)
         if member.get("status") == "creator":
             continue
         if member.get("status") != "administrator" or not member.get("can_post_messages"):
@@ -371,7 +371,7 @@ def share_article(article, actor, request):
     connection = get_connection(actor, actor)
     if not connection:
         raise HTTPException(409, "Connect a Telegram channel in your profile's Integrations tab first")
-    _verify_posting(connection["channel_id"], connection["telegram_user_id"], connection["bot_id"])
+    _verify_posting(connection["channel_id"], connection["telegram_user_id"], connection["bot_id"], timeout=5)
     media = article_media(article, request)
     url = get_article_url(request, article, absolute=True)
     category = find_category(article.category) if article.category else None
@@ -393,14 +393,19 @@ def share_article(article, actor, request):
             raise HTTPException(422, "Article details are too long to share to Telegram")
         description = description.encode("utf-16-le")[:available * 2].decode("utf-16-le", errors="ignore") + "…"
         text = template.render(context, description=description)
-    if media:
-        message = _send_article_media(connection['channel_id'], media, text)
-    else:
-        message = telegram_call("sendMessage", chat_id=connection["channel_id"], text=text, parse_mode="HTML",
-                                link_preview_options={"url": url})
+    try:
+        if media:
+            message = _send_article_media(connection['channel_id'], media, text)
+        else:
+            message = telegram_call("sendMessage", chat_id=connection["channel_id"], text=text, parse_mode="HTML",
+                                    link_preview_options={"url": url}, timeout=15)
+    except HTTPException as error:
+        if error.status_code == 502:
+            return {'shared': False, 'status': 'unconfirmed', 'channel_title': connection['channel_title']}
+        raise
     message_id = message.get('message_id') if isinstance(message, dict) else None
     if isinstance(message_id, bool) or not isinstance(message_id, int) or message_id <= 0:
-        raise HTTPException(502, 'Telegram did not confirm the share; check your channel before retrying')
+        return {'shared': False, 'status': 'unconfirmed', 'channel_title': connection['channel_title']}
     result = {'shared': True, 'message_id': message_id, 'channel_title': connection['channel_title'],
               'post_url': _message_url(message, connection), 'shared_at': utc_now()}
     writes = []
@@ -434,7 +439,7 @@ def _message_url(message, connection):
 
 def _send_article_media(channel_id, media, caption):
     return telegram_call('sendPhoto', chat_id=channel_id, photo=media[0]['url'],
-                         caption=caption, parse_mode='HTML')
+                         caption=caption, parse_mode='HTML', timeout=15)
 
 
 def configure_webhook(*, apply=False):

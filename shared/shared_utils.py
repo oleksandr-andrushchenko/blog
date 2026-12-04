@@ -111,6 +111,8 @@ class User:
     has_linkedin_integration: bool = False
     support_links: list[SupportLink] = field(default_factory=list)
     has_telegram_integration: bool = False
+    ban_until: int | None = None
+    ban_schedule_id: str | None = None
     last_seen_at: int | None = None
     unread_notifications_count: int = 0
     notifications_revision: int = 0
@@ -360,6 +362,7 @@ class ArticleComment:
     created_at: int
     updated_at: int | None
     offset: str | None
+    reply_to_id: str | None = None
 
 
 @dataclass(slots=True)
@@ -694,8 +697,11 @@ def get_static_article_url(req, article: Article, **params) -> str:
     return get_url(req, "article", article_id=article.id, **params)
 
 
-def get_article_comment_url(req, article: Article, article_comment: ArticleComment, **params) -> str:
-    return get_article_url(req, article, **params)
+def get_article_comment_url(req, article: Article, article_comment: ArticleComment, *, focus=False, **params) -> str:
+    if not focus:
+        return get_article_url(req, article, **params)
+    return (get_article_url(req, article, comment=article_comment.id, **params)
+            + "#comment-" + article_comment.id.replace("#", "-"))
 
 
 def get_current_url(req) -> str:
@@ -1356,6 +1362,7 @@ def article_comment_from_dynamodb(d_item: dict[str, Any]) -> ArticleComment:
         created_at=d_item["created_at"],
         updated_at=d_item.get("updated_at"),
         offset=None,
+        reply_to_id=d_item.get("reply_to_id"),
     )
 
 
@@ -1527,7 +1534,8 @@ def get_article(article_id: str, cur_user: User = None) -> Article:
     if article is None:
         raise ArticleNotFoundError(f"Post '{article_id}' not found")
     if article.status != ArticleStatus.PUBLISHED and (
-            not cur_user or not check_authorization(cur_user, Permission.READ_NON_PUBLISHED_ARTICLE, article)):
+            not cur_user or cur_user.status != UserStatus.ACTIVE
+            or not check_authorization(cur_user, Permission.READ_NON_PUBLISHED_ARTICLE, article)):
         raise ArticleNotFoundError(f"Post '{article_id}' not found")
     return article
 
@@ -1613,6 +1621,8 @@ def user_from_dynamodb(d_item: dict[str, Any]) -> User:
         followers_count=d_item.get("followers_count", 0),
         following_count=d_item.get("following_count", 0),
         comment=d_item.get("comment"),
+        ban_until=d_item.get("ban_until"),
+        ban_schedule_id=d_item.get("ban_schedule_id"),
         article_comments_count=d_item.get("post_comments_count", 0),
         tag_subscriptions_count=d_item.get("tag_subscriptions_count", d_item.get("article_tag_subscriptions_count", 0)),
         has_telegram_integration=d_item.get("has_telegram_integration", False),

@@ -52,7 +52,7 @@ function initializeTopicSearch() {
         pagination.append(button)
       }
       const hasResults = !!grid.children.length
-      empty.textContent = prefix ? "No topics match this prefix. Try a different search" : "No topics available yet"
+      empty.textContent = prefix ? "No topics match this prefix. Try a shorter search or clear the search field." : "No topics available yet"
       empty.classList.toggle("d-none", hasResults)
       document.getElementById("topic-sort").classList.toggle("d-none", !!prefix)
       form.querySelectorAll("#topic-sort a").forEach(link => {

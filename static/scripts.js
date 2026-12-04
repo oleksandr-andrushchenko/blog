@@ -134,6 +134,7 @@ $.fn.setButtonLoading = function (loadingText = "Loading...") {
       .prop("disabled", true)
       .addClass("disabled")
       .attr("aria-busy", "true")
+      .attr("aria-disabled", "true")
       .empty()
       .append($spinner, document.createTextNode(String(loadingText)))
   })
@@ -146,12 +147,10 @@ $.fn.clearButtonLoading = function () {
 
     if (originalContent !== undefined) {
       $button.empty().append(originalContent).removeData("loading-original-content")
+      $button.prop("disabled", false)
+        .removeClass("disabled")
+        .removeAttr("aria-busy aria-disabled")
     }
-
-    $button
-      .prop("disabled", false)
-      .removeClass("disabled")
-      .removeAttr("aria-busy")
   })
 }
 
@@ -427,6 +426,12 @@ document.querySelectorAll("input[name='avatar_action']").forEach(radio => {
 
       const fragment = document.createRange().createContextualFragment(content)
       const newElements = Array.from(fragment.children)
+      if (container.id === "article-comments") {
+        const focused = document.querySelector("[data-focused-comment]")
+        if (focused && newElements.some(element => element.id === "comment-" + focused.dataset.focusedComment)) {
+          focused.remove()
+        }
+      }
       const masonry = getMasonryInstance(container)
       container.append(fragment)
 
@@ -894,6 +899,7 @@ $(function () {
 
 // Tag subscriptions
 $(document).on("click", ".btn-tag-subscription", function () {
+  if (this.disabled) return
   const button = $(this)
   const block = button.closest(".tag-subscription-block, .tag-subscription-item")
   const message = block.find(".tag-subscription-message")
@@ -902,11 +908,13 @@ $(document).on("click", ".btn-tag-subscription", function () {
   const request = subscriptionId
     ? $.ajax({
       url: formatUrl(window.CONFIG.delete_tag_subscription_url, {tag_subscription_id: subscriptionId}),
-      method: "DELETE"
+      method: "DELETE",
+      timeout: 15000
     })
     : $.ajax({
       url: window.CONFIG.create_tag_subscription_url,
       method: "POST",
+      timeout: 15000,
       contentType: "application/json",
       data: JSON.stringify({tags: JSON.parse(button.attr("data-tags"))})
     })
@@ -923,8 +931,8 @@ $(document).on("click", ".btn-tag-subscription", function () {
   })
     .fail((xhr) => {
       message.text(xhr.responseJSON?.detail?.message || "Unable to update topic subscription.");
-      button.clearButtonLoading()
     })
+    .always(() => button.clearButtonLoading())
 })
 
 
@@ -998,7 +1006,13 @@ function initializeSiteNotifications(root) {
         options.body = JSON.stringify(data)
       }
       const response = await fetch(url, options)
-      if (!response.ok) throw new Error("Please try again.")
+      if (!response.ok) {
+        if (response.status === 403 && (await response.json().catch(() => null))?.details?.account_status === "banned") {
+          closed = true
+          window.location.reload()
+        }
+        throw new Error("Please try again.")
+      }
       const result = await response.json()
       if (result.user_id !== root.dataset.userId) {
         closed = true
@@ -1169,8 +1183,14 @@ function initializeSiteNotifications(root) {
     if (event.key !== statusKey || !event.newValue) return
     try {apply(JSON.parse(event.newValue), false, false)} catch (_) {}
   }
+  const pendingReads = new Set()
   const read = async (identifier, button) => {
-    if (button) button.disabled = true
+    if (closed || pendingReads.has(identifier) || button?.disabled) return
+    pendingReads.add(identifier)
+    if (button) {
+      button.disabled = true
+      button.setAttribute("aria-busy", "true")
+    }
     try {
       const state = await request(root.dataset.readUrl.replace("notification-id", identifier), {}, true)
       apply(state)
@@ -1179,8 +1199,13 @@ function initializeSiteNotifications(root) {
         row.querySelectorAll("[data-read-notification], [data-notification-unread-badge]").forEach(item => item.remove())
       })
     } catch (_) {
-      if (button) button.disabled = false
-      toast({title: "Could not update notification", message: "Please try again.", icon: "exclamation-circle"})
+      if (!closed) toast({title: "Could not update notification", message: "Please try again.", icon: "exclamation-circle"})
+    } finally {
+      pendingReads.delete(identifier)
+      if (button) {
+        button.disabled = false
+        button.removeAttribute("aria-busy")
+      }
     }
   }
   const click = event => {
@@ -1218,7 +1243,7 @@ function initializeSiteNotifications(root) {
 
 document.addEventListener("DOMContentLoaded", () => {
   const root = document.getElementById("site-notifications")
-  if (root) initializeSiteNotifications(root)
+  if (root && window.CONFIG?.current_user?.status !== "banned") initializeSiteNotifications(root)
 })
 
 // Detail and private-list bookmark states are rendered by the server.
@@ -1444,7 +1469,7 @@ function initializeAuthActions() {
 
   const completion = document.getElementById("auth-completion")
   if (!completion) {
-    if (window.CONFIG.current_user && window.CONFIG.welcome_pending) showRegistrationWelcome()
+    if (window.CONFIG.current_user?.status !== "banned" && window.CONFIG.welcome_pending) showRegistrationWelcome()
     return
   }
   const message = document.getElementById("auth-action-message")
@@ -1486,3 +1511,48 @@ document.addEventListener("DOMContentLoaded", () => {
 
 
 document.addEventListener("DOMContentLoaded", initializeGuestEngagement)
+
+function initializeLocalDates() {
+  const selector = "time[data-local-date]"
+  const options = {month: "short", day: "2-digit"}
+  const shortDate = new Intl.DateTimeFormat(undefined, options)
+  const longDate = new Intl.DateTimeFormat(undefined, {...options, year: "numeric"})
+  const localize = element => {
+    const date = new Date(element.dateTime)
+    if (Number.isNaN(date.getTime())) return
+    const formatter = date.getFullYear() === new Date().getFullYear() ? shortDate : longDate
+    element.textContent = formatter.format(date)
+  }
+  document.querySelectorAll(selector).forEach(localize)
+  new MutationObserver(changes => {
+    for (const change of changes) {
+      for (const node of change.addedNodes) {
+        if (node.nodeType !== Node.ELEMENT_NODE) continue
+        if (node.matches(selector)) localize(node)
+        node.querySelectorAll(selector).forEach(localize)
+      }
+    }
+  }).observe(document.body, {childList: true, subtree: true})
+}
+
+document.addEventListener("DOMContentLoaded", initializeLocalDates)
+
+document.addEventListener("DOMContentLoaded", () => {
+  const expiries = Array.from(document.querySelectorAll("time[data-ban-expiry]"))
+  if (!expiries.length) return
+  const dateTime = new Intl.DateTimeFormat(undefined, {dateStyle: "medium", timeStyle: "short"})
+  const relative = new Intl.RelativeTimeFormat(undefined, {numeric: "always"})
+  const update = () => {
+    let pending = false
+    for (const element of expiries) {
+      const deadline = new Date(element.dateTime)
+      const minutes = Math.ceil((deadline.getTime() - Date.now()) / 60000)
+      if (Number.isNaN(minutes)) continue
+      const status = minutes > 0 ? relative.format(minutes, "minute") : "awaiting automatic restoration"
+      element.textContent = dateTime.format(deadline) + " (" + status + ")"
+      pending ||= minutes > 0
+    }
+    if (pending) setTimeout(update, 30000)
+  }
+  update()
+})

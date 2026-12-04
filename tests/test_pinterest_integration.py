@@ -41,7 +41,7 @@ def provider(monkeypatch):
             suffix = 'refreshed' if params['form']['grant_type'] == 'refresh_token' else 'original'
             return {'access_token': 'private-access-' + suffix, 'refresh_token': 'private-refresh-' + suffix,
                     'expires_in': 2592000, 'refresh_token_expires_in': 5184000,
-                    'scope': 'user_accounts:read boards:read pins:write'}
+                    'scope': 'user_accounts:read boards:read boards:write pins:read pins:write'}
         if path == '/user_account':
             return {'id': '12345', 'username': 'example_creator'}
         if path == '/boards':
@@ -85,7 +85,7 @@ def storage(monkeypatch, actor):
 def begin(actor):
     result, binding = service.begin_connection(actor, actor)
     query = parse_qs(urlsplit(result['connect_url']).query)
-    assert set(query['scope'][0].split(',')) == {'user_accounts:read', 'boards:read', 'pins:write'}
+    assert set(query['scope'][0].split(',')) == {'user_accounts:read', 'boards:read', 'boards:write', 'pins:read', 'pins:write'}
     return {'state': query['state'][0], 'binding': binding, 'code': 'private-single-use-code'}
 
 

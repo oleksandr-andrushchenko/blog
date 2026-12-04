@@ -127,7 +127,9 @@
                     {% endwith %}
                 </header>
 
-                {% include "fragments/article-control.html" %}
+                {% if not banned_session %}
+                    {% include "fragments/article-control.html" %}
+                {% endif %}
 
                 {{ render_article_content(article.content) | safe }}
             </article>
@@ -136,8 +138,19 @@
                 <h3 class="h5 mb-2 ">Comments ({{ article.comments_count }})</h3>
 
                 <div class="d-flex flex-column gap-4">
-                    {% include "fragments/article-comment-form.html" %}
+                    {% if not banned_session %}
+                        {% include "fragments/article-comment-form.html" %}
+                    {% endif %}
 
+                    {% if focused_comment %}
+                        <div data-focused-comment="{{ focused_comment.id | replace('#', '-') }}">
+                            {% with article_comment=focused_comment %}
+                                {% include "fragments/article-comment.html" %}
+                            {% endwith %}
+                        </div>
+                    {% elif unavailable_comment %}
+                        <p id="comment-{{ unavailable_comment }}" class="small text-secondary">This comment is unavailable.</p>
+                    {% endif %}
                     {% if comments %}
                         <div id="article-comments" class="{{ {"def": 1} | row_classes }} g-2 mb-2">
                             {% with article_comments=comments %}
@@ -174,7 +187,9 @@
 
                 {% if cur_user and cur_user.id == article.owner_id %}
                     <div class="mb-4">
-                        {% include "fragments/article-sharing.html" %}
+                        {% if not banned_session %}
+                {% include "fragments/article-sharing.html" %}
+            {% endif %}
                     </div>
                 {% endif %}
             </aside>

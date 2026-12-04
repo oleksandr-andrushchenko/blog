@@ -36,8 +36,10 @@ hosts or a tunnel when testing locally. Recreate containers after changing envir
 values. Production requires deploying the CloudFormation environment mappings and
 application code together; no new settings are applied by a code-only deployment.
 
-The app requests `user_accounts:read`, `boards:read`, and `pins:write`. Users connect
-from their own profile's Integrations tab, choose one of their public boards, and
+The app requests `user_accounts:read` to identify the connected account and
+`boards:read`, `boards:write`, `pins:read`, and `pins:write` for publishing.
+Existing users reconnect from their Integrations tab and grant the expanded scopes.
+Users choose one of their public boards and
 optionally enable profile links on their user/article pages. Visibility preferences
 use the profile Save action; board changes save immediately. Disconnecting hides
 public profile links while retaining visibility preferences and existing Pins.
@@ -45,8 +47,9 @@ public profile links while retaining visibility preferences and existing Pins.
 Only active article owners can publish their published articles. Sharing uses the
 article cover image, title, public preview, and canonical article link. The full article body is never sent.
 Articles without a public HTTPS cover image cannot be shared to Pinterest. Each new explicit share uses a UUID receipt; retries
-of the same request do not create another Pin. Unconfirmed writes keep the button
-disabled and direct the user to check their Pinterest profile.
+of the same request do not create another Pin. An explicit authentication rejection permits
+one guarded credential renewal and a repeat of that rejected request. Unconfirmed writes
+keep the button disabled and direct the user to check their Pinterest profile.
 
 Pinterest requires a business account to administer the developer app and app
 approval. Trial access creates sandbox Pins visible only to their creator. Obtain

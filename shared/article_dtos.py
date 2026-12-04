@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -200,9 +201,14 @@ class UpdateArticleImpressionDTO(BaseDTO):
 @dataclass(slots=True)
 class ArticleCommentDTO(BaseDTO):
     text: str
+    reply_to_id: str | None = None
 
     def __post_init__(self):
         _validate_comment_text(self.text)
+        if self.reply_to_id is not None and (
+                not isinstance(self.reply_to_id, str) or
+                not re.fullmatch(r"[0-9]{1,16}#[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", self.reply_to_id)):
+            raise ValueError("reply_to_id must identify an article comment")
 
 
 @dataclass(slots=True)

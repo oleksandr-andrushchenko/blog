@@ -15,6 +15,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from account_write_guards import add_account_guard
 from api_route_metadata import API_URL_ROUTES
+from publishing_credentials import CredentialRejected, RenewableCredential, authenticated_call
 from app_config import config
 from integration_profiles import public_profile
 from article_sharing import article_media, remember_article_share
@@ -66,6 +67,9 @@ def callback_url():
     return _settings()["api_base_url"].rstrip("/") + API_URL_ROUTES["pinterest-callback"]
 
 
+PUBLISH_SCOPES = ('user_accounts:read', 'boards:read', 'boards:write', 'pins:read', 'pins:write')
+
+
 def pinterest_call(path, *, method="GET", token=None, form=None, payload=None, **params):
     headers = {"Accept": "application/json"}
     if token:
@@ -88,6 +92,8 @@ def pinterest_call(path, *, method="GET", token=None, form=None, payload=None, *
         # Provider bodies can echo secrets: expose only a recovery message and status.
         if error.code == 429:
             raise HTTPException(429, "Pinterest rate limit reached. Wait before trying again") from None
+        if error.code == 401 and token:
+            raise CredentialRejected(409, "Reconnect Pinterest and allow access to your account and boards") from None
         if error.code in (401, 403):
             raise HTTPException(409, "Reconnect Pinterest and allow access to your account and boards") from None
         if error.code in (400, 404):
@@ -148,7 +154,7 @@ def connection_status(user, actor):
         return result
     connection = _read(user.id, INTEGRATION_KEY)
     connected = bool(connection and connection.get("app_id") == settings["pinterest_app_id"] and
-                     max(connection.get("expires_at", 0), connection.get("refresh_expires_at", 0)) > utc_now())
+                     set(PUBLISH_SCOPES) <= set(connection.get("scopes", [])) and max(connection.get("expires_at", 0), connection.get("refresh_expires_at", 0)) > utc_now())
     pending = _read(user.id, PENDING_KEY)
     result = {"configured": True, "connected": connected,
               "pending": bool(pending and pending["expires_at"] > utc_now()),
@@ -173,7 +179,7 @@ def begin_connection(user, actor):
     _write(writes)
     url = "https://www.pinterest.com/oauth/?" + urlencode({
         "client_id": settings["pinterest_app_id"], "redirect_uri": callback_url(),
-        "scope": "user_accounts:read,boards:read,pins:write", "response_type": "code", "state": state,
+        "scope": ",".join(PUBLISH_SCOPES), "response_type": "code", "state": state,
     })
     return {"connect_url": url, "expires_at": pending["expires_at"]}, binding
 
@@ -185,7 +191,7 @@ def _token_identity(result, actor, profile):
     if type(refresh_expires) is int:
         refresh_lifetime = refresh_expires - utc_now() // 1000
     scope = result.get('scope')
-    if not isinstance(scope, str) or not {'user_accounts:read', 'boards:read', 'pins:write'} <= set(scope.replace(',', ' ').split()):
+    if not isinstance(scope, str) or not set(PUBLISH_SCOPES) <= set(scope.replace(',', ' ').split()):
         raise HTTPException(409, 'Reconnect Pinterest and allow account, board and Pin access')
     if (not isinstance(access, str) or not access or not isinstance(refresh, str) or not refresh
             or type(lifetime) is not int or lifetime <= 0 or type(refresh_lifetime) is not int or refresh_lifetime <= 0):
@@ -194,7 +200,8 @@ def _token_identity(result, actor, profile):
                 'pinterest_user_id': str(profile['id']), 'access_token': access, 'refresh_token': refresh}
     now = utc_now()
     return {'encrypted_token': _cipher().encrypt(json.dumps(identity).encode()).decode(),
-            'expires_at': now + lifetime * 1000, 'refresh_expires_at': now + refresh_lifetime * 1000}
+            'expires_at': now + lifetime * 1000, 'refresh_expires_at': now + refresh_lifetime * 1000,
+            'scopes': sorted(set(scope.replace(',', ' ').split()))}
 
 
 def complete_connection(actor, *, state, binding, code, denied=False):
@@ -265,12 +272,17 @@ def disconnect(user, actor):
     return {'connected': False, 'pending': False}
 
 
-def _access_token(actor):
+def _access_token(actor, *, rejected_token=None, original_connection=None):
     _authorize(actor, actor)
     _settings()
     connection = _read(actor.id, INTEGRATION_KEY)
     if not connection or connection.get('app_id') != config['pinterest_app_id']:
         raise HTTPException(409, 'Connect Pinterest in your profile first')
+    if not set(PUBLISH_SCOPES) <= set(connection.get('scopes', [])):
+        raise HTTPException(409, 'Reconnect Pinterest to grant the permissions required to publish Pins')
+    if original_connection and (connection['session_hash'], connection.get('board_id')) != (
+            original_connection['session_hash'], original_connection.get('board_id')):
+        raise HTTPException(409, 'Your Pinterest connection or board changed. Reload before sharing')
     try:
         identity = json.loads(_cipher().decrypt(connection['encrypted_token'].encode()))
         if (identity['user_id'] != actor.id or identity['app_id'] != config['pinterest_app_id']
@@ -278,7 +290,8 @@ def _access_token(actor):
             raise ValueError('Connection identity mismatch')
     except (InvalidToken, KeyError, ValueError, TypeError):
         raise HTTPException(409, 'Reconnect Pinterest in your profile') from None
-    if connection['expires_at'] <= utc_now() + 300000:
+    if connection['expires_at'] <= utc_now() + 300000 or (
+            rejected_token is not None and rejected_token == identity['access_token']):
         if connection.get('refresh_expires_at', 0) <= utc_now():
             raise HTTPException(409, 'Your Pinterest connection expired. Connect again')
         tokens = pinterest_call('/oauth/token', method='POST', form={
@@ -291,7 +304,16 @@ def _access_token(actor):
         _guard(operation, connection)
         operation['ConditionExpression'] += ' AND encrypted_token = :previous'
         operation['ExpressionAttributeValues'][':previous'] = connection['encrypted_token']
+        if connection.get('board_id'):
+            operation['ConditionExpression'] += ' AND board_id = :board'
+            operation['ExpressionAttributeValues'][':board'] = connection['board_id']
+        else:
+            operation['ConditionExpression'] += ' AND attribute_not_exists(board_id)'
         add_account_guard(writes, actor.id)
+        active_guard = writes[-1]['ConditionCheck']
+        active_guard['ConditionExpression'] += ' AND (attribute_not_exists(#status) OR #status = :active)'
+        active_guard['ExpressionAttributeNames'] = {'#status': 'status'}
+        active_guard['ExpressionAttributeValues'] = {':active': 'active'}
         _write(writes)
         connection = refreshed
         identity = json.loads(_cipher().decrypt(connection['encrypted_token'].encode()))
@@ -401,8 +423,26 @@ def share_article(article, actor, request, event_id):
     active_guard['ExpressionAttributeNames'] = {'#active_status': 'status'}
     active_guard['ExpressionAttributeValues'] = {':active': 'active'}
     _write(writes)
+
+    def renew(rejected_token):
+        renewed_token, renewed_connection = _access_token(
+            actor, rejected_token=rejected_token, original_connection=connection,
+        )
+        fresh_article = get_dynamodb_item(f'POST#{article.id}', 'META', consistent_read=True)
+        fresh_actor = get_dynamodb_item(f'USER#{actor.id}', 'META', consistent_read=True)
+        fresh_connection = _read(actor.id, INTEGRATION_KEY)
+        if (not fresh_article or fresh_article.get('status') != ArticleStatus.PUBLISHED
+                or fresh_article.get('user_id') != actor.id or not fresh_actor or fresh_actor.get('deletion_id')
+                or fresh_actor.get('status', 'active') != 'active' or not fresh_connection
+                or fresh_connection.get('encrypted_token') != renewed_connection.get('encrypted_token')
+                or fresh_connection.get('session_hash') != connection['session_hash']
+                or fresh_connection.get('board_id') != connection['board_id']):
+            raise HTTPException(409, 'The article or Pinterest connection changed. Reload before sharing')
+        return renewed_token
+
     try:
-        result = pinterest_call('/pins', method='POST', token=token, payload={
+        credential = RenewableCredential(token, renew)
+        result = authenticated_call(pinterest_call, '/pins', method='POST', token=credential, payload={
             'board_id': connection['board_id'], 'title': article.title[:100],
             'description': html_to_text(article.preview or '')[:800], 'link': target,
             'media_source': {'source_type': 'image_url', 'url': media['url']},

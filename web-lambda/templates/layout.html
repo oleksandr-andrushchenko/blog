@@ -1,3 +1,4 @@
+{% set banned_session = cur_user and cur_user.status == UserStatus.BANNED %}
 {% set guest_engagement_enabled = not cur_user and request.scope.get('route_name') in ['index', 'articles', 'articles-by-slugs', 'article', 'article-by-slugs', 'tags', 'categories', 'users', 'users-by-slugs', 'user', 'user-by-slug'] %}
 {% set meta_desc = html_to_text(meta_desc or site_desc) %}
 {% set index_url = url("index") %}
@@ -22,7 +23,7 @@
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <link rel="preconnect" href="https://unpkg.com" crossorigin>
 
-    {% if google_analytics_id %}
+    {% if app_stage == "prod" and google_analytics_id %}
         <!-- Google tag (gtag.js) -->
         <script async src="https://www.googletagmanager.com/gtag/js?id={{ google_analytics_id | urlencode }}"></script>
         <script>
@@ -164,9 +165,9 @@
 
                 <ul class="navbar-nav">
                     {% if cur_user %}
-                        {% if check_auth(cur_user, Permission.CREATE_ARTICLE) %}
+                        {% if not banned_session and check_auth(cur_user, Permission.CREATE_ARTICLE) %}
                             <li class="nav-item">
-                                <a class="nav-link{% if cur_user.status == UserStatus.BANNED %} disabled{% endif %} bi bi-pencil-fill"
+                                <a class="nav-link bi bi-pencil-fill"
                                    href="{{ url("new-article") }}">
                                     New article
                                 </a>
@@ -191,38 +192,40 @@
                                 <li><a class="dropdown-item" href="{{ profile_url }}">
                                     <i class="bi bi-person me-2" aria-hidden="true"></i>Profile
                                 </a></li>
-                                <li><a class="dropdown-item" href="{{ edit_profile_url }}">
-                                    <i class="bi bi-pencil-square me-2" aria-hidden="true"></i>Edit profile
-                                </a></li>
-                                <li><a class="dropdown-item" href="{{ profile_url }}#my-articles">
-                                    <i class="bi bi-collection me-2" aria-hidden="true"></i>My articles
-                                </a></li>
-                                {% if cur_user.status == UserStatus.ACTIVE %}
-                                    <li><a class="dropdown-item" href="{{ url('bookmarks') }}">
-                                        <i class="bi bi-bookmark me-2" aria-hidden="true"></i>Bookmarks
+                                {% if not banned_session %}
+                                    <li><a class="dropdown-item" href="{{ edit_profile_url }}">
+                                        <i class="bi bi-pencil-square me-2" aria-hidden="true"></i>Edit profile
                                     </a></li>
-                                    <li><a class="dropdown-item{% if current_route in ['direct-messages', 'direct-conversation'] %} active{% endif %}" href="{{ url('direct-messages') }}"{% if current_route in ['direct-messages', 'direct-conversation'] %} aria-current="page"{% endif %}>
-                                        <i class="bi bi-chat me-2" aria-hidden="true"></i>Messages
+                                    <li><a class="dropdown-item" href="{{ profile_url }}#my-articles">
+                                        <i class="bi bi-collection me-2" aria-hidden="true"></i>My articles
                                     </a></li>
-                                {% endif %}
-                                <li>
-                                    <hr class="dropdown-divider">
-                                </li>
-                                <li><a class="dropdown-item" href="{{ edit_profile_url }}#earn">
-                                    <i class="bi bi-currency-dollar me-2" aria-hidden="true"></i>Support links
-                                </a></li>
-                                <li><a class="dropdown-item" href="{{ edit_profile_url }}#notifications">
-                                    <i class="bi bi-bell me-2" aria-hidden="true"></i>Notifications
-                                </a></li>
-                                <li><a class="dropdown-item" href="{{ edit_profile_url }}#integrations">
-                                    <i class="bi bi-plug me-2" aria-hidden="true"></i>Integrations
-                                </a></li>
-                                {% if check_auth(cur_user, Permission.UTILS) %}
-                                    <li><a class="dropdown-item{% if current_route == "utils" %} active{% endif %}"
-                                           href="{{ url("utils") }}"{% if current_route == "utils" %}
-                                           aria-current="page"{% endif %}>
-                                        <i class="bi bi-tools me-2" aria-hidden="true"></i>Utils
+                                    {% if cur_user.status == UserStatus.ACTIVE %}
+                                        <li><a class="dropdown-item" href="{{ url('bookmarks') }}">
+                                            <i class="bi bi-bookmark me-2" aria-hidden="true"></i>Bookmarks
+                                        </a></li>
+                                        <li><a class="dropdown-item{% if current_route in ['direct-messages', 'direct-conversation'] %} active{% endif %}" href="{{ url('direct-messages') }}"{% if current_route in ['direct-messages', 'direct-conversation'] %} aria-current="page"{% endif %}>
+                                            <i class="bi bi-chat me-2" aria-hidden="true"></i>Messages
+                                        </a></li>
+                                    {% endif %}
+                                    <li>
+                                        <hr class="dropdown-divider">
+                                    </li>
+                                    <li><a class="dropdown-item" href="{{ edit_profile_url }}#earn">
+                                        <i class="bi bi-currency-dollar me-2" aria-hidden="true"></i>Support links
                                     </a></li>
+                                    <li><a class="dropdown-item" href="{{ edit_profile_url }}#notifications">
+                                        <i class="bi bi-bell me-2" aria-hidden="true"></i>Notifications
+                                    </a></li>
+                                    <li><a class="dropdown-item" href="{{ edit_profile_url }}#integrations">
+                                        <i class="bi bi-plug me-2" aria-hidden="true"></i>Integrations
+                                    </a></li>
+                                    {% if check_auth(cur_user, Permission.UTILS) %}
+                                        <li><a class="dropdown-item{% if current_route == "utils" %} active{% endif %}"
+                                               href="{{ url("utils") }}"{% if current_route == "utils" %}
+                                               aria-current="page"{% endif %}>
+                                            <i class="bi bi-tools me-2" aria-hidden="true"></i>Utils
+                                        </a></li>
+                                    {% endif %}
                                 {% endif %}
                                 <li>
                                     <hr class="dropdown-divider">
@@ -256,6 +259,16 @@
 
 <main class="pb-3 {{ main_class | default("container") }}">
     {% block breadcrumbs %}{% endblock %}
+    {% if banned_session %}
+        <div class="alert alert-danger mt-3" role="status">
+            <b>Your account is banned.</b>
+            {% if cur_user.comment %}<p class="mb-1">{{ cur_user.comment }}</p>{% endif %}
+            {% if cur_user.ban_until %}
+                <p class="mb-1">Ban ends <time data-ban-expiry datetime="{{ cur_user.ban_until | iso_utc }}">{{ cur_user.ban_until | iso_utc }}</time>.</p>
+            {% endif %}
+            <a class="alert-link" href="{{ url('account-deletion') }}">Account deletion</a>
+        </div>
+    {% endif %}
 
     <!-- Cookie alert -->
     <div class="alert alert-secondary alert-dismissible fade fixed-bottom m-0" role="alert" id="cookie-alert">
@@ -360,7 +373,7 @@
       welcome_seen_url: {{ url('welcome-seen', absolute=True) | tojson }},
       welcome_pending: {{ (cur_user and cur_user.welcome_state == 'ready' and not cur_user.welcome_seen_at) | default(false) | tojson }},
 
-    current_user: {{ ({"id": cur_user.id} | tojson) if cur_user else "null" }},
+    current_user: {{ ({"id": cur_user.id, "status": cur_user.status} | tojson) if cur_user else "null" }},
     update_article_status_url: {{ url("update-article-status", article_id="{article_id}", absolute=True) | tojson }},
     update_article_impression_url: {{ url("update-article-impression", article_id="{article_id}", absolute=True) | tojson }},
     update_user_impression_url: {{ url("update-user-impression", user_id="{user_id}", absolute=True) | tojson }},

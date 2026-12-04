@@ -1,4 +1,11 @@
 <form id="article-comment-form" novalidate>
+    {% if not article_comment and cur_user %}
+        <div id="comment-reply-context" class="d-none mb-2">
+            <span class="small text-secondary" role="status"></span>
+            <button type="button" class="btn btn-light btn-sm">Cancel reply</button>
+        </div>
+        <input type="hidden" name="reply_to_id">
+    {% endif %}
     <div class="form-group">
         <label class="w-100">
             <textarea class="form-control" id="text" name="text" placeholder="Write a comment"
@@ -20,6 +27,25 @@
     const draft = commentDraftStore({{ article.id | tojson }})
     const field = document.querySelector("#article-comment-form [name=text]")
     {% if not article_comment %}
+    const replyContext = document.getElementById("comment-reply-context")
+    if (replyContext) {
+      const replyId = field.form.elements.reply_to_id
+      const replyLabel = replyContext.querySelector("[role=status]")
+      document.querySelector(".article-comments").addEventListener("click", event => {
+        const reply = event.target.closest("[data-reply-to]")
+        if (!reply) return
+        replyId.value = reply.dataset.replyTo
+        replyLabel.textContent = "Replying to " + reply.dataset.replyAuthor
+        replyContext.classList.remove("d-none")
+        field.focus()
+      })
+      replyContext.querySelector("button").addEventListener("click", () => {
+        replyId.value = ""
+        replyLabel.textContent = ""
+        replyContext.classList.add("d-none")
+        field.focus()
+      })
+    }
     draft.load().then(saved => {
       if (saved && !field.value) field.value = saved.text
     }).catch(() => {})
@@ -33,6 +59,7 @@
         return false
       },
       method: "{{ 'PATCH' if article_comment else 'POST' }}",
+      prepareData: data => data.reply_to_id ? {text: data.text, reply_to_id: data.reply_to_id} : {text: data.text},
       rules: {
         text: [{rule: "required"}, {rule: "minLength", value: 1}, {rule: "maxLength", value: 5_000}],
       },

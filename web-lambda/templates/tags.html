@@ -83,6 +83,6 @@
             {% endwith %}
         {% endif %}
     </div>
-    <p id="topic-empty"{% if tags %} class="d-none"{% endif %}>{{ 'No topics match this prefix. Try a different search' if tags_query.prefix else 'No topics available yet' }}</p>
+    <p id="topic-empty" role="status"{% if tags %} class="d-none"{% endif %}>{{ 'No topics match this prefix. Try a shorter search or clear the search field.' if tags_query.prefix else 'No topics available yet' }}</p>
     {% include "fragments/topic-search.html" %}
 {% endblock %}

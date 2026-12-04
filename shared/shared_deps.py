@@ -51,9 +51,7 @@ def _resolve_user(request: Request) -> User | None:
 
 
 def get_cur_user(request: Request) -> User:
-    user = _resolve_user(request)
-    request.state.cur_user = user
-
+    user = get_opt_cur_user(request)
     if not user:
         raise HTTPException(status_code=401)
 
@@ -61,9 +59,9 @@ def get_cur_user(request: Request) -> User:
 
 
 def get_opt_cur_user(request: Request) -> User | None:
-    user = _resolve_user(request)
-    request.state.cur_user = user
-    return user
+    if not hasattr(request.state, "cur_user"):
+        request.state.cur_user = _resolve_user(request)
+    return request.state.cur_user
 
 
 CurUserDep = Annotated[User, Depends(get_cur_user)]

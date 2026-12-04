@@ -68,7 +68,7 @@
 
     async function request(method, payload, destination = endpoint) {
       const response = await fetch(destination, {
-        method, credentials: "include", cache: "no-store",
+        method, credentials: "include", cache: "no-store", signal: AbortSignal.timeout(15000),
         headers: {"Content-Type": "application/json"}, ...(["POST", "PATCH"].includes(method) ? {body: JSON.stringify(payload || {})} : {})
       })
       const data = await response.json()

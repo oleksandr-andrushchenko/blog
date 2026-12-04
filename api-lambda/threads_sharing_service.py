@@ -5,6 +5,8 @@ import hmac
 import json
 import secrets
 from datetime import datetime
+from random import uniform
+from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request as URLRequest, urlopen
@@ -12,6 +14,7 @@ from urllib.request import Request as URLRequest, urlopen
 from botocore.exceptions import ClientError
 
 from api_route_metadata import API_URL_ROUTES
+from publishing_credentials import CredentialRejected, RenewableCredential, authenticated_call
 from app_config import get_config
 from article_sharing import authorize_article_owner, article_media, remember_article_share
 from cryptography.fernet import Fernet, InvalidToken
@@ -117,6 +120,8 @@ def threads_call(path, *, method="GET", token=None, timeout=8, **params):
                        path, error.code, code, subcode)
         if error.code == 429 or code in (4, 32, 613):
             raise HTTPException(429, "Threads rate limit reached. Wait before trying again") from None
+        if token and (error.code == 401 or code == 190):
+            raise CredentialRejected(409, "Reconnect Threads in your profile's Integrations tab") from None
         if error.code in (401, 403) or code in (10, 190, 200):
             raise HTTPException(409,
                                 "Reconnect Threads in your profile's Integrations tab and allow posting access") from None
@@ -294,11 +299,13 @@ def disconnect(user, actor):
     return {"connected": False, "pending": False}
 
 
-def _access_token(actor):
+def _access_token(actor, *, rejected_token=None, session_hash=None):
     settings = _settings()
     connection = _read(actor.id, INTEGRATION_KEY)
     if not connection:
         raise HTTPException(409, "Connect Threads in your profile's Integrations tab first")
+    if session_hash is not None and connection.get("session_hash") != session_hash:
+        raise HTTPException(409, "Your Threads connection changed. Reload before sharing")
     if connection.get("app_id") != settings["threads_app_id"] or connection.get("expires_at", 0) <= utc_now():
         raise HTTPException(409, "Your Threads connection expired. Reconnect in your profile's Integrations tab")
     try:
@@ -310,7 +317,8 @@ def _access_token(actor):
     except (InvalidToken, ValueError, KeyError, TypeError):
         raise HTTPException(409, "Reconnect Threads in your profile's Integrations tab") from None
     # Long-lived tokens can be refreshed after 24 hours; active sharing keeps them usable.
-    if utc_now() - connection["refreshed_at"] >= DAY_MS:
+    if utc_now() - connection["refreshed_at"] >= DAY_MS or (
+            rejected_token is not None and rejected_token == token):
         token, lifetime = _token_result(
             threads_call("/refresh_access_token", access_token=token, grant_type="th_refresh_token"))
         identity["access_token"] = token
@@ -322,14 +330,22 @@ def _access_token(actor):
         _guard(operation, connection)
         operation["ConditionExpression"] += " AND encrypted_token = :previous"
         operation["ExpressionAttributeValues"][":previous"] = connection["encrypted_token"]
+        from account_guard import add_account_guard
+
+        add_account_guard(writes, actor.id)
+        profile_guard = writes[-1]['ConditionCheck']
+        profile_guard['ConditionExpression'] += ' AND (attribute_not_exists(#status) OR #status = :active)'
+        profile_guard['ExpressionAttributeNames'] = {'#status': 'status'}
+        profile_guard['ExpressionAttributeValues'] = {':active': 'active'}
         _write(writes)
+        connection = refreshed
     return token, connection
 
 
 def _confirm_recent_post(token, text, started_at):
     """Read back one bounded page; never retry the write or accept an older post."""
     try:
-        result = threads_call("/v1.0/me/threads", token=token, fields="id,text,timestamp", limit=5,
+        result = authenticated_call(threads_call, "/v1.0/me/threads", token=token, fields="id,text,timestamp", limit=5,
                               timeout=CONFIRM_TIMEOUT_SECONDS)
     except HTTPException:
         return None
@@ -360,6 +376,23 @@ def share_article(article, actor, request, *, continuation=None):
     if article.status != ArticleStatus.PUBLISHED:
         raise HTTPException(404, "Only published articles can be shared to Threads")
     token, connection = _access_token(actor)
+
+    def renew(rejected_token):
+        renewed_token, renewed_connection = _access_token(
+            actor, rejected_token=rejected_token, session_hash=connection['session_hash'],
+        )
+        fresh_article = get_dynamodb_item(f'POST#{article.id}', 'META', consistent_read=True)
+        fresh_actor = get_dynamodb_item(f'USER#{actor.id}', 'META', consistent_read=True)
+        fresh_connection = _read(actor.id, INTEGRATION_KEY)
+        if (not fresh_article or fresh_article.get('status') != ArticleStatus.PUBLISHED
+                or fresh_article.get('user_id') != actor.id or not fresh_actor or fresh_actor.get('deletion_id')
+                or fresh_actor.get('status', 'active') != 'active' or not fresh_connection
+                or fresh_connection.get('encrypted_token') != renewed_connection['encrypted_token']
+                or fresh_connection.get('session_hash') != connection['session_hash']):
+            raise HTTPException(409, 'The article or Threads connection changed. Reload before sharing')
+        return renewed_token
+
+    token = RenewableCredential(token, renew)
     if continuation is not None:
         state = _decode_media_share(continuation, article, actor, connection)
         return _remember_share(article, _advance_media_share(state, token, connection), token,
@@ -393,7 +426,7 @@ def share_article(article, actor, request, *, continuation=None):
         return _remember_share(article, _advance_media_share(state, token, connection), token, url, actor, request)
     started_at = utc_now()
     try:
-        result = threads_call("/v1.0/me/threads", method="POST", token=token, timeout=PUBLISH_TIMEOUT_SECONDS,
+        result = authenticated_call(threads_call, "/v1.0/me/threads", method="POST", token=token, timeout=PUBLISH_TIMEOUT_SECONDS,
                               media_type="TEXT", text=text, link_attachment=url, auto_publish_text="true")
     except ThreadsRequestUnconfirmed:
         result = None
@@ -408,7 +441,7 @@ def share_article(article, actor, request, *, continuation=None):
 
 def _post_permalink(post_id, token):
     try:
-        result = threads_call(f'/v1.0/{post_id}', token=token, fields='permalink',
+        result = authenticated_call(threads_call, f'/v1.0/{post_id}', token=token, fields='permalink',
                               timeout=CONFIRM_TIMEOUT_SECONDS)
         permalink = result.get('permalink')
         parts = urlsplit(permalink) if isinstance(permalink, str) else None
@@ -459,6 +492,52 @@ def _advance_media_share(state, token, connection):
         raise
 
 
+def _claim_media_publish(state, container_id):
+    """Claim the public publish once. Only a confirmed database conflict can be retried."""
+    from account_guard import add_account_guard
+    from app_config import get_dynamodb_table_name
+
+    article_id, actor_id = state['article_id'], state['user_id']
+    table_name = get_dynamodb_table_name()
+    writes = []
+    add_dynamodb_put_transact(writes, (f'USER#{actor_id}', f'THREADS_PUBLISH#{container_id}'), {
+        'article_id': article_id, 'ttl': utc_now() // 1000 + 86_400,
+    }, new_pk_only=True)
+    writes.extend([
+        {'ConditionCheck': {'TableName': table_name, 'Key': {'pk': f'POST#{article_id}', 'sk': 'META'},
+                            'ConditionExpression': '#status = :published AND user_id = :owner',
+                            'ExpressionAttributeNames': {'#status': 'status'},
+                            'ExpressionAttributeValues': {':published': 'published', ':owner': actor_id}}},
+        {'ConditionCheck': {'TableName': table_name, 'Key': {'pk': f'USER#{actor_id}', 'sk': INTEGRATION_KEY},
+                            'ConditionExpression': 'session_hash = :session',
+                            'ExpressionAttributeValues': {':session': state['session_hash']}}},
+    ])
+    add_account_guard(writes, actor_id)
+    profile = writes[-1]['ConditionCheck']
+    profile['ConditionExpression'] += ' AND (attribute_not_exists(#status) OR #status = :active)'
+    profile['ExpressionAttributeNames'] = {'#status': 'status'}
+    profile['ExpressionAttributeValues'] = {':active': 'active'}
+    for attempt in range(4):
+        try:
+            dynamodb_transact_write(writes)
+            return True
+        except (DynamoDBTransactionError, ClientError) as error:
+            cause = (error.__cause__ or error.__context__) if isinstance(error, DynamoDBTransactionError) else error
+            response = getattr(cause, 'response', {})
+            reasons = {item.get('Code') for item in response.get('CancellationReasons', [])} - {None, 'None'}
+            if reasons == {'TransactionConflict'} and response.get('Error', {}).get('Code') == 'TransactionCanceledException':
+                if attempt == 3:
+                    raise HTTPException(429, {'code': 'threads_claim_busy', 'message': 'Threads is busy. Wait before continuing'}) from None
+                sleep(uniform(0.025, 0.075) * 2 ** attempt)
+                continue
+            if (isinstance(error, DynamoDBTransactionError) and error.is_conditional()
+                    or 'ConditionalCheckFailed' in reasons):
+                if get_dynamodb_item(f'USER#{actor_id}', f'THREADS_PUBLISH#{container_id}', consistent_read=True):
+                    return False
+                raise HTTPException(409, 'The article or Threads connection changed. Reload before sharing') from None
+            raise
+
+
 def _advance_media_share_step(state, token, connection):
     waiting = state.setdefault('waiting', [])
     if (not state.get('pending') and waiting and
@@ -468,7 +547,7 @@ def _advance_media_share_step(state, token, connection):
     if pending:
         if utc_now() < pending['check_at']:
             return _media_progress(state, connection, retry_after=(pending['check_at'] - utc_now() + 999) // 1000)
-        result = threads_call('/v1.0/' + pending['id'], token=token, fields='id,status')
+        result = authenticated_call(threads_call, '/v1.0/' + pending['id'], token=token, fields='id,status')
         status = result.get('status')
         if status == 'IN_PROGRESS':
             if utc_now() - pending['created_at'] >= MEDIA_PROCESSING_LIFETIME_MS:
@@ -486,9 +565,11 @@ def _advance_media_share_step(state, token, connection):
             if waiting:
                 return _media_progress(state, connection)
         else:
+            if not _claim_media_publish(state, pending['id']):
+                return {'shared': False, 'status': 'unconfirmed', 'username': connection['username']}
             started_at = utc_now()
             try:
-                post = threads_call('/v1.0/me/threads_publish', method='POST', token=token,
+                post = authenticated_call(threads_call, '/v1.0/me/threads_publish', method='POST', token=token,
                                     timeout=PUBLISH_TIMEOUT_SECONDS, creation_id=pending['id'])
             except ThreadsRequestUnconfirmed:
                 post = None
@@ -521,7 +602,7 @@ def _advance_media_share_step(state, token, connection):
         state['index'] += 1
     if kind == 'parent' and state.get('reply_to_id'):
         params['reply_to_id'] = state['reply_to_id']
-    result = threads_call('/v1.0/me/threads', method='POST', token=token, **params)
+    result = authenticated_call(threads_call, '/v1.0/me/threads', method='POST', token=token, **params)
     container_id = result.get('id')
     if not isinstance(container_id, str) or not container_id.isdigit():
         raise HTTPException(502, 'Threads did not confirm the media upload. Check your profile before trying again')

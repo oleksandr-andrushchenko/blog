@@ -1,0 +1,14 @@
+{% extends "emails/layout.html" %}
+
+{% block title %}{{ subject }}{% endblock %}
+
+{% block content %}
+    <h1 style="font-size:24px; margin:16px 0;">{{ subject }}</h1>
+    <p>{{ message }}</p>
+    <p>Change recorded on {{ when }}.</p>
+    {% if reason %}
+        <p><strong>Reason for the ban</strong></p>
+        <p style="white-space:pre-wrap;">{{ reason }}</p>
+    {% endif %}
+    <p><a href="{{ contact_url }}">Contact us if you have questions</a>.</p>
+{% endblock %}

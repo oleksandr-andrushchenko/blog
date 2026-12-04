@@ -1,4 +1,5 @@
 {% extends 'layout.html' %}
+{% set layout_assets = {'validation': cur_user and cur_user.status == UserStatus.BANNED} %}
 {% set title = 'Account deletion' %}
 {% set meta_title = page_metadata.title %}
 {% set meta_desc = page_metadata.description %}
@@ -10,7 +11,11 @@
 {% block content %}
 <h1>Account deletion</h1>
 <p>You can permanently delete your account and all its articles, comments, and associated uploads from your profile settings. This works with every sign-in method.</p>
-{% if cur_user %}
+{% if banned_session %}
+    {% with user=cur_user %}
+        {% include "fragments/delete-account.html" %}
+    {% endwith %}
+{% elif cur_user %}
 <a class="btn btn-danger" href="{{ url('edit-user', user_id=cur_user.id) }}#delete-account-heading"><i class="bi bi-trash3 me-1" aria-hidden="true"></i>Go to account settings</a>
 {% else %}
 <a class="btn btn-dark" href="{{ url('login') }}"><i class="bi bi-box-arrow-in-right me-1" aria-hidden="true"></i>Sign in to delete your account</a>

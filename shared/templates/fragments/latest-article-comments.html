@@ -18,11 +18,9 @@
                             {{ user.name }}
                         </a>
                         <div class="small text-secondary">
-                            <time class="article-comment-created-at"
-                                  datetime="{{ article_comment.created_at | iso_utc }}">
-                                <i class="bi bi-clock me-1"
-                                   aria-hidden="true"></i>{{ (article_comment.created_at / 1000) | unix_to_full_date }}
-                            </time>
+                            <span class="small text-secondary"><i class="bi bi-clock me-1"
+                                   aria-hidden="true"></i><time data-local-date class="article-comment-created-at"
+                                  datetime="{{ article_comment.created_at | iso_utc }}">{{ (article_comment.created_at / 1000) | unix_to_full_date }}</time></span>
                             {% if article_comment.updated_at and article_comment.updated_at - article_comment.created_at > 86_400_000 %}
                                 <span class="article-comment-updated-at ms-2">· edited</span>
                             {% endif %}

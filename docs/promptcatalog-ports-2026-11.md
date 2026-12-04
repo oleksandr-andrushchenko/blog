@@ -170,3 +170,18 @@ the three-column desktop category grid already have SysDesPro equivalents. Promp
 ranking weights, media and copy controls, model catalogs, and importer changes are
 specific to PromptCatalog. Its administrator-managed Facebook Page lets staff
 publish any public item and falls outside SysDesPro's owner-only sharing contract.
+
+## December follow-up
+
+| Source | SysDesPro adaptation |
+| --- | --- |
+| `6e18494`, `b0176fb` | Restricted banned sessions, retained public article access and account deletion, and added guarded temporary ban expiry and transactional moderation emails. EventBridge Scheduler invokes the existing background Lambda. A filtered, keys-only DynamoDB stream delivers moderation outbox records through the same Lambda. |
+| `06aa6db`, `02c02b2`, `0c35d17`, `1647a32` | Added one guarded credential renewal after explicit authentication rejection, the Pinterest Create Pin scopes, a distinct Telegram unconfirmed result, and a durable claim before a Threads media publish. Confirmed database claim conflicts can be retried. Uncertain remote writes remain blocked from automatic retry. |
+| `2de0d26`, `8070952`, `77b1770`, `3b30d09` | Added request timeouts and in-flight controls, localized displayed dates, gated Google Analytics by production stage, and improved article, topic, and bookmark empty states. Stored dates and activity buckets stay in UTC. |
+| `c917994`, `91afb5a`, `059b43e` | Documented resolved CloudFormation change-set review, added article comment replies, and adapted manual erasure retry alongside the existing scheduled recovery rule. |
+
+Deployment must include the API and web code, the shared static script, and the CloudFormation resources
+that configure the existing background Lambda. Existing Pinterest connections need to reconnect to
+grant the additional permissions. Local development writes moderation emails to `.eml` files and
+does not provision AWS schedules. Scheduled social publishing, native sign-in, popularity scoring,
+separate worker packaging, and Microsoft Clarity are outside this follow-up.

@@ -2,7 +2,7 @@
 <div class="user-meta d-flex flex-wrap align-items-center gap-2 {{ meta_class | default('') }}">
     <small class="text-secondary" title="Account creation date">
         <i class="bi bi-calendar2" aria-hidden="true"></i>
-        {% if extended %}Joined {% endif %}{{ (user.created_at / 1000) | unix_to_full_date }}
+        {% if extended %}Joined {% endif %}<time data-local-date datetime="{{ user.created_at | iso_utc }}">{{ (user.created_at / 1000) | unix_to_full_date }}</time>
     </small>
     {% if not extended and user.status == UserStatus.BANNED %}
         <span class="badge text-bg-danger" title="{{ user.comment }}">

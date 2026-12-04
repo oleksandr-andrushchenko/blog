@@ -122,6 +122,8 @@ def _is_api_request(method: str, url: str) -> bool:
         return True
     if '/integrations/pinterest' in path or path == '/integrations/pinterest/callback' or path.endswith('/share/pinterest'):
         return True
+    if path == "/account-deletion/retry":
+        return True
     if re.fullmatch(r"/users/[^/]+/deletion", path) or re.fullmatch(r"/auth/[^/]+/data-deletion", path):
         return True
     if re.fullmatch(r"/users/[^/]+/integrations/(telegram|linkedin)", path):

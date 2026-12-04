@@ -9,18 +9,22 @@ from shared_utils import logger, utc_now
 
 
 @lru_cache
-def get_ses_client():
+def get_ses_client(*, retry_transport=True):
     import boto3
-    return boto3.client('ses', region_name=get_aws_region())
+    from botocore.config import Config
+
+    options = {} if retry_transport else {'config': Config(retries={'total_max_attempts': 1})}
+    return boto3.client('ses', region_name=get_aws_region(), **options)
 
 
-def send_email(recipient: str, subject: str, text_body: str, html_body: str) -> None:
+def send_email(recipient: str, subject: str, text_body: str, html_body: str, *, retry_transport=True) -> None:
     sender = get_ses_from_email()
     if is_prod():
         if not sender:
             logger.warning('Email notification skipped: SES_FROM_EMAIL is not configured')
             return
-        get_ses_client().send_email(
+        client = get_ses_client() if retry_transport else get_ses_client(retry_transport=False)
+        client.send_email(
             Source=sender, Destination={'ToAddresses': [recipient]},
             Message={
                 'Subject': {'Data': subject, 'Charset': 'UTF-8'},

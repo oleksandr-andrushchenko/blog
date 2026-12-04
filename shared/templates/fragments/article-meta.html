@@ -8,9 +8,9 @@
     {% endif %}
     <small class="text-secondary"><i class="bi bi-calendar2" aria-hidden="true"></i>
         {% if extended and article.published_at %}Published on {% elif extended %}Created on {% endif %}
-        <time datetime="{{ (article.published_at if extended and article.published_at else article.created_at) | iso_utc }}">{{ ((article.published_at if extended and article.published_at else article.created_at) / 1000) | unix_to_full_date }}</time>
+        <time data-local-date datetime="{{ (article.published_at if extended and article.published_at else article.created_at) | iso_utc }}">{{ ((article.published_at if extended and article.published_at else article.created_at) / 1000) | unix_to_full_date }}</time>
         {% if extended and article.updated_at and (not article.published_at or article.updated_at > article.published_at) %}
-            &mdash; Modified on <time datetime="{{ article.updated_at | iso_utc }}">{{ (article.updated_at / 1000) | unix_to_full_date }}</time>
+            &mdash; Modified on <time data-local-date datetime="{{ article.updated_at | iso_utc }}">{{ (article.updated_at / 1000) | unix_to_full_date }}</time>
         {% endif %}
     </small>
     {% if not extended %}

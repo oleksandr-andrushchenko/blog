@@ -51,7 +51,7 @@
       disconnect.disabled = busy || !(connected || pending)
     }
     async function request(method) {
-      const response = await fetch(endpoint, {method, credentials: "include", cache: "no-store",
+      const response = await fetch(endpoint, {method, credentials: "include", cache: "no-store", signal: AbortSignal.timeout(15000),
         headers: {"Content-Type": "application/json"}, ...(method === "POST" ? {body: "{}"} : {})})
       const data = await response.json()
       if (!response.ok) throw new Error(typeof data.details === "string" ? data.details : "Could not update your Threads connection.")

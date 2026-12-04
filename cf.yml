@@ -317,6 +317,8 @@ Resources:
     Properties:
       TableName: !Sub "${AWS::StackName}-${Stage}"
       BillingMode: PAY_PER_REQUEST
+      StreamSpecification:
+        StreamViewType: KEYS_ONLY
       TimeToLiveSpecification:
         AttributeName: ttl
         Enabled: true
@@ -503,6 +505,30 @@ Resources:
               Service: lambda.amazonaws.com
             Action: sts:AssumeRole
       Policies:
+        - PolicyName: UserBanSchedules
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [scheduler:CreateSchedule, scheduler:DeleteSchedule]
+                Resource: !Sub 'arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${UserBanScheduleGroup}/ban-*'
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt UserBanSchedulerRole.Arn
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: scheduler.amazonaws.com
+        - PolicyName: ModerationEmailStream
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:DescribeStream
+                  - dynamodb:GetRecords
+                  - dynamodb:GetShardIterator
+                  - dynamodb:ListStreams
+                Resource: !Sub '${DynamoDBTable.Arn}/stream/*'
         - PolicyName: ContactFormPolicy
           PolicyDocument:
             Version: '2012-10-17'
@@ -803,6 +829,9 @@ Resources:
       Environment:
         Variables:
           BACKGROUND_FUNCTION_NAME: !Sub "${AWS::StackName}-${Stage}-background"
+          BACKGROUND_FUNCTION_ARN: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-${Stage}-background'
+          USER_BAN_SCHEDULE_GROUP: !Ref UserBanScheduleGroup
+          USER_BAN_SCHEDULE_ROLE: !GetAtt UserBanSchedulerRole.Arn
           FACEBOOK_CREDENTIALS_SECRET_ARN: !Ref FacebookCredentialsSecretArn
           SITEMAP_FUNCTION_NAME: !Sub "${AWS::StackName}-${Stage}-sitemap"
           MEDIA_ORIGINALS_S3_BUCKET: !Ref MediaOriginalsBucket
@@ -964,6 +993,48 @@ Resources:
           - Effect: Allow
             Action: secretsmanager:GetSecretValue
             Resource: !Ref FacebookCredentialsSecretArn
+
+  UserBanScheduleGroup:
+    Type: AWS::Scheduler::ScheduleGroup
+    Properties:
+      Name: !Sub '${AWS::StackName}-${Stage}-user-bans'
+
+  UserBanSchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnEquals:
+                aws:SourceArn: !GetAtt UserBanScheduleGroup.Arn
+      Policies:
+        - PolicyName: InvokeBanExpiryWorker
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-${Stage}-background'
+
+  ModerationEmailEventSource:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt DynamoDBTable.StreamArn
+      FunctionName: !Ref BackgroundFunction
+      StartingPosition: TRIM_HORIZON
+      BatchSize: 1
+      MaximumRetryAttempts: 5
+      MaximumRecordAgeInSeconds: 3600
+      FilterCriteria:
+        Filters:
+          - Pattern: '{"dynamodb":{"Keys":{"pk":{"S":[{"prefix":"USER_MOD_EMAIL#"}]},"sk":{"S":["META"]}}}}'
 
   BackgroundInvokeConfig:
     Type: AWS::Lambda::EventInvokeConfig

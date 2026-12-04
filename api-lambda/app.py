@@ -91,6 +91,7 @@ from notifications import get_access_log, get_request_log_context
 from query_dtos import UserStatus
 from related_articles import get_related_articles
 from shared_deps import (
+    get_opt_cur_user,
     validate_collection_offset,
     OptCurUserDep,
     CurUserDep,
@@ -114,7 +115,31 @@ from web import Application, Request, HTTPException, HTMLResponse, JSONResponse,
     RequestValidationError, CORSMiddleware
 from web import TrailingSlashMiddleware
 
-app = Application()
+BANNED_PUBLIC_READS = {
+    "api-articles", "article-hrefs", "articles-fragment", "related-articles-fragment",
+    "article-comments-fragment", "api-tags", "get-categories", "tags-fragment",
+    "users-fragment", "user-articles-fragment",
+}
+BANNED_ALLOWED_ACTIONS = {
+    "delete-account", "retry-account-deletion", "provider-data-deletion",
+    "create-contact-message", "telegram-webhook",
+}
+
+
+async def restrict_banned_session(request: Request, route_name: str):
+    if not request.cookies.get("token") or route_name in BANNED_ALLOWED_ACTIONS:
+        return
+    user = await to_thread(get_opt_cur_user, request)
+    if not user or user.status != UserStatus.BANNED:
+        return
+    if request.method in {"GET", "HEAD"} and route_name in BANNED_PUBLIC_READS:
+        request.state.banned_session = True
+        request.state.cur_user = None
+        return
+    raise HTTPException(403, {"account_status": "banned", "message": "This account is banned"})
+
+
+app = Application(request_policy=restrict_banned_session)
 app.add_middleware(TrailingSlashMiddleware)
 
 
@@ -149,6 +174,10 @@ async def add_no_robots_to_api(request: Request, call_next):
     response = await call_next(request)
 
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    if (getattr(request.state, "banned_session", False) or
+            getattr(getattr(request.state, "cur_user", None), "status", None) == UserStatus.BANNED):
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers.add_vary_header("Cookie")
     path = request.url.path.rstrip("/")
     if path.startswith("/integrations/facebook-page") or path.endswith("/share/facebook-page"):
         response.headers["Cache-Control"] = "private, no-store"
@@ -297,11 +326,12 @@ async def _article_hrefs(cur_user: OptCurUserDep) -> dict[str, list[str]]:
 
 
 @route("get", "article-comments-fragment", response_class=HTMLResponse)
-async def article_comments_fragment(article: ArticleDep, query_dto: ArticleCommentQueryDep) -> str:
+async def article_comments_fragment(article: ArticleDep, query_dto: ArticleCommentQueryDep,
+                                    cur_user: OptCurUserDep) -> HTMLResponse:
     validate_collection_offset(query_dto, "pk", f"POST#{article.id}")
-    return get_html_content("fragments/article-comments.html", {
-        "comments": get_article_comments(article, query_dto)
-    })
+    return HTMLResponse(get_html_content("fragments/article-comments.html", {
+        "article": article, "comments": get_article_comments(article, query_dto), "cur_user": cur_user,
+    }), headers={"Cache-Control": "private, no-store", "Vary": "Cookie"})
 
 
 @route("patch", "update-article", response_class=JSONResponse)
@@ -343,7 +373,7 @@ async def _update_article_impression(article: ArticleDep, update_article_impress
 async def _create_article_comment(article: ArticleDep, article_comment_dto: ArticleCommentDTO, cur_user: CurUserDep,
                                   request: Request) -> str:
     article_comment = create_article_comment(article, article_comment_dto, cur_user, request)
-    return get_article_comment_url(request, article, article_comment)
+    return get_article_comment_url(request, article, article_comment, focus=bool(article_comment.reply_to_id))
 
 
 @route("patch", "update-article-comment",
@@ -481,7 +511,7 @@ async def users_fragment(query_dto: UserQueryDep, cur_user: OptCurUserDep) -> st
 @route("post", "update-user-status", response_class=JSONResponse)
 async def _update_user_status(user: UserDep, update_user_status_dto: UpdateUserStatusDTODep,
                               cur_user: CurUserDep, request: Request) -> str:
-    update_user_status(user, update_user_status_dto, cur_user, request)
+    await to_thread(update_user_status, user, update_user_status_dto, cur_user, request)
     return get_user_url(request, user)
 
 
@@ -632,6 +662,17 @@ async def delete_account(user: UserDep, cur_user: CurUserDep, request: Request):
     response.delete_cookie("token", path="/", domain=get_auth_cookie_domain(),
                            secure=is_prod(), httponly=True, samesite="lax")
     return response
+
+
+@route("post", "retry-account-deletion")
+async def retry_account_deletion(request: Request):
+    from account_deletion_service import retry_deletion
+
+    _integration_mutation(request)
+    payload = await read_json_body(request)
+    result = await to_thread(retry_deletion, payload.get("code"))
+    return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store",
+                                                          "Referrer-Policy": "no-referrer"})
 
 
 @route("post", "provider-data-deletion")

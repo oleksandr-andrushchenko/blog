@@ -76,6 +76,16 @@ def run(code):
     service.run_event({'task': 'delete-account', 'payload': {'code': code}})
 
 
+def test_manual_retry_reuses_pending_job_and_disallows_duplicate_dispatch(account):
+    uid, _, _, _, _ = account
+    code = service.request_deletion(uid)
+    service.dispatch.reset_mock()
+    assert service.retry_deletion(code) == {'state': 'pending'}
+    assert service.retry_deletion(code) == {'state': 'pending'}
+    service.dispatch.assert_called_once_with(code)
+    assert service.receipt(code)['retry_after'] > service.utc_now()
+
+
 def test_large_erasure_removes_contributions_aliases_relations_and_repairs_counters(account, monkeypatch):
     uid, other, put, table, directory = account
     pid = uid + '-article'

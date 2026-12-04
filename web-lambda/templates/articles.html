@@ -130,6 +130,14 @@
         {% endwith %}
 
     {% else %}
-        <div>N/A</div>
+        <div class="card card-body text-center">
+            <h2 class="h5">No articles found</h2>
+            {% if article_query.tags or article_query.category %}
+                <p>Try a different topic or category, or clear the current filters.</p>
+                <a class="btn btn-outline-dark align-self-center" href="{{ articles_url() }}">Clear filters</a>
+            {% else %}
+                <p class="mb-0">Articles will appear here when available.</p>
+            {% endif %}
+        </div>
     {% endif %}
 {% endblock %}

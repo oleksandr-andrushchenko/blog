@@ -12,6 +12,7 @@ function element(tag = "div") {
   return {tag, children: [], dataset: {}, attrs: {}, listeners: {}, hidden: false,
     setAttribute(name, value) {this.attrs[name] = value},
     getAttribute(name) {return this.attrs[name] ?? null},
+    removeAttribute(name) {delete this.attrs[name]},
     append(...nodes) {nodes.forEach(node => {node.parent = this; this.children.push(node)})},
     replaceChildren(...nodes) {this.text = ""; this.children = []; this.append(...nodes)},
     remove() {if (this.parent) this.parent.children = this.parent.children.filter(node => node !== this)},
@@ -98,6 +99,7 @@ function setup({seen = 1000000, unread = 0, revision = 0, hidden = false, memory
     context.$ = $
     context.bootstrap = {Tooltip: class {}}
     context.IntersectionObserver = class {observe() {}}
+    context.MutationObserver = class {observe() {}}
     runInNewContext(source, context)
     document.emit("DOMContentLoaded")
   } else {

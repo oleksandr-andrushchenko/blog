@@ -567,8 +567,13 @@ def test_unconfirmed_share_response_is_accepted_without_claiming_success(actor, 
 
 
 
-def test_article_cover_finishes_without_repeating_publish(actor, storage, provider, monkeypatch):
+def test_article_cover_finishes_without_repeating_publish(actor, storage, provider, monkeypatch, request):
     connect(actor)
+    article_key = {'pk': 'POST#example-article', 'sk': 'META'}
+    claim_key = {'pk': 'USER#' + actor.id, 'sk': 'THREADS_PUBLISH#100'}
+    storage.put_item(Item={**article_key, 'status': 'published', 'user_id': actor.id})
+    for key in (article_key, claim_key):
+        request.addfinalizer(lambda key=key: storage.delete_item(Key=key))
     monkeypatch.setattr(article_sharing, 'get_static_url', lambda *a, **k: 'https://static.example/cover.jpg')
     now = [service.utc_now()]
     monkeypatch.setattr(service, 'utc_now', lambda: now[0])
@@ -581,7 +586,7 @@ def test_article_cover_finishes_without_repeating_publish(actor, storage, provid
             assert params['image_url'] == 'https://static.example/cover.jpg'
             return {'id': '100'}
         if path == '/v1.0/100':
-            return {'status': 'PUBLISHED' if published else 'FINISHED'}
+            return {'status': 'FINISHED'}  # Stale provider read must not allow a second write.
         if path == '/v1.0/me/threads_publish':
             published.append(params)
             return {'id': '200'}

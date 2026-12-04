@@ -553,9 +553,9 @@ def test_article_cover_uses_caption_limit_and_preserves_uncertain_errors(actor, 
             raise HTTPException(502, 'Unknown remote result')
         return original_call(method, **params)
     calls.side_effect = uncertain
-    with pytest.raises(HTTPException) as error:
-        service.share_article(value, actor, None)
-    assert error.value.status_code == 502
+    assert service.share_article(value, actor, None) == {
+        'shared': False, 'status': 'unconfirmed', 'channel_title': 'Example channel',
+    }
 
 
 def test_confirmed_share_history_is_scoped_to_current_user_channel_and_article(actor, provider, monkeypatch):
@@ -599,9 +599,9 @@ def test_incomplete_telegram_confirmation_never_creates_channel_or_article_histo
     monkeypatch.setattr(service, 'dynamodb_transact_write', write)
     article = SimpleNamespace(id='unconfirmed-history', owner_id=actor.id, status='published',
                               title='Article', category='other', preview='Preview', image_filename=None)
-    with pytest.raises(HTTPException) as error:
-        service.share_article(article, actor, None)
-    assert error.value.status_code == 502
+    assert service.share_article(article, actor, None) == {
+        'shared': False, 'status': 'unconfirmed', 'channel_title': 'Channel',
+    }
     write.assert_not_called()
     import article_sharing
     article_sharing.record_article_share.assert_not_called()

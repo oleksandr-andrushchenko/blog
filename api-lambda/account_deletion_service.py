@@ -173,6 +173,42 @@ def delete_own_account(user, actor, payload):
     return request_deletion(user.id)
 
 
+def retry_deletion(code):
+    """Allow the bearer of a private status link to requeue the existing job."""
+    state = receipt(code)
+    for _ in range(4):
+        if not state or state['state'] != 'linked':
+            break
+        code = state['code']
+        state = receipt(code)
+    if not state or state['state'] not in {'pending', 'complete'}:
+        raise HTTPException(404, 'Deletion request not found')
+    if state['state'] == 'complete':
+        return {'state': 'complete'}
+
+    now = utc_now()
+    writes = []
+    add_dynamodb_update_transact(writes, (PREFIX + code, 'META'), {'retry_after': now + 60_000},
+                                add_updated_at=False)
+    update = writes[-1]['Update']
+    update['ConditionExpression'] = '#state = :pending AND (attribute_not_exists(retry_after) OR retry_after <= :now)'
+    update['ExpressionAttributeNames']['#state'] = 'state'
+    update['ExpressionAttributeValues'].update({':pending': 'pending', ':now': now})
+    try:
+        dynamodb_transact_write(writes)
+    except DynamoDBTransactionError as error:
+        if not error.is_conditional():
+            raise
+        latest = receipt(code)
+        return {'state': 'complete' if latest and latest['state'] == 'complete' else 'pending'}
+    try:
+        dispatch(code)
+    except Exception as error:
+        logger.error('Manual account deletion dispatch failed', extra={'context': {'error_type': type(error).__name__}})
+        raise HTTPException(503, 'Could not queue a retry. Automatic recovery remains active.') from None
+    return {'state': 'pending'}
+
+
 def dispatch(code):
     state = receipt(code)
     if not state or state['state'] == 'complete':
@@ -451,6 +487,10 @@ def _remove(code, state, item, phase):
             if not current or (facebook_pointer and current.get('owner_id') != uid):
                 return
         raise
+    if pk.startswith('USER_BAN#') and sk == 'META':
+        from user_ban_scheduler import disarm
+
+        disarm(pk.removeprefix('USER_BAN#'))
 
 
 def _remove_share(writes, uid, item, own_article, article_item):

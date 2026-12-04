@@ -6,6 +6,6 @@
                     {% if conversation.unread %}<span class="badge text-bg-primary">Unread</span>{% endif %}
                 </div>
                 <p class="mb-1 text-break">{{ 'You: ' if conversation.sender_id == viewer.id }}{{ conversation.preview }}</p>
-                <small class="text-body-secondary">{{ (conversation.created_at / 1000) | unix_to_full_date }}</small>
+                <time data-local-date class="small text-body-secondary" datetime="{{ conversation.created_at | iso_utc }}">{{ (conversation.created_at / 1000) | unix_to_full_date }}</time>
             </a>
         {% endfor %}

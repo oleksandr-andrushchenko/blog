@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, parse_qs, quote, urlencode, urlsplit
 
 import pytest
+from boto3.dynamodb.conditions import Key
 from pyquery import PyQuery as pq
 
 from test_utils import (
@@ -3352,3 +3353,34 @@ def test_auth_handoffs_encode_unicode_return_urls_without_double_encoding(endpoi
     assert callback.status_code in (302, 307), callback.text
     assert callback.headers['location'] == expected
     assert callback.headers['location'].isascii()
+
+def test_article_reply_links_to_parent_and_rejects_missing_parent():
+    regular_client = get_logged_in_client(regular_user)
+    article_id = str(uuid.uuid4())
+    owner_id = user_ids["root"]
+    now = int(time.time() * 1000)
+    dynamodb_table.put_item(Item={
+        "pk": f"POST#{article_id}", "sk": "META", "id": article_id, "user_id": owner_id,
+        "title": "Article reply coverage", "post_slug": "article-reply-coverage",
+        "status": "published", "created_at": now, "published_at": now, "rating_sk": now,
+        "content": ARTICLE_CONTENT, "comments_count": 0,
+    })
+    parent = post(regular_client, f"/articles/{article_id}/comments", json={"text": "Parent comment"})
+    assert parent.status_code == 200, parent.text
+    items = dynamodb_table.query(KeyConditionExpression=Key("pk").eq(f"POST#{article_id}"))["Items"]
+    comment_id = next(item["id"] for item in items if item.get("text") == "Parent comment")
+
+    response = post(regular_client, f"/articles/{article_id}/comments", json={
+        "text": "Functional reply", "reply_to_id": comment_id,
+    })
+    assert response.status_code == 200, response.text
+    focus = urlsplit(response.json())
+    assert focus.query.startswith("comment=")
+    assert focus.fragment.startswith("comment-")
+    resolved = pq(get(regular_client, f"{focus.path}?{focus.query}").text)
+    assert "Functional reply" in resolved(f"#{focus.fragment}").text()
+    assert "Original comment" in resolved(f"#{focus.fragment}").text()
+    missing = post(regular_client, f"/articles/{article_id}/comments", json={
+        "text": "Missing parent", "reply_to_id": f"1760000000000#{uuid.uuid4()}",
+    })
+    assert missing.status_code == 404

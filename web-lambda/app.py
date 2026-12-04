@@ -15,6 +15,7 @@ from query_dtos import (
     TagQueryDTO,
 )
 from shared_deps import (
+    get_opt_cur_user,
     validate_collection_offset,
     OptCurUserDep,
     CurUserDep,
@@ -100,11 +101,28 @@ from web_utils import (
 
 from creator_integrations import creator_integration_links
 from site_socials import website_social_links
-from shared_utils import jinja2_env
+from query_dtos import ArticleStatus
+from shared_utils import find_article_comment, jinja2_env
 
 jinja2_env().globals.update(creator_integration_links=creator_integration_links, contact_socials=website_social_links())
 
-app = Application()
+BANNED_PRIVATE_ROUTES = {
+    "bookmarks", "new-article", "edit-article", "edit-tag", "edit-category", "edit-user",
+    "auth-complete", "utils", "notification-center", "direct-messages", "direct-conversation",
+}
+
+
+async def restrict_banned_session(request: Request, route_name: str):
+    if not request.cookies.get("token"):
+        return
+    user = await to_thread(get_opt_cur_user, request)
+    if user and user.status == UserStatus.BANNED and (
+            route_name in BANNED_PRIVATE_ROUTES or
+            request.method not in {"GET", "HEAD"} and route_name not in {"user-support-link", "article-support-link"}):
+        raise HTTPException(403, "This account is banned")
+
+
+app = Application(request_policy=restrict_banned_session)
 app.add_middleware(TrailingSlashMiddleware)
 
 
@@ -203,6 +221,10 @@ app.add_middleware(
 @app.middleware("http")
 async def add_no_robots_to_auth_endpoints(request: Request, call_next):
     response = await call_next(request)
+    if getattr(getattr(request.state, "cur_user", None), "status", None) == UserStatus.BANNED:
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        response.headers.add_vary_header("Cookie")
     if request.url.path.rstrip("/") in WEB_AUTH_URL_ROUTES.values():
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
         response.headers["Cache-Control"] = "no-store"
@@ -381,7 +403,9 @@ async def bookmarks_page(request: Request, cur_user: CurUserDep):
     }), headers={'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow'})
 
 
-async def _article_page(article: ArticleDep, cur_user: OptCurUserDep) -> HTMLResponse:
+async def _article_page(article: ArticleDep, cur_user: OptCurUserDep, request: Request) -> HTMLResponse:
+    if cur_user and cur_user.status == UserStatus.BANNED and article.status != ArticleStatus.PUBLISHED:
+        raise HTTPException(404)
     from bookmarks import bookmark_states
     saved_bookmarks = await to_thread(bookmark_states, cur_user, [article.id]) if cur_user and cur_user.status == UserStatus.ACTIVE else {}
     (
@@ -398,6 +422,14 @@ async def _article_page(article: ArticleDep, cur_user: OptCurUserDep) -> HTMLRes
         to_thread(get_category, article.category),
     )
 
+    focused_comment_id = request.query_params.get("comment", "")
+    focused_comment = None
+    unavailable_comment = None
+    if focused_comment_id and len(focused_comment_id) <= 54 and all(item.id != focused_comment_id for item in comments):
+        focused_comment = await to_thread(find_article_comment, article.id, focused_comment_id)
+        if not focused_comment:
+            unavailable_comment = focused_comment_id.replace("#", "-")
+
     html_content = get_html_content("article.html", {
         "cur_user": cur_user,
         "article": article,
@@ -407,6 +439,8 @@ async def _article_page(article: ArticleDep, cur_user: OptCurUserDep) -> HTMLRes
         "bookmark_states": saved_bookmarks,
         "related_articles": related_articles,
         "comments": comments,
+        "focused_comment": focused_comment,
+        "unavailable_comment": unavailable_comment,
         "category": category,
         "comments_query": ArticleCommentQueryDTO()
     })
@@ -414,6 +448,8 @@ async def _article_page(article: ArticleDep, cur_user: OptCurUserDep) -> HTMLRes
 
 
 async def _articles_page(query_dto: ArticleQueryDTO, cur_user: OptCurUserDep) -> HTMLResponse:
+    if cur_user and cur_user.status == UserStatus.BANNED:
+        query_dto.status = ArticleStatus.PUBLISHED
     category = find_category(query_dto.category) if query_dto.category else None
     tag_slug = query_dto.tags[0] if query_dto.tags and len(query_dto.tags) == 1 else None
     (
@@ -487,7 +523,7 @@ async def article_page(article: ArticleDep, cur_user: OptCurUserDep, request: Re
         if request.url.query:
             url += f"?{request.url.query}"
         return RedirectResponse(url, status_code=308)
-    return await _article_page(article, cur_user)
+    return await _article_page(article, cur_user, request)
 
 
 @route("get", "edit-article", response_class=HTMLResponse)
@@ -509,8 +545,8 @@ async def user_page_by_slug(user: UserBySlugDep, articles_query_dto: ArticleQuer
 
 
 @route("get", "article-by-slugs", response_class=HTMLResponse)
-async def article_page_by_slugs(article: ArticleBySlugsDep, cur_user: OptCurUserDep) -> HTMLResponse:
-    return await _article_page(article, cur_user)
+async def article_page_by_slugs(article: ArticleBySlugsDep, cur_user: OptCurUserDep, request: Request) -> HTMLResponse:
+    return await _article_page(article, cur_user, request)
 
 
 @route("get", "articles-by-slugs", response_class=HTMLResponse)
@@ -584,6 +620,9 @@ async def users_page_by_slugs(query_dto: UserQueryBySlugsDep, cur_user: OptCurUs
 
 async def _user_page(user: UserDep, articles_query_dto: ArticleQueryDep, cur_user: OptCurUserDep,
                      request: Request) -> HTMLResponse:
+    if cur_user and cur_user.status == UserStatus.BANNED:
+        articles_query_dto.status = ArticleStatus.PUBLISHED
+        articles_query_dto.offset = None
     validate_collection_offset(articles_query_dto, "post_user_status_pk", f"POST#{user.id}#{articles_query_dto.status}")
     activities_year = request.query_params.get("activities_year")
     activities_year = int(activities_year) if activities_year else None
@@ -752,6 +791,7 @@ async def account_deletion_status(code: str):
         raise HTTPException(404)
     return HTMLResponse(get_html_content("account-deletion-status.html", {
         "complete": state["state"] == "complete",
+        "deletion_code": code,
     }), headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
                  "X-Robots-Tag": "noindex, nofollow"})
 
