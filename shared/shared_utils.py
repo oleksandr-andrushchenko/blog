@@ -302,6 +302,7 @@ class Article:
     linkedin_shared_at: int | None = None
     facebook_shared_at: int | None = None
     pinterest_shared_at: int | None = None
+    project_shares: dict = field(default_factory=dict)
     support_wallets: list[str] | None = None
     support_providers: list[str] | None = None
     support_link_click_counts: dict[str, int] = field(default_factory=dict)
@@ -401,6 +402,7 @@ class Permission(StrEnum):
     READ_NON_PUBLISHED_ARTICLE_COMMENT = "read_non_published_post_comment"
 
     MANAGE_FACEBOOK_PAGE = "manage-facebook-page"
+    MANAGE_PROJECT_SOCIAL = "manage-project-social"
     UTILS = "utils"
     GENERATE_SITEMAP = "generate_sitemap"
     DROP_CDN_CACHE = "drop_cdn_cache"
@@ -1001,7 +1003,7 @@ def get_jinja2_env():
     jinja2_env.globals.update(get_config())
     from app_config import get_publisher_enabled
     jinja2_env.globals.update({provider + '_publisher_enabled': get_publisher_enabled(provider)
-                              for provider in ('telegram', 'threads', 'linkedin', 'pinterest', 'facebook_page')})
+                              for provider in ('telegram', 'threads', 'linkedin', 'pinterest', 'facebook_page', 'instagram', 'x')})
     jinja2_env.globals.update({
         "static_url": jinja2_static_url,
         "render_article_content": jinja2_render_article_content,
@@ -1327,6 +1329,7 @@ def article_from_dynamodb(d_item: dict[str, Any]) -> Article:
         linkedin_shared_at=d_item.get("linkedin_shared_at"),
         facebook_shared_at=d_item.get("facebook_shared_at"),
         pinterest_shared_at=d_item.get("pinterest_shared_at"),
+        project_shares=d_item.get("project_shares") or {},
         support_wallets=d_item.get("support_wallets"),
         support_providers=d_item.get("support_providers"),
         support_link_click_counts=d_item.get("support_link_click_counts", {}),

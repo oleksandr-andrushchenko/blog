@@ -14,6 +14,10 @@ from web import HTTPException
 from botocore.exceptions import ClientError
 
 PUBLISH_CHANNELS = {'telegram_publish', 'threads_publish', 'pinterest_publish', 'linkedin_publish', 'facebook_publish'}
+PROJECT_PUBLISH_CHANNELS = {
+    f'{provider}_site_publish' for provider in ('telegram', 'threads', 'pinterest', 'linkedin', 'instagram', 'x')
+}
+PUBLISH_CHANNELS |= PROJECT_PUBLISH_CHANNELS
 SHARE_CHANNELS = PUBLISH_CHANNELS | {
     'twitter_share_click',
     'facebook_share_click', 'linkedin_share_click', 'email_share_click',
@@ -147,7 +151,15 @@ def record_article_share(article, actor, channel, event_id, req=None, *, article
         counts[channel] = counts.get(channel, 0) + 1
         changes = {'shares_counts': counts}
         if published_at is not None:
-            changes[channel.split('_')[0] + '_shared_at'] = published_at
+            if channel in PROJECT_PUBLISH_CHANNELS:
+                history = dict(article_item.get('project_shares') or {})
+                provider = channel.removesuffix('_site_publish')
+                previous = history.get(provider, {})
+                if previous.get('shared_at', 0) <= published_at:
+                    history[provider] = {'shared_at': published_at, 'post_url': post_url}
+                changes['project_shares'] = history
+            else:
+                changes[channel.removesuffix('_publish') + '_shared_at'] = published_at
         _map_update(transacts, (f'POST#{article.id}', 'META'), article_item, changes)
         update = transacts[-1]['Update']
         update['ConditionExpression'] += ' AND #share_status = :share_status AND #share_owner = :share_owner'

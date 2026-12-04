@@ -417,9 +417,9 @@ def _remove(code, state, item, phase):
     add_dynamodb_delete_transact(writes, (pk, sk))
     guard = writes[0]['Delete']
     guard['ConditionExpression'] = 'attribute_exists(pk)'
-    facebook_pointer = (pk, sk) == ('SITE#facebook', 'META')
-    if facebook_pointer:
-        # Another administrator can replace the Page while erasure is scanning.
+    project_pointer = sk == 'META' and (pk == 'SITE#facebook' or pk.startswith('SITE_PUBLISHER#'))
+    if project_pointer:
+        # Another administrator can replace the destination while erasure is scanning.
         guard['ConditionExpression'] += ' AND owner_id = :owner'
         guard['ExpressionAttributeValues'] = {':owner': uid}
     if 'action' in item:
@@ -484,7 +484,7 @@ def _remove(code, state, item, phase):
     except DynamoDBTransactionError as error:
         if error.is_conditional():
             current = get_dynamodb_item(pk, sk, consistent_read=True)
-            if not current or (facebook_pointer and current.get('owner_id') != uid):
+            if not current or (project_pointer and current.get('owner_id') != uid):
                 return
         raise
     if pk.startswith('USER_BAN#') and sk == 'META':

@@ -3,6 +3,7 @@
 import copy
 import json
 import logging
+import re
 import sys
 import time
 from urllib.request import Request, urlopen
@@ -21,6 +22,8 @@ def _access_log_url(value):
         return "[invalid URL]"
     if parts.path.startswith('/account-deletion/status/'):
         return urlunsplit((parts.scheme, parts.netloc, '/account-deletion/status/[private]', '', ''))
+    if re.fullmatch(r'/integrations/project/[^/]+/callback/?', parts.path):
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, '', ''))
     if parts.path.rstrip("/") in {
         API_URL_ROUTES["facebook-page-callback"], API_URL_ROUTES["threads-callback"], API_URL_ROUTES["login-link-callback"],
         API_URL_ROUTES["linkedin-callback"], API_URL_ROUTES["pinterest-callback"],

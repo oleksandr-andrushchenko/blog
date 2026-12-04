@@ -179,7 +179,8 @@ async def add_no_robots_to_api(request: Request, call_next):
         response.headers["Cache-Control"] = "private, no-store"
         response.headers.add_vary_header("Cookie")
     path = request.url.path.rstrip("/")
-    if path.startswith("/integrations/facebook-page") or path.endswith("/share/facebook-page"):
+    if (path.startswith(("/integrations/facebook-page", "/integrations/project/")) or
+            path.endswith("/share/facebook-page") or "/share/project/" in path):
         response.headers["Cache-Control"] = "private, no-store"
     if path in {API_URL_ROUTES["facebook-page-callback"], API_URL_ROUTES["pinterest-callback"], API_URL_ROUTES["threads-callback"], API_URL_ROUTES["login-link-callback"],
                             API_URL_ROUTES["linkedin-callback"]}:
@@ -841,6 +842,86 @@ async def share_article_linkedin(article: ArticleDep, cur_user: CurUserDep, requ
     result = await to_thread(linkedin_service.share_article, article, cur_user, request)
     return JSONResponse(result, status_code=202 if result.get("status") == "unconfirmed" else 200,
                         headers={"Cache-Control": "no-store"})
+
+
+@route("get", "project-social-connection")
+async def project_social_connection(provider: str, cur_user: CurUserDep):
+    from project_social_service import connection_status
+
+    return await to_thread(connection_status, provider, cur_user)
+
+
+@route("post", "project-social-connection")
+async def connect_project_social(provider: str, cur_user: CurUserDep, request: Request):
+    from project_social_service import COOKIE_NAME, begin_connection, callback_path
+
+    _integration_mutation(request)
+    result, binding = await to_thread(begin_connection, provider, cur_user, request.cookies.get('token'))
+    response = JSONResponse(result)
+    if binding:
+        response.set_cookie(COOKIE_NAME, binding, max_age=600, path=callback_path(provider),
+                            secure=True, httponly=True, samesite='lax')
+    return response
+
+
+@route("get", "project-social-callback")
+async def project_social_callback(provider: str, cur_user: CurUserDep, request: Request):
+    from project_social_service import COOKIE_NAME, authorize, callback_path, complete_connection
+
+    authorize(cur_user, provider)
+    if provider == 'telegram':
+        raise HTTPException(404, 'Telegram connects through its bot')
+    try:
+        connected = await to_thread(
+            complete_connection, provider, cur_user, state=request.query_params.get('state'),
+            code=request.query_params.get('code'), binding=request.cookies.get(COOKIE_NAME),
+            auth_cookie=request.cookies.get('token'), denied=bool(request.query_params.get('error')),
+        )
+        outcome = 'connected' if connected else 'cancelled'
+    except HTTPException as error:
+        if error.status_code not in {409, 422, 429, 502, 503}:
+            raise
+        logger.warning('Project %s connection failed with status %s', provider, error.status_code)
+        outcome = 'error'
+    location = get_url(request, 'utils', absolute=True, project_provider=provider,
+                       project_outcome=outcome) + '#project-' + provider
+    response = RedirectResponse(location, status_code=303, headers={'Referrer-Policy': 'no-referrer'})
+    response.delete_cookie(COOKIE_NAME, path=callback_path(provider), secure=True, httponly=True, samesite='lax')
+    return response
+
+
+@route("delete", "project-social-connection")
+async def disconnect_project_social(provider: str, cur_user: CurUserDep, request: Request):
+    from project_social_service import disconnect
+
+    _integration_mutation(request)
+    return await to_thread(disconnect, provider, cur_user)
+
+
+@route("get", "project-pinterest-boards")
+async def project_pinterest_boards(cur_user: CurUserDep):
+    from project_social_service import pinterest_boards
+
+    return await to_thread(pinterest_boards, cur_user)
+
+
+@route("patch", "project-pinterest-boards")
+async def select_project_pinterest_board(cur_user: CurUserDep, request: Request):
+    from project_social_service import select_pinterest_board
+
+    _integration_mutation(request)
+    body = await read_json_body(request)
+    return await to_thread(select_pinterest_board, cur_user, body.get('board_id'))
+
+
+@route("post", "share-article-project-social")
+async def share_article_project_social(article: ArticleDep, provider: str, cur_user: CurUserDep, request: Request):
+    from project_social_service import publish
+
+    _integration_mutation(request)
+    body = await read_json_body(request)
+    result = await to_thread(publish, provider, article, cur_user, request, body.get('event_id'))
+    return JSONResponse(result, status_code=202 if result['status'] in {'processing', 'unconfirmed'} else 200)
 
 
 @route("get", "facebook-page-connection")

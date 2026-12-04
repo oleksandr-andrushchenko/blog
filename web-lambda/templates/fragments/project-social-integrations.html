@@ -1,0 +1,158 @@
+{% import 'fragments/project-social-destinations.html' as project with context %}
+{% set can_manage_project = check_auth(cur_user, Permission.MANAGE_PROJECT_SOCIAL) %}
+{% set show_facebook = facebook_page_publisher_enabled and check_auth(cur_user, Permission.MANAGE_FACEBOOK_PAGE) %}
+{% set project_destinations = project.destinations | selectattr('3') | list if can_manage_project else [] %}
+<section class="mb-4" id="project-social-accounts" aria-labelledby="project-social-accounts-heading">
+    <h2 class="h4 mb-2" id="project-social-accounts-heading">Project social accounts</h2>
+    {% if show_facebook or project_destinations %}
+        <div class="{{ {"def": 1, "sm": 2, "md": 3} | row_classes }} g-3 align-items-start">
+            {% if show_facebook %}
+                <div class="col">
+                    {% include "fragments/facebook-page-integration.html" %}
+                </div>
+            {% endif %}
+            {% for provider, label, icon, enabled in project_destinations %}
+                <div class="col">
+                    <section class="border rounded p-4 bg-light" id="project-{{ provider }}" data-project-connection
+                             data-provider="{{ provider }}" data-label="{{ label }}"
+                             data-url="{{ url('project-social-connection', provider=provider, absolute=True) }}"
+                             {% if provider == 'pinterest' %}data-boards-url="{{ url('project-pinterest-boards', absolute=True) }}"{% endif %}>
+                        <h3 class="h5 mb-2"><i class="bi bi-{{ icon }} me-1" aria-hidden="true"></i>Project {{ label }}</h3>
+                        <p class="small mb-2" role="status" data-project-status>Checking connection…</p>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button type="button" class="btn btn-outline-dark btn-sm" data-project-connect disabled>Connect</button>
+                            <button type="button" class="btn btn-outline-dark btn-sm" data-project-disconnect disabled>Disconnect</button>
+                            <a class="btn btn-outline-dark btn-sm d-none" data-project-open target="_blank"
+                               rel="nofollow noopener noreferrer">Open in Telegram</a>
+                        </div>
+                        {% if provider == 'pinterest' %}
+                            <label class="form-label mt-3" for="project-pinterest-board">Public board</label>
+                            <select class="form-select" id="project-pinterest-board" data-project-board disabled></select>
+                        {% endif %}
+                    </section>
+                </div>
+            {% endfor %}
+        </div>
+    {% else %}
+        <p class="small text-secondary mb-0">No social publishing providers are configured for the project.</p>
+    {% endif %}
+</section>
+
+{% if project_destinations %}
+<script>
+  document.addEventListener("DOMContentLoaded", () => {
+    const callback = new URL(window.location.href)
+    const outcomeProvider = callback.searchParams.get("project_provider")
+    const outcome = callback.searchParams.get("project_outcome")
+    if (outcomeProvider) {
+      callback.searchParams.delete("project_provider")
+      callback.searchParams.delete("project_outcome")
+      history.replaceState(null, "", callback)
+    }
+
+    document.querySelectorAll("[data-project-connection]").forEach(panel => {
+      const {url, provider, label, boardsUrl} = panel.dataset
+      const status = panel.querySelector("[data-project-status]")
+      const connect = panel.querySelector("[data-project-connect]")
+      const disconnect = panel.querySelector("[data-project-disconnect]")
+      const open = panel.querySelector("[data-project-open]")
+      const board = panel.querySelector("[data-project-board]")
+      let connection = null
+      let pendingUntil = 0
+      let timer
+      let busy = false
+      let savedBoard = ""
+      let boardsLoaded = false
+      let callbackMessage = provider === outcomeProvider ? {
+        connected: "Connection saved.", cancelled: "Connection cancelled.", error: "Could not connect. Check account access and try again."
+      }[outcome] : ""
+
+      function controls() {
+        connect.disabled = busy || !connection?.configured
+        connect.classList.toggle("btn-dark", Boolean(connection?.connected))
+        connect.classList.toggle("btn-outline-dark", !connection?.connected)
+        connect.textContent = connection?.connected || connection?.reconnect_required ? "Reconnect" : "Connect"
+        disconnect.disabled = busy || !(connection?.connected || connection?.pending || connection?.reconnect_required)
+        if (board) board.disabled = busy || !connection?.connected || !boardsLoaded
+        panel.setAttribute("aria-busy", String(busy))
+      }
+
+      async function request(path, method = "GET", data) {
+        const response = await fetch(path, {method, credentials: "include", cache: "no-store",
+          signal: AbortSignal.timeout(20000),
+          ...(data ? {headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)} : {})})
+        const result = await response.json()
+        if (!response.ok) throw new Error(typeof result.details === "string" ? result.details : "Could not update the project account.")
+        return result
+      }
+
+      async function load() {
+        connection = await request(url)
+        status.textContent = connection.connected ? "Connected to " + connection.account + "." :
+          connection.pending ? "Finish selecting the project channel in Telegram." :
+          connection.reconnect_required ? "Reconnect the project account to continue publishing." :
+          connection.configured ? "No project account connected." : "Project publishing is unavailable."
+        if (callbackMessage) {
+          status.textContent += " " + callbackMessage
+          callbackMessage = ""
+        }
+        if (!connection.pending) {
+          pendingUntil = 0
+          open.classList.add("d-none")
+          open.removeAttribute("href")
+        }
+        if (board && connection.connected) {
+          boardsLoaded = false
+          const data = await request(boardsUrl)
+          board.replaceChildren(new Option("Choose a public board", ""))
+          for (const item of data.boards) board.append(new Option(item.name, item.id))
+          savedBoard = data.board_id || ""
+          board.value = savedBoard
+          boardsLoaded = true
+        }
+      }
+
+      async function run(action) {
+        if (busy) return
+        busy = true
+        clearTimeout(timer)
+        controls()
+        try { await action() } catch (error) {
+          status.textContent = error.message || ("Could not load the project " + label + " account.")
+          if (board) board.value = savedBoard
+        } finally {
+          busy = false
+          controls()
+          if (pendingUntil > Date.now()) timer = setTimeout(() => run(load), 4000)
+        }
+      }
+
+      connect.addEventListener("click", () => run(async () => {
+        const result = await request(url, "POST", {})
+        if (provider === "telegram") {
+          pendingUntil = result.expires_at
+          open.href = result.connect_url
+          open.classList.remove("d-none")
+          await load()
+        } else {
+          window.location.assign(result.connect_url)
+        }
+      }))
+      disconnect.addEventListener("click", () => run(async () => {
+        await request(url, "DELETE")
+        await load()
+      }))
+      board?.addEventListener("change", () => {
+        if (!board.value) { board.value = savedBoard; return }
+        run(async () => {
+          const data = await request(boardsUrl, "PATCH", {board_id: board.value})
+          savedBoard = data.board_id
+          status.textContent = "Project board saved."
+        })
+      })
+      window.addEventListener("pagehide", () => clearTimeout(timer), {once: true})
+      run(load)
+    })
+  })
+</script>
+{% endif %}

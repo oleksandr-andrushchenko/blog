@@ -84,6 +84,10 @@
                 {% endfor %}
             </div>
             <p class="small mt-2 mb-0 d-none" id="article-sharing-status" role="status" aria-live="polite"></p>
+            {% if cur_user.status == UserStatus.ACTIVE and check_auth(cur_user, Permission.UTILS)
+                  and check_auth(cur_user, Permission.MANAGE_PROJECT_SOCIAL) %}
+                {% include "fragments/project-article-sharing.html" %}
+            {% endif %}
         </div>
     </section>
     <script>

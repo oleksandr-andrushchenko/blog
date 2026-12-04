@@ -16,7 +16,7 @@ def remember_article_share(article, platform, result, *, actor, request, article
     if result.get('shared') is not True:
         return result
     field = f'{platform}_shared_at'
-    now = utc_now()
+    now = result.get('shared_at') or utc_now()
     remote_id = result.get('post_id', result.get('message_id'))
     try:
         recorded = record_article_share(article, actor, platform + '_publish', event_id or str(remote_id), request,
@@ -24,7 +24,7 @@ def remember_article_share(article, platform, result, *, actor, request, article
     except Exception:
         logger.exception('Could not save %s share state for article %s', platform, article.id)
     else:
-        if recorded:
+        if recorded and not platform.endswith('_site'):
             setattr(article, field, now)
     return result
 

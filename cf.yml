@@ -73,6 +73,31 @@ Parameters:
     Type: String
     Default: 'v27.0'
     AllowedPattern: '^v[0-9]+\.[0-9]+$'
+  InstagramAppId:
+    Type: String
+    Default: ''
+  InstagramAppSecret:
+    Type: String
+    Default: ''
+    NoEcho: true
+  InstagramTokenEncryptionKey:
+    Type: String
+    Default: ''
+    NoEcho: true
+  InstagramConfigId:
+    Type: String
+    Default: ''
+  XClientId:
+    Type: String
+    Default: ''
+  XClientSecret:
+    Type: String
+    Default: ''
+    NoEcho: true
+  XTokenEncryptionKey:
+    Type: String
+    Default: ''
+    NoEcho: true
   PinterestAppId:
     Type: String
     Default: ''
@@ -214,6 +239,24 @@ Conditions:
           - Fn::Equals: [!Ref FacebookPageAppSecret, '']
       - Fn::Not:
           - Fn::Equals: [!Ref FacebookPageTokenEncryptionKey, '']
+  InstagramPublishingEnabled:
+    Fn::And:
+      - Fn::Not:
+          - Fn::Equals: [!Ref InstagramAppId, '']
+      - Fn::Not:
+          - Fn::Equals: [!Ref InstagramAppSecret, '']
+      - Fn::Not:
+          - Fn::Equals: [!Ref InstagramTokenEncryptionKey, '']
+      - Fn::Not:
+          - Fn::Equals: [!Ref InstagramConfigId, '']
+  XProjectPublishingEnabled:
+    Fn::And:
+      - Fn::Not:
+          - Fn::Equals: [!Ref XClientId, '']
+      - Fn::Not:
+          - Fn::Equals: [!Ref XClientSecret, '']
+      - Fn::Not:
+          - Fn::Equals: [!Ref XTokenEncryptionKey, '']
   PinterestPublishingEnabled:
     Fn::And:
       - Fn::Not:
@@ -597,6 +640,9 @@ Resources:
               - Effect: Allow
                 Action: s3:PutObject
                 Resource: !Sub "${MediaOriginalsBucket.Arn}/*"
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${MediaOriginalsBucket.Arn}/project-publishing/*"
         - PolicyName: LambdaS3Policy
           PolicyDocument:
             Version: "2012-10-17"
@@ -605,6 +651,7 @@ Resources:
                 Action:
                   - s3:PutObject
                   - s3:DeleteObject
+                  - s3:GetObject
                 Resource: !Sub "arn:aws:s3:::${SiteBucket}/*"
         - PolicyName: LambdaCloudFrontInvalidationPolicy
           PolicyDocument:
@@ -651,6 +698,12 @@ Resources:
         IgnorePublicAcls: true
         BlockPublicPolicy: true
         RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireProjectPublishingMedia
+            Status: Enabled
+            Prefix: project-publishing/
+            ExpirationInDays: 1
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
@@ -773,6 +826,10 @@ Resources:
             Fn::If: [ThreadsPublishingEnabled, 'true', 'false']
           FACEBOOK_PAGE_PUBLISHER_ENABLED:
             Fn::If: [FacebookPagePublishingEnabled, 'true', 'false']
+          INSTAGRAM_PUBLISHER_ENABLED:
+            Fn::If: [InstagramPublishingEnabled, 'true', 'false']
+          X_PUBLISHER_ENABLED:
+            Fn::If: [XProjectPublishingEnabled, 'true', 'false']
           PINTEREST_PUBLISHER_ENABLED:
             Fn::If: [PinterestPublishingEnabled, 'true', 'false']
           LINKEDIN_PUBLISHER_ENABLED:
@@ -836,6 +893,13 @@ Resources:
           SITEMAP_FUNCTION_NAME: !Sub "${AWS::StackName}-${Stage}-sitemap"
           MEDIA_ORIGINALS_S3_BUCKET: !Ref MediaOriginalsBucket
           THREADS_APP_ID: !Ref ThreadsAppId
+          INSTAGRAM_APP_ID: !Ref InstagramAppId
+          INSTAGRAM_APP_SECRET: !Ref InstagramAppSecret
+          INSTAGRAM_TOKEN_ENCRYPTION_KEY: !Ref InstagramTokenEncryptionKey
+          INSTAGRAM_CONFIG_ID: !Ref InstagramConfigId
+          X_CLIENT_ID: !Ref XClientId
+          X_CLIENT_SECRET: !Ref XClientSecret
+          X_TOKEN_ENCRYPTION_KEY: !Ref XTokenEncryptionKey
           FACEBOOK_PAGE_APP_ID: !Ref FacebookPageAppId
           FACEBOOK_PAGE_APP_SECRET: !Ref FacebookPageAppSecret
           FACEBOOK_PAGE_TOKEN_ENCRYPTION_KEY: !Ref FacebookPageTokenEncryptionKey

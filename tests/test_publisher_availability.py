@@ -40,14 +40,15 @@ def test_each_provider_requires_all_credentials_or_a_nonsecret_web_flag(monkeypa
 def render(monkeypatch):
     monkeypatch.setattr(shared_utils, 'get_function_templates_dir', lambda: str(ROOT / 'web-lambda/templates'))
     environment = shared_utils.get_jinja2_env()
-    user = SimpleNamespace(id='owner', status='active', has_telegram_integration=False,
+    user = SimpleNamespace(id='owner', status='active', permissions=['regular'], has_telegram_integration=False,
                            has_threads_integration=False, has_linkedin_integration=False)
     request = get_web_request()
     from api_route_metadata import API_URL_ROUTES
     for name, path in API_URL_ROUTES.items():
         request.app.add_url_route(path, name)
     article = SimpleNamespace(id='example', owner_id='owner', status='published',
-                              telegram_shared_at=None, threads_shared_at=None, linkedin_shared_at=None)
+                              telegram_shared_at=None, threads_shared_at=None, linkedin_shared_at=None,
+                              project_shares={})
 
     def page(**changes):
         context = {'cur_user': user, 'article': article, 'request': request,
@@ -110,6 +111,15 @@ def test_web_capability_flags_do_not_include_publisher_secrets():
         assert provider + '_PUBLISHER_ENABLED' in web
     assert not any(name in web for name in ('TELEGRAM_PUBLISHER_BOT_TOKEN', 'THREADS_APP_SECRET', 'LINKEDIN_APP_SECRET',
                                             'FACEBOOK_PAGE_APP_SECRET', 'FACEBOOK_PAGE_TOKEN_ENCRYPTION_KEY'))
+
+
+def test_project_sharing_requires_project_permissions(render):
+    page, user, _ = render
+    assert not page(telegram_publisher_enabled=True)('[data-project-share]')
+    user.permissions = ['root']
+    share = page(telegram_publisher_enabled=True)('[data-project-share]')
+    assert len(share) == 1
+    assert share.attr('data-url').endswith('/articles/example/share/project/telegram')
 
 
 def test_facebook_page_sharing_is_available_only_to_authorized_owners(render):

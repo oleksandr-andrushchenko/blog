@@ -1,0 +1,119 @@
+{% import 'fragments/project-social-destinations.html' as project with context %}
+{% set enabled_destinations = project.destinations | selectattr('3') | list %}
+{% if enabled_destinations %}
+    <div class="border-top mt-3 pt-3">
+        <h3 class="h6">Project accounts</h3>
+        <div class="d-flex flex-wrap gap-2">
+            {% for provider, label, icon, enabled in enabled_destinations %}
+                {% set previous = article.project_shares.get(provider) %}
+                <div class="btn-group btn-group-sm" data-project-share
+                     data-provider="{{ provider }}" data-label="{{ label }}"
+                     data-status="{{ url('project-social-connection', provider=provider, absolute=True) }}"
+                     data-url="{{ url('share-article-project-social', article_id=article.id, provider=provider, absolute=True) }}"
+                     data-shared="{{ 'true' if previous else 'false' }}">
+                    <button type="button" class="btn btn-light" data-project-publish disabled>
+                        <i class="bi bi-{{ icon }} me-1" aria-hidden="true"></i>
+                        <span data-project-label>{{ label }}</span>
+                    </button>
+                    <a class="btn btn-outline-dark" href="{{ url('utils') }}#project-{{ provider }}"
+                       aria-label="Manage project {{ label }}" title="Manage project {{ label }}">
+                        <i class="bi bi-gear" aria-hidden="true"></i>
+                    </a>
+                    {% if previous and previous.post_url %}
+                        <a class="btn btn-outline-dark" href="{{ previous.post_url }}" target="_blank"
+                           rel="nofollow noopener noreferrer" aria-label="Open previous project {{ label }} post">
+                            <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+                        </a>
+                    {% endif %}
+                </div>
+            {% endfor %}
+        </div>
+        <p id="project-sharing-status" class="small mt-2 mb-0" role="status" aria-live="polite"></p>
+    </div>
+    <script>
+      document.addEventListener("DOMContentLoaded", () => {
+        const status = document.getElementById("project-sharing-status")
+        const canShare = {{ can_share | tojson }}
+
+        document.querySelectorAll("[data-project-share]").forEach(group => {
+          const {url, provider, label} = group.dataset
+          const button = group.querySelector("[data-project-publish]")
+          const caption = group.querySelector("[data-project-label]")
+          let shared = group.dataset.shared === "true"
+
+          function ready() {
+            caption.textContent = shared ? label + " · Shared" : label
+            button.className = "btn " + (shared ? "btn-success" : "btn-dark")
+            button.disabled = !canShare
+          }
+
+          fetch(group.dataset.status, {credentials: "include", cache: "no-store", signal: AbortSignal.timeout(15000)})
+            .then(response => {
+              if (!response.ok) throw new Error()
+              return response.json()
+            })
+            .then(connection => {
+              if (connection.connected && connection.ready !== false) ready()
+              else caption.textContent = label + (connection.configured ? " · Connect in Utils" : " · Unavailable")
+            })
+            .catch(() => {caption.textContent = label + " · Unavailable"})
+
+          button.addEventListener("click", async () => {
+            if (button.disabled || !canShare) return
+            button.disabled = true
+            button.setAttribute("aria-busy", "true")
+            caption.textContent = label + " · Sharing…"
+            status.textContent = ""
+            try {
+              const eventId = crypto.randomUUID()
+              let progress = false
+              for (let step = 0; step < 40; step++) {
+                const response = await fetch(url, {method: "POST", credentials: "include", cache: "no-store",
+                  signal: AbortSignal.timeout(30000), headers: {"Content-Type": "application/json"},
+                  body: JSON.stringify({event_id: eventId})})
+                const data = await response.json()
+                if (!response.ok) {
+                  if (!progress && [401, 403, 404, 409, 422, 429].includes(response.status)) {
+                    status.textContent = typeof data.details === "string" ? data.details : "Could not publish to project " + label + "."
+                    ready()
+                    return
+                  }
+                  throw new Error()
+                }
+                if (data.shared === true) {
+                  shared = true
+                  ready()
+                  status.textContent = "Shared to project " + label + "."
+                  if (typeof data.post_url === "string") {
+                    const target = new URL(data.post_url)
+                    const hosts = {telegram: ["t.me"], x: ["x.com"], pinterest: ["www.pinterest.com"],
+                      linkedin: ["www.linkedin.com"], threads: ["www.threads.com"], instagram: ["www.instagram.com"]}
+                    if (target.protocol === "https:" && !target.username && !target.password && hosts[provider].includes(target.hostname)) {
+                      const link = document.createElement("a")
+                      link.className = "ms-1"
+                      link.href = target.href
+                      link.target = "_blank"
+                      link.rel = "nofollow noopener noreferrer"
+                      link.textContent = "Open post"
+                      status.append(link)
+                    }
+                  }
+                  return
+                }
+                if (data.status !== "processing") break
+                progress = true
+                caption.textContent = label + " · Processing…"
+                await new Promise(resolve => setTimeout(resolve, Math.min(60, Math.max(1, data.retry_after || 1)) * 1000))
+              }
+            } catch (_) {
+              // A lost response can follow a public write.
+            } finally {
+              button.removeAttribute("aria-busy")
+            }
+            caption.textContent = label + " · Check account"
+            status.textContent = "Check the project " + label + " account before trying again."
+          })
+        })
+      })
+    </script>
+{% endif %}

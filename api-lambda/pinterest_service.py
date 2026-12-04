@@ -329,6 +329,10 @@ def _public_owned_board(board, connection):
 def list_boards(user, actor):
     _authorize(user, actor)
     token, connection = _access_token(actor)
+    return _list_owned_boards(token, connection)
+
+
+def _list_owned_boards(token, connection):
     boards, bookmark, seen = [], None, set()
     while True:
         params = {'page_size': 100}

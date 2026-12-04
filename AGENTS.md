@@ -584,3 +584,15 @@
 - Retain source secrets until exact names/ARNs, lifecycle and current value equality have been reviewed.
   Cleanup requires a separate explicit command, exact records only, and a 30-day recovery window; never
   force-delete. Migration alone does not authorize deployment or publishing.
+
+## Project social publishing
+
+- Project Telegram, Threads, Pinterest, LinkedIn, Instagram, and X connections are managed in Utils by active
+  accounts with `manage-project-social` and `utils`. Sharing additionally requires ownership and a published article.
+  Facebook Page management retains its existing permission. Personal integrations and public follow links are separate.
+- Project OAuth credentials stay API-owned. Bind callbacks to the operator, auth cookie, browser binding, and
+  current connection revision. Redact callback queries and referrers. Account erasure guards against deleting
+  a replacement connection. Publish receipts claim each step before the provider call, and uncertain results
+  never trigger an automatic retry. Confirmed project counts and history stay independent of personal shares.
+- Instagram cover conversion stages only the article cover under `project-publishing/` in the private originals
+  bucket. Keep the scoped lifecycle rule and short-lived read URL. See [Project social accounts](docs/project-social-integrations.md).

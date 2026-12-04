@@ -1,0 +1,30 @@
+# Project social accounts
+
+Active operators with both `utils` and `manage-project-social` can connect or replace the project's Telegram, Threads, Pinterest, LinkedIn, Instagram, and X accounts in **Utils**. The existing Facebook Page card keeps its `manage-facebook-page` permission. Root includes both permissions. **Project social accounts** remains visible to authorized operators when no provider is configured. Public site follow links and personal connections have their own settings and records.
+
+An authorized operator can publish an article they own after it is published. The article's sharing panel shows the project destinations alongside the existing personal options. Project and personal posts have independent receipts, share history, and counts. The provider receives the article title, public preview, canonical link, and, where supported, its cover. Instagram and Pinterest need a public cover. LinkedIn uses the connected member profile and creates a link post.
+
+## Provider setup
+
+| Destination | Application setup |
+| --- | --- |
+| Telegram | Use the existing publisher bot and webhook. Connect in Utils and use the bot's channel picker. The connecting Telegram account and the bot need posting access. |
+| Threads | Use the existing Threads OAuth app with `threads_basic` and `threads_content_publish`. |
+| Pinterest | Use the existing Pinterest app and publishing scopes. Pick a public board owned by the connected account in Utils. |
+| LinkedIn | Use the existing publishing app, version setting, and `openid profile w_member_social` permissions. Connect the member profile that represents the project. |
+| Instagram | Configure `INSTAGRAM_APP_ID`, `INSTAGRAM_CONFIG_ID`, `INSTAGRAM_APP_SECRET`, and `INSTAGRAM_TOKEN_ENCRYPTION_KEY`. Use Facebook Login for Business and select one Professional Instagram account with content publishing access. |
+| X | Configure `X_CLIENT_ID`, `X_CLIENT_SECRET`, and `X_TOKEN_ENCRYPTION_KEY`. Enable OAuth 2.0 with `tweet.read tweet.write users.read media.write offline.access`. |
+
+Register the exact callback `/integrations/project/<provider>/callback` on the HTTPS API origin for each OAuth provider. Use the lowercase provider name from its Utils card ID, such as `x` or `instagram`. Existing personal callback URLs continue to serve personal connections. Both application origins need HTTPS. For local OAuth development, use HTTPS origins configured in both Lambdas.
+
+The Instagram and X app secrets and persistent Fernet keys belong in production SecureString parameters. App and configuration IDs are String parameters. Deployment injects credentials into the API Lambda and sends capability flags to the web Lambda. Deploy the API, web, and CloudFormation changes together after authorization.
+
+Instagram can use a public JPEG cover. App-hosted covers are sized for Instagram and staged as JPEGs in the private originals bucket under `project-publishing/`. The presigned URL is valid for an hour and the bucket lifecycle removes the temporary object. X uploads app-hosted covers and can publish a link post when the cover uses an external URL.
+
+## Publish behavior
+
+Each explicit share uses a UUID. The API claims each publishing step before calling the provider and rechecks the published article, owner, and project connection. It performs later steps only for an active receipt. A timeout or incomplete confirmation requires checking the destination before starting a new share. An accepted remote post remains successful even if saving local history fails.
+
+A connecting operator's account erasure removes the associated project connection. A replacement recorded by another operator remains valid. Disconnecting or erasing the local connection leaves previous provider posts in place.
+
+TikTok Direct Post excludes tools limited to accounts managed by the app operator or their team. The project integration follows that restriction. [TikTok developer guidelines](https://developers.tiktok.com/docs/en/content-sharing-guidelines).

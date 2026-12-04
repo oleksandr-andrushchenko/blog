@@ -11,6 +11,10 @@ import sys
 
 # Explicit classification prevents credentials from entering plaintext SSM settings.
 SECRET_KEYS = frozenset({
+    'INSTAGRAM_APP_SECRET',
+    'INSTAGRAM_TOKEN_ENCRYPTION_KEY',
+    'X_CLIENT_SECRET',
+    'X_TOKEN_ENCRYPTION_KEY',
     'FACEBOOK_PAGE_APP_SECRET', 'FACEBOOK_PAGE_TOKEN_ENCRYPTION_KEY',
     'PINTEREST_APP_SECRET', 'PINTEREST_TOKEN_ENCRYPTION_KEY',
     'APP_SECRET', 'AUTH_JWT_SECRET', 'GOOGLE_OAUTH_CLIENT_SECRET',
@@ -20,6 +24,9 @@ SECRET_KEYS = frozenset({
     'BING_WEBMASTER_API_KEY', 'YANDEX_WEBMASTER_OAUTH_TOKEN', 'PEXELS_API_KEY', 'OPENAI_API_KEY',
 })
 CONFIG_KEYS = frozenset({
+    'INSTAGRAM_APP_ID',
+    'INSTAGRAM_CONFIG_ID',
+    'X_CLIENT_ID',
     'SES_FROM_EMAIL',
     'FACEBOOK_PAGE_APP_ID', 'FACEBOOK_PAGE_API_VERSION',
     'PINTEREST_APP_ID', 'SITE_TELEGRAM_CHANNEL_URL', 'SITE_THREADS_PROFILE_URL', 'SITE_PINTEREST_PROFILE_URL',
@@ -370,6 +377,13 @@ CF_PARAMETERS = {
     'TelegramBotToken': 'TELEGRAM_BOT_TOKEN',
     'ThreadsAppId': 'THREADS_APP_ID',
     'FacebookCredentialsSecretArn': 'FACEBOOK_CREDENTIALS_SECRET_ARN',
+    'InstagramAppId': 'INSTAGRAM_APP_ID',
+    'InstagramAppSecret': 'INSTAGRAM_APP_SECRET',
+    'InstagramTokenEncryptionKey': 'INSTAGRAM_TOKEN_ENCRYPTION_KEY',
+    'InstagramConfigId': 'INSTAGRAM_CONFIG_ID',
+    'XClientId': 'X_CLIENT_ID',
+    'XClientSecret': 'X_CLIENT_SECRET',
+    'XTokenEncryptionKey': 'X_TOKEN_ENCRYPTION_KEY',
     'FacebookPageAppId': 'FACEBOOK_PAGE_APP_ID',
     'FacebookPageAppSecret': 'FACEBOOK_PAGE_APP_SECRET',
     'FacebookPageTokenEncryptionKey': 'FACEBOOK_PAGE_TOKEN_ENCRYPTION_KEY',

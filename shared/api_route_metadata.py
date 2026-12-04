@@ -2,6 +2,10 @@
 
 API_URL_ROUTES = {
     "pinterest-connection": "/users/{user_id}/integrations/pinterest",
+    "project-social-connection": "/integrations/project/{provider}",
+    "project-social-callback": "/integrations/project/{provider}/callback",
+    "project-pinterest-boards": "/integrations/project/pinterest/boards",
+    "share-article-project-social": "/articles/{article_id}/share/project/{provider}",
     "facebook-page-connection": "/integrations/facebook-page",
     "facebook-page-callback": "/integrations/facebook-page/callback",
     "facebook-page-pages": "/integrations/facebook-page/pages",

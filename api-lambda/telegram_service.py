@@ -25,6 +25,7 @@ from web import HTTPException, jsonable
 
 INTEGRATION_KEY = "INTEGRATION#telegram"
 PENDING_KEY = "INTEGRATION#telegram#pending"
+PROJECT_PENDING_KEY = "PROJECT_OAUTH#telegram"
 CONNECT_LIFETIME_MS = 10 * 60 * 1000
 
 
@@ -173,8 +174,28 @@ def connection_status(user, actor):
     return jsonable(result)
 
 
-def begin_connection(user, actor):
-    authorize_owner(user, actor)
+def project_connection_status(actor, connection):
+    try:
+        _require_configuration()
+    except HTTPException:
+        return {'configured': False, 'connected': False}
+    ready = bool(connection and connection.get('bot_id') == _bot_id())
+    pending = _read(f'USER#{actor.id}', PROJECT_PENDING_KEY)
+    result = {'configured': True, 'connected': ready,
+              'pending': bool(pending and pending['expires_at'] > utc_now())}
+    if ready:
+        result['account'] = connection['channel_title']
+    return result
+
+
+def begin_connection(user, actor, *, project=False):
+    if project:
+        from project_social_service import authorize, connection_key
+
+        authorize(actor, 'telegram')
+        current = _read(*connection_key('telegram'))
+    else:
+        authorize_owner(user, actor)
     _require_configuration()
     bot = telegram_call("getMe")
     nonce = secrets.token_urlsafe(32)
@@ -183,12 +204,16 @@ def begin_connection(user, actor):
     session = {"user_id": user.id, "session_hash": digest, "request_id": secrets.randbelow(2**31),
                "bot_id": bot["id"], "bot_username": bot["username"],
                "expires_at": now + CONNECT_LIFETIME_MS, "created_at": now}
-    old = _read(f"USER#{user.id}", PENDING_KEY)
+    pending_key = PROJECT_PENDING_KEY if project else PENDING_KEY
+    if project:
+        session.update(project=True, site_revision=(current or {}).get('session_hash', ''))
+    session['ttl'] = session['expires_at'] // 1000
+    old = _read(f"USER#{user.id}", pending_key)
     writes = []
     _remove_session(writes, old)
     add_dynamodb_put_transact(writes, _session_key(digest), session)
-    add_dynamodb_put_transact(writes, (f"USER#{user.id}", PENDING_KEY), {
-        "session_hash": digest, "expires_at": session["expires_at"], "created_at": now,
+    add_dynamodb_put_transact(writes, (f"USER#{user.id}", pending_key), {
+        "session_hash": digest, "expires_at": session["expires_at"], "created_at": now, "ttl": session['ttl'],
     })
     if old:
         _guard(writes[-1]["Put"], old["session_hash"])
@@ -229,12 +254,20 @@ def disconnect(user, actor):
 def _active_session(session):
     if not session or session["expires_at"] <= utc_now() or session["bot_id"] != _bot_id():
         raise HTTPException(409, "Connection link expired. Connect again from your profile")
-    pending = _read(f"USER#{session['user_id']}", PENDING_KEY)
+    pending_key = PROJECT_PENDING_KEY if session.get('project') else PENDING_KEY
+    pending = _read(f"USER#{session['user_id']}", pending_key)
     if not pending or pending["session_hash"] != session["session_hash"]:
         raise HTTPException(409, "Connection link was cancelled. Connect again from your profile")
     user = find_user(session["user_id"])
     if not user or user.status != UserStatus.ACTIVE:
         raise HTTPException(403, "An active account is required")
+    if session.get('project'):
+        from project_social_service import authorize, connection_key
+
+        authorize(user, 'telegram')
+        current = _read(*connection_key('telegram'))
+        if (current or {}).get('session_hash', '') != session['site_revision']:
+            raise HTTPException(409, 'The project channel changed. Start again in Utils')
     return user
 
 
@@ -261,7 +294,8 @@ def _start_connection(message, nonce):
     writes[-1]["Put"]["ConditionExpression"] += " AND (attribute_not_exists(telegram_user_id) OR telegram_user_id = :actor)"
     writes[-1]["Put"]["ExpressionAttributeValues"][":actor"] = telegram_user_id
     add_dynamodb_put_transact(writes, _picker_key(telegram_user_id, session["request_id"]), session)
-    check = build_dynamodb_delete_item_params((f"USER#{session['user_id']}", PENDING_KEY))["Delete"]
+    pending_key = PROJECT_PENDING_KEY if session.get('project') else PENDING_KEY
+    check = build_dynamodb_delete_item_params((f"USER#{session['user_id']}", pending_key))["Delete"]
     _guard(check, session_hash, utc_now())
     writes.append({"ConditionCheck": check})
     _write(writes)
@@ -301,13 +335,25 @@ def _finish_connection(message):
               "bot_id": session["bot_id"], "bot_username": session["bot_username"],
               "verified_at": utc_now()}
     writes = []
-    add_dynamodb_put_transact(writes, (f"USER#{session['user_id']}", INTEGRATION_KEY), record)
-    add_dynamodb_delete_transact(writes, (f"USER#{session['user_id']}", PENDING_KEY))
+    project = session.get('project')
+    if project:
+        from project_social_service import add_active_guards, connection_key, revision_guard
+
+        record.update(owner_id=session['user_id'], account_id=record['channel_id'],
+                      session_hash=session['session_hash'], label=record['channel_title'])
+        add_dynamodb_put_transact(writes, connection_key('telegram'), record)
+        revision_guard(writes[-1]['Put'], session['site_revision'])
+        add_active_guards(writes, session['user_id'])
+    else:
+        add_dynamodb_put_transact(writes, (f"USER#{session['user_id']}", INTEGRATION_KEY), record)
+    pending_key = PROJECT_PENDING_KEY if project else PENDING_KEY
+    add_dynamodb_delete_transact(writes, (f"USER#{session['user_id']}", pending_key))
     _guard(writes[-1]["Delete"], session["session_hash"], utc_now())
     add_dynamodb_delete_transact(writes, _session_key(session["session_hash"]))
     add_dynamodb_delete_transact(writes, _picker_key(telegram_user_id, session["request_id"]))
     _guard(writes[-1]["Delete"], session["session_hash"])
-    _set_connection_flag(writes, session["user_id"], True, record)
+    if not project:
+        _set_connection_flag(writes, session["user_id"], True, record)
     _write(writes)
     # Finish the durable connection before this optional acknowledgement. Telegram may retry delivery.
     telegram_call("sendMessage", chat_id=telegram_user_id,
@@ -371,6 +417,33 @@ def share_article(article, actor, request):
     connection = get_connection(actor, actor)
     if not connection:
         raise HTTPException(409, "Connect a Telegram channel in your profile's Integrations tab first")
+    result = send_article_post(article, request, connection)
+    if not result['shared']:
+        return result
+    message_id = result['message_id']
+    url = get_article_url(request, article, absolute=True)
+    writes = []
+    add_dynamodb_put_transact(writes, _share_key(article.id, actor.id, connection['channel_id']), {
+        'article_id': article.id, 'owner_id': actor.id, 'channel_id': connection['channel_id'], **result,
+    })
+    put = writes[0]['Put']
+    put['ConditionExpression'] = 'attribute_not_exists(shared_at) OR shared_at <= :confirmed'
+    put['ExpressionAttributeValues'] = {':confirmed': result['shared_at']}
+    try:
+        from account_guard import add_account_guard
+        add_account_guard(writes, actor.id)
+        dynamodb_transact_write(writes)
+    except Exception:
+        logger.exception('Could not save confirmed Telegram channel history for article %s', article.id)
+    return remember_article_share(article, 'telegram', result, actor=actor, request=request, article_url=url,
+                                  post_url=result['post_url'],
+                                  event_id=f"{connection['channel_id']}:{message_id}")
+
+
+def send_article_post(article, request, connection, *, before_post=None):
+    _require_configuration()
+    if connection.get('bot_id') != _bot_id():
+        raise HTTPException(409, 'Reconnect the Telegram channel before sharing')
     _verify_posting(connection["channel_id"], connection["telegram_user_id"], connection["bot_id"], timeout=5)
     media = article_media(article, request)
     url = get_article_url(request, article, absolute=True)
@@ -393,6 +466,8 @@ def share_article(article, actor, request):
             raise HTTPException(422, "Article details are too long to share to Telegram")
         description = description.encode("utf-16-le")[:available * 2].decode("utf-16-le", errors="ignore") + "…"
         text = template.render(context, description=description)
+    if before_post is not None:
+        before_post()
     try:
         if media:
             message = _send_article_media(connection['channel_id'], media, text)
@@ -406,25 +481,8 @@ def share_article(article, actor, request):
     message_id = message.get('message_id') if isinstance(message, dict) else None
     if isinstance(message_id, bool) or not isinstance(message_id, int) or message_id <= 0:
         return {'shared': False, 'status': 'unconfirmed', 'channel_title': connection['channel_title']}
-    result = {'shared': True, 'message_id': message_id, 'channel_title': connection['channel_title'],
+    return {'shared': True, 'message_id': message_id, 'channel_title': connection['channel_title'],
               'post_url': _message_url(message, connection), 'shared_at': utc_now()}
-    writes = []
-    add_dynamodb_put_transact(writes, _share_key(article.id, actor.id, connection['channel_id']), {
-        'article_id': article.id, 'owner_id': actor.id, 'channel_id': connection['channel_id'], **result,
-    })
-    put = writes[0]['Put']
-    put['ConditionExpression'] = 'attribute_not_exists(shared_at) OR shared_at <= :confirmed'
-    put['ExpressionAttributeValues'] = {':confirmed': result['shared_at']}
-    try:
-        from account_guard import add_account_guard
-        add_account_guard(writes, actor.id)
-        dynamodb_transact_write(writes)
-    except Exception:
-        logger.exception('Could not save confirmed Telegram channel history for article %s', article.id)
-    return remember_article_share(article, 'telegram', result, actor=actor, request=request, article_url=url,
-                                  post_url=result['post_url'],
-                                  event_id=f"{connection['channel_id']}:{message_id}")
-
 
 def _message_url(message, connection):
     chat = message.get('chat') or {}

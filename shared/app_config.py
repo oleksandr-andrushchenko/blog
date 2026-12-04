@@ -40,6 +40,15 @@ def _get_live_config() -> dict[str, Any]:
         "facebook_page_token_encryption_key": os.getenv("FACEBOOK_PAGE_TOKEN_ENCRYPTION_KEY", ""),
         "facebook_page_api_version": os.getenv("FACEBOOK_PAGE_API_VERSION", "v27.0"),
         "facebook_page_publisher_enabled": os.getenv("FACEBOOK_PAGE_PUBLISHER_ENABLED"),
+        "instagram_app_id": os.getenv("INSTAGRAM_APP_ID", ""),
+        "instagram_app_secret": os.getenv("INSTAGRAM_APP_SECRET", ""),
+        "instagram_token_encryption_key": os.getenv("INSTAGRAM_TOKEN_ENCRYPTION_KEY", ""),
+        "instagram_config_id": os.getenv("INSTAGRAM_CONFIG_ID", ""),
+        "x_client_id": os.getenv("X_CLIENT_ID", ""),
+        "x_client_secret": os.getenv("X_CLIENT_SECRET", ""),
+        "x_token_encryption_key": os.getenv("X_TOKEN_ENCRYPTION_KEY", ""),
+        "instagram_publisher_enabled": os.getenv("INSTAGRAM_PUBLISHER_ENABLED"),
+        "x_publisher_enabled": os.getenv("X_PUBLISHER_ENABLED"),
         "pinterest_app_id": os.getenv("PINTEREST_APP_ID", ""),
         "pinterest_app_secret": os.getenv("PINTEREST_APP_SECRET", ""),
         "pinterest_token_encryption_key": os.getenv("PINTEREST_TOKEN_ENCRYPTION_KEY", ""),
@@ -256,5 +265,8 @@ def get_publisher_enabled(provider: str) -> bool:
                    'facebook_page': ('facebook_page_app_id', 'facebook_page_app_secret', 'facebook_page_token_encryption_key'),
                    'pinterest': ('pinterest_app_id', 'pinterest_app_secret', 'pinterest_token_encryption_key'),
                    'threads': ('threads_app_id', 'threads_app_secret', 'threads_token_encryption_key'),
-                   'linkedin': ('linkedin_app_id', 'linkedin_app_secret', 'linkedin_token_encryption_key')}
+                   'linkedin': ('linkedin_app_id', 'linkedin_app_secret', 'linkedin_token_encryption_key'),
+                   'instagram': ('instagram_app_id', 'instagram_app_secret', 'instagram_token_encryption_key',
+                                 'instagram_config_id'),
+                   'x': ('x_client_id', 'x_client_secret', 'x_token_encryption_key')}
     return all(str(settings.get(key) or '').strip() for key in credentials[provider])
