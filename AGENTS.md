@@ -128,8 +128,8 @@
   listed in `tests/test_dummy_fixtures.py`. Keep fixture references within this set and preserve dimensions
   in image filenames so the existing article cover extractor recognizes them. Static builds exclude UUID assets.
 - The default social image is `sysdespro_1200x630.png`; keep `site_img_filename`
-  aligned in local site configuration and `tests/site-config.json`. Its white
-  diagram-tree icon on blue is also used by the tracked favicon and manifest assets.
+  aligned in local site configuration and `tests/site-config.json`. Its blue Hex Network
+  mark, with one root and three leaf nodes, is also used by the tracked favicon and manifest assets.
 
 - Store layouts and page templates in the owning Lambda's templates root; store reusable partial HTML templates in
   `fragments`.
