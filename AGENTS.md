@@ -130,6 +130,7 @@
 - The default social image is `sysdespro_1200x630.png`; keep `site_img_filename`
   aligned in local site configuration and `tests/site-config.json`. Its blue Hex Network
   mark, with one root and three leaf nodes, is also used by the tracked favicon and manifest assets.
+  The navbar uses the configurable `site_logo_filename` (default `favicon.svg`) instead of a Bootstrap icon.
 
 - Store layouts and page templates in the owning Lambda's templates root; store reusable partial HTML templates in
   `fragments`.

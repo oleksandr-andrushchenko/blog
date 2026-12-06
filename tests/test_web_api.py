@@ -169,12 +169,22 @@ def get_article_href(article: dict, user: dict | None = None) -> str:
 
 def check_header(doc, user_alias: str | None):
     header_el = doc("header")
+    brand = header_el('a.navbar-brand')
+    assert brand('img[src$="/favicon.svg"][alt=""][width="28"][height="28"]')
+    assert not brand('i.bi')
     assert header_el('a[href$="/"]')
     assert header_el('a[href$="/articles"]')
     assert header_el('a[href$="/categories"]').parent().next()('a[href$="/tags"]').text() == "Topics"
     assert not header_el('a[href$="/users"]')
+    footer = doc("#site-footer")
+    navigation = footer('nav[aria-label="Footer navigation"]')
     for path, label in (("/tags", "Topics"), ("/users", "Community")):
-        assert doc("footer")(f'a[href$="{path}"]').text() == label
+        assert navigation(f'a[href$="{path}"]').text() == label
+    legal = footer('nav[aria-label="Legal and privacy"]')
+    assert [link.text() for link in legal("a").items()] == [
+        "Privacy", "Rules", "Terms", "Content reuse", "Account deletion",
+    ]
+    assert not footer('nav[aria-label="Social profiles"]')
     assert header_el('a[href$="/contacts"]')
     if user_alias:
         assert header_el('a[href$="/articles/new"]')

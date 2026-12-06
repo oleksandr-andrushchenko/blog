@@ -1,4 +1,5 @@
 {
+  "site_logo_filename": "favicon.svg",
   "show_favicon": false,
   "meta_robots": "noindex, nofollow",
   "fonts": {},

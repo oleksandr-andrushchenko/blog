@@ -205,7 +205,7 @@ def test_category_covers_have_safe_standalone_and_listing_loading(render):
     categories = [SimpleNamespace(name=f"Category {i}", slug=f"category-{i}", description="Description",
                                   published_articles_count=0, image_filename=f"category-{i}_1200x800.jpg")
                   for i in range(3)]
-    images = Elements(render("categories.html", categories=categories)).tags["img"]
+    images = [dict(image.attrib) for image in PyQuery(render("categories.html", categories=categories))("main img")]
     assert [image["loading"] for image in images] == ["eager", "eager", "lazy"]
     assert all(image["decoding"] == "async" for image in images)
     standalone = Elements(render("fragments/category.html", category=categories[0])).tags["img"]
