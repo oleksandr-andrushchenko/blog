@@ -32,7 +32,7 @@
                     {% endif %}
                     {% if topic.articles_count or can_edit %}
                         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-auto">
-                            {% with count=topic.articles_count, count_icon="pencil" %}
+                            {% with count=topic.articles_count %}
                                 {% include "fragments/catalog-article-count.html" %}
                             {% endwith %}
                             {% if can_edit %}

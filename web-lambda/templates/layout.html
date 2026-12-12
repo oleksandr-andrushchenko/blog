@@ -171,7 +171,7 @@
                     {% if cur_user %}
                         {% if not banned_session and check_auth(cur_user, Permission.CREATE_ARTICLE) %}
                             <li class="nav-item">
-                                <a class="nav-link bi bi-pencil-fill"
+                                <a class="nav-link bi bi-pencil"
                                    href="{{ url("new-article") }}">
                                     New article
                                 </a>
@@ -246,7 +246,7 @@
                         {% endif %}
                     {% else %}
                         <li class="nav-item">
-                            <a class="nav-link bi bi-pencil-fill"
+                            <a class="nav-link bi bi-pencil"
                                href="{{ url("login", redirect_url=url("new-article")) }}" rel="nofollow">
                                 New article
                             </a>

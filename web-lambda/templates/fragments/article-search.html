@@ -21,7 +21,7 @@
         </a>
         <a href="{{ url('new-article') if cur_user else url('login', redirect_url=url('new-article')) }}"
            class="btn btn-warning d-flex align-items-center gap-2"{% if not cur_user %} rel="nofollow"{% endif %}>
-            <i class="bi bi-pencil-square d-none d-sm-inline-block" aria-hidden="true"></i>
+            <i class="bi bi-pencil d-none d-sm-inline-block" aria-hidden="true"></i>
             <span class="d-sm-none">Write</span>
             <span class="d-none d-sm-inline">Write an article</span>
         </a>

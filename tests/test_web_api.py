@@ -270,6 +270,7 @@ def check_articles(doc, articles_count: int, unpublished_control: bool, rejected
     articles_el = main_el("#" + css_id)
     if articles_count:
         assert len(articles_el(".article")) == articles_count
+        assert len(articles_el(".article .catalog-card-type .bi-pencil")) == articles_count
         for article_alias in article_aliases:
             article = get_dynamodb_article(article_ids[article_alias])
             user = get_dynamodb_user(article["user_id"])

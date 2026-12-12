@@ -10,7 +10,7 @@
 {% endmacro %}
 
 <form id="article-form" novalidate>
-    {% call form_section('article-details-heading', 'Article details', 'pencil-fill') %}
+    {% call form_section('article-details-heading', 'Article details', 'pencil') %}
         <div class="mb-3">
             <label class="form-label label-required" for="title">Title</label>
             <textarea class="form-control h1" id="title" name="title" rows="1" autofocus>{{ article.title if article else "" }}</textarea>

@@ -11,7 +11,7 @@
 
         <div class="d-flex flex-wrap align-items-center gap-2">
             <a href="{{ url('new-article') if cur_user else url('login', redirect_url=url('new-article')) }}"
-               class="btn btn-dark bi bi-pencil-fill"{% if not cur_user %} rel="nofollow"{% endif %}>
+               class="btn btn-dark bi bi-pencil"{% if not cur_user %} rel="nofollow"{% endif %}>
                 Write an article
             </a>
             <a href="{{ url("earn") }}" class="btn btn-dark btn-sm bi bi-stars">
