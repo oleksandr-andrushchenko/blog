@@ -17,27 +17,25 @@
     <h1>{{ title }}</h1>
     <p class="small text-secondary">{{ page_metadata.subtitle }}</p>
 
-    {% if cur_user.status == UserStatus.ACTIVE
-          and (check_auth(cur_user, Permission.MANAGE_PROJECT_SOCIAL)
-               or check_auth(cur_user, Permission.MANAGE_FACEBOOK_PAGE)) %}
-        {% include "fragments/project-social-integrations.html" %}
-    {% endif %}
-
     <div class="{{ {"def": 1, "sm": 2, "md": 3} | row_classes }} g-3 align-items-start mb-4"
          data-masonry-options='{"percentPosition": true, "itemSelector": ".col"}'>
+        {% if cur_user.status == UserStatus.ACTIVE
+              and (check_auth(cur_user, Permission.MANAGE_PROJECT_SOCIAL)
+                   or check_auth(cur_user, Permission.MANAGE_FACEBOOK_PAGE)) %}
+            {% include "fragments/project-social-integrations.html" %}
+        {% endif %}
         {% if check_auth(cur_user, Permission.GENERATE_SITEMAP) %}
             <div class="col">
                 <section class="border rounded p-4 bg-light">
-                    <h2 class="h4 mb-2">Generate Sitemap</h2>
+                    <h2 class="h5 mb-0">Generate sitemap</h2>
 
-                    <p class="small text-muted mb-3">
-                        Generate the latest sitemap.xml and notify search engines about updated pages.
-                        Use this after publishing or updating content to improve indexing speed.
+                    <p class="small text-secondary mb-3">
+                        Generate an updated sitemap and notify search engines about changed pages.
                     </p>
 
                     <form id="generate-sitemap-form" novalidate>
                         <button class="btn btn-dark" type="submit">
-                            <i class="bi bi-diagram-3" aria-hidden="true"></i> Generate & Notify
+                            <i class="bi bi-diagram-3" aria-hidden="true"></i> Generate sitemap
                         </button>
                     </form>
 
@@ -56,9 +54,9 @@
         {% if check_auth(cur_user, Permission.DROP_CDN_CACHE) %}
             <div class="col">
                 <section class="border rounded p-4 bg-light">
-                    <h2 class="h4 mb-2">Drop Static CDN Cache</h2>
+                    <h2 class="h5 mb-0">Clear static asset cache</h2>
 
-                    <p class="small text-muted mb-3">
+                    <p class="small text-secondary mb-3">
                         Invalidate files cached by static asset CloudFront.
                     </p>
 
@@ -68,7 +66,7 @@
                                value="/robots.txt,/sitemap.xml,/scripts.js,/styles.css"
                                placeholder="Add cache path" autocomplete="off">
                         <button class="btn btn-dark" type="submit">
-                            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Drop
+                            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Invalidate paths
                         </button>
                     </form>
 
@@ -106,9 +104,9 @@
         {% if check_auth(cur_user, Permission.UPSERT_REDIRECT) %}
             <div class="col">
                 <section class="border rounded p-4 bg-light">
-                    <h2 class="h4 mb-2">Upsert Redirect</h2>
+                    <h2 class="h5 mb-0">Page redirects</h2>
 
-                    <p class="small text-muted mb-3">
+                    <p class="small text-secondary mb-3">
                         Permanently redirect a missing page to its current root-relative URL.
                     </p>
 
@@ -124,7 +122,7 @@
                                    placeholder="/new-page">
                         </div>
                         <button class="btn btn-dark" type="submit">
-                            <i class="bi bi-save" aria-hidden="true"></i> Upsert
+                            <i class="bi bi-save" aria-hidden="true"></i> Save redirect
                         </button>
                     </form>
 

@@ -2,22 +2,21 @@
 {% set can_manage_project = check_auth(cur_user, Permission.MANAGE_PROJECT_SOCIAL) %}
 {% set show_facebook = facebook_page_publisher_enabled and check_auth(cur_user, Permission.MANAGE_FACEBOOK_PAGE) %}
 {% set project_destinations = project.destinations | selectattr('3') | list if can_manage_project else [] %}
-<section class="mb-4" id="project-social-accounts" aria-labelledby="project-social-accounts-heading">
-    <h2 class="h4 mb-2" id="project-social-accounts-heading">Project social accounts</h2>
-    {% if show_facebook or project_destinations %}
-        <div class="{{ {"def": 1, "sm": 2, "md": 3} | row_classes }} g-3 align-items-start">
-            {% if show_facebook %}
-                <div class="col">
+<div class="col">
+    <section class="border rounded p-4 bg-light" id="project-social-accounts" aria-labelledby="project-social-accounts-heading">
+        <h2 class="h5 mb-0" id="project-social-accounts-heading">Project social accounts</h2>
+        <p class="small text-secondary mb-3">Connect the accounts authorized admins can publish articles to.</p>
+        {% if show_facebook or project_destinations %}
+            <div class="d-flex flex-column gap-3">
+                {% if show_facebook %}
                     {% include "fragments/facebook-page-integration.html" %}
-                </div>
-            {% endif %}
-            {% for provider, label, icon, enabled in project_destinations %}
-                <div class="col">
-                    <section class="border rounded p-4 bg-light" id="project-{{ provider }}" data-project-connection
+                {% endif %}
+                {% for provider, label, icon, enabled in project_destinations %}
+                    <section class="border-top pt-3" id="project-{{ provider }}" data-project-connection
                              data-provider="{{ provider }}" data-label="{{ label }}"
                              data-url="{{ url('project-social-connection', provider=provider, absolute=True) }}"
                              {% if provider == 'pinterest' %}data-boards-url="{{ url('project-pinterest-boards', absolute=True) }}"{% endif %}>
-                        <h3 class="h5 mb-2"><i class="bi bi-{{ icon }} me-1" aria-hidden="true"></i>Project {{ label }}</h3>
+                        <h3 class="h6 mb-2"><i class="bi bi-{{ icon }} me-1" aria-hidden="true"></i>Project {{ label }}</h3>
                         <p class="small mb-2" role="status" data-project-status>Checking connection…</p>
                         <div class="d-flex flex-wrap gap-2">
                             <button type="button" class="btn btn-outline-dark btn-sm" data-project-connect disabled>Connect</button>
@@ -30,13 +29,13 @@
                             <select class="form-select" id="project-pinterest-board" data-project-board disabled></select>
                         {% endif %}
                     </section>
-                </div>
-            {% endfor %}
-        </div>
-    {% else %}
-        <p class="small text-secondary mb-0">No social publishing providers are configured for the project.</p>
-    {% endif %}
-</section>
+                {% endfor %}
+            </div>
+        {% else %}
+            <p class="small text-secondary mb-0">No social publishing providers are configured for the project.</p>
+        {% endif %}
+    </section>
+</div>
 
 {% if project_destinations %}
 <script>

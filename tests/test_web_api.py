@@ -1722,7 +1722,14 @@ def test_admin_page_sitemap_and_cache_endpoints_success_and_failure(guest_client
 
     utils_success = get(root_client, "/utils")
     assert utils_success.status_code == 200
-    assert 'id="upsert-redirect-form"' in utils_success.text
+    utils = pq(utils_success.text)
+    grid = utils('[data-masonry-options]')
+    assert utils('script[src*="masonry-layout"]')
+    assert json.loads(grid.attr('data-masonry-options'))['itemSelector'] == '.col'
+    assert [card('h2').text() for card in grid.children('.col').items()] == [
+        'Project social accounts', 'Generate sitemap', 'Clear static asset cache', 'Page redirects',
+    ]
+    assert grid('#upsert-redirect-form')
     utils_failure = get(guest_client, "/utils")
     assert utils_failure.status_code == 401
 
