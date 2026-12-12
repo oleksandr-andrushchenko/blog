@@ -22,26 +22,27 @@ import web_utils
 from query_dtos import ArticleQueryDTO
 
 
-def test_sitemap_escapes_urls_paginates_tags_and_uses_real_dates(monkeypatch):
-    tag_cursor = shared_utils.encode_offset({"pk": "POST_TAG#cache", "sk": "META", "tag_type_pk": "POST_TAG", "created_at": 1})
+def test_sitemap_escapes_urls_paginates_topics_and_uses_real_dates(monkeypatch):
+    topic_cursor = shared_utils.encode_offset({"pk": "POST_TAG#cache", "sk": "META", "tag_type_pk": "POST_TAG", "created_at": 1})
     saved = []
     queries = []
     submissions = []
-    tag = SimpleNamespace(slug="cache", articles_count=1, offset=tag_cursor)
-    last_tag = SimpleNamespace(slug="queues", articles_count=1, offset=None)
+    topic = SimpleNamespace(slug="cache", articles_count=1, offset=topic_cursor)
+    last_topic = SimpleNamespace(slug="queues", articles_count=3, offset=None)
 
-    def tags(query):
+    def topics(query):
         queries.append(query.offset)
-        return [tag] if query.offset is None else [last_tag]
+        return [topic] if query.offset is None else [last_topic]
 
     monkeypatch.setattr(api_utils, "verify_authorization", lambda *a: None)
-    monkeypatch.setattr(api_utils, "get_url", lambda req, name, absolute: f"https://example.com/{name}?a=1&b=2")
+    monkeypatch.setattr(api_utils, "get_url", lambda req, name, absolute, slug=None:
+                        f"https://example.com/{name}/{slug}" if slug else f"https://example.com/{name}?a=1&b=2")
     monkeypatch.setattr(api_utils, "get_articles_url", lambda req, **kw:
-                        f"https://example.com/{kw['type']}/{kw.get('category') or '/'.join(kw['tags'])}/articles")
+                        f"https://example.com/{kw['type']}/{kw.get('category') or '/'.join(kw['topics'])}/articles")
     monkeypatch.setattr(api_utils, "get_users_url", lambda req, **kw: "https://example.com/users")
-    monkeypatch.setattr(api_utils, "get_tags", tags)
+    monkeypatch.setattr(api_utils, "get_topics", topics)
     monkeypatch.setattr(api_utils, "get_categories", lambda: [
-        SimpleNamespace(slug="architecture", published_articles_count=1),
+        SimpleNamespace(slug="architecture", published_articles_count=3),
         SimpleNamespace(slug="empty", published_articles_count=0)])
     monkeypatch.setattr(api_utils, "get_latest_articles", lambda query: [
         SimpleNamespace(updated_at=1_700_000_000_000, published_at=1_650_000_000_000, created_at=1_600_000_000_000, offset=None)])
@@ -58,19 +59,22 @@ def test_sitemap_escapes_urls_paginates_tags_and_uses_real_dates(monkeypatch):
     entries = fromstring(saved[0]).findall("s:url", ns)
     urls = [e.findtext("s:loc", namespaces=ns) for e in entries]
     assert count == len(urls) == len(set(urls))
-    assert queries == [None, tag_cursor]
+    assert queries == [None, topic_cursor]
     assert "https://example.com/policy?a=1&b=2" in urls
     assert "https://example.com/latest/queues/articles" in urls
+    assert "https://example.com/topic/queues" in urls
+    assert "https://example.com/topic/cache" not in urls
     article = entries[urls.index("https://example.com/@author/article")]
     assert article.findtext("s:lastmod", namespaces=ns) == "2023-11-14"
     assert entries[0].find("s:lastmod", ns) is None
     assert "https://example.com/latest/architecture/articles" in urls
+    assert "https://example.com/category/architecture" in urls
     assert not any("/empty/" in url for url in urls)
     assert submissions[0][2] == ["/sitemap*"]
     assert submissions[1][2] == "https://static.example.com/sitemap.xml"
 
 
-def test_tag_archive_keeps_query_order_and_cursor_after_batch_read(monkeypatch):
+def test_topic_archive_keeps_query_order_and_cursor_after_batch_read(monkeypatch):
     cursor = {"pk": "POST_TAG_COMBO#cache", "sk": "last"}
     client = SimpleNamespace(batch_get_item=lambda **kw: {
         "Responses": {"articles": [{"id": "older"}, {"id": "newer"}]}})
@@ -79,7 +83,7 @@ def test_tag_archive_keeps_query_order_and_cursor_after_batch_read(monkeypatch):
     monkeypatch.setattr(shared_utils, "get_dynamodb_table", lambda: table)
     monkeypatch.setattr(shared_utils, "article_from_dynamodb", lambda item: SimpleNamespace(id=item["id"], offset=None))
 
-    articles = shared_utils.get_latest_articles_by_tags(ArticleQueryDTO(tags=["cache"]))
+    articles = shared_utils.get_latest_articles_by_topics(ArticleQueryDTO(topics=["cache"]))
 
     assert [article.id for article in articles] == ["newer", "older"]
     assert shared_utils.decode_offset(articles[-1].offset) == cursor
@@ -159,14 +163,14 @@ def test_oversized_sitemap_entry_is_not_uploaded(monkeypatch):
 
 @pytest.mark.parametrize("type_", ["latest", "popular"])
 @pytest.mark.parametrize("empty_final_page", [False, True])
-def test_category_tag_filter_fills_page_and_keeps_scanned_cursor(monkeypatch, type_, empty_final_page):
-    query = ArticleQueryDTO(category="architecture", tags=["queues"], type=type_, limit=2)
+def test_category_topic_filter_fills_page_and_keeps_scanned_cursor(monkeypatch, type_, empty_final_page):
+    query = ArticleQueryDTO(category="architecture", topics=["queues"], type=type_, limit=2)
     calls = []
     pages = {
-        None: [SimpleNamespace(id="skip", tags=["cache"], offset=None),
-               SimpleNamespace(id="first", tags=["queues"], offset="page-two")],
-        "page-two": [SimpleNamespace(id="skip-again", tags=[], offset="page-three")],
-        "page-three": [] if empty_final_page else [SimpleNamespace(id="second", tags=["queues"], offset="page-four")],
+        None: [SimpleNamespace(id="skip", topics=["cache"], offset=None),
+               SimpleNamespace(id="first", topics=["queues"], offset="page-two")],
+        "page-two": [SimpleNamespace(id="skip-again", topics=[], offset="page-three")],
+        "page-three": [] if empty_final_page else [SimpleNamespace(id="second", topics=["queues"], offset="page-four")],
     }
     def fetch(page_query, user):
         calls.append((page_query.limit, page_query.offset))
@@ -180,11 +184,11 @@ def test_category_tag_filter_fills_page_and_keeps_scanned_cursor(monkeypatch, ty
     assert query.limit == 2 and query.offset is None
 
 
-def test_tag_filters_share_a_sorted_unique_url(monkeypatch):
+def test_topic_filters_share_a_sorted_unique_url(monkeypatch):
     monkeypatch.setattr(shared_utils, "get_url", lambda req, route, **kw: (route, kw))
-    query = ArticleQueryDTO(tags=["queues", "cache", "queues", ""])
-    assert query.tags == ["cache", "queues"]
-    assert shared_utils.get_articles_url(None, tags=["queues", "cache", "queues"]) == shared_utils.get_articles_url(None, query=query)
+    query = ArticleQueryDTO(topics=["queues", "cache", "queues", ""])
+    assert query.topics == ["cache", "queues"]
+    assert shared_utils.get_articles_url(None, topics=["queues", "cache", "queues"]) == shared_utils.get_articles_url(None, query=query)
 
 
 def test_sitemap_consumes_article_and_profile_pages_with_real_fallback_dates(monkeypatch):
@@ -209,7 +213,7 @@ def test_sitemap_consumes_article_and_profile_pages_with_real_fallback_dates(mon
     monkeypatch.setattr(api_utils, "get_users_url", lambda req, **kw: f"https://example.com/{kw['type']}/users")
     monkeypatch.setattr(api_utils, "get_article_url", lambda req, article, **kw: f"https://example.com/articles/{article.id}")
     monkeypatch.setattr(api_utils, "get_user_url", lambda req, user, **kw: f"https://example.com/users/{user.id}")
-    monkeypatch.setattr(api_utils, "get_tags", lambda query: [])
+    monkeypatch.setattr(api_utils, "get_topics", lambda query: [])
     monkeypatch.setattr(api_utils, "get_categories", lambda: [])
     monkeypatch.setattr(api_utils, "get_latest_articles", articles)
     monkeypatch.setattr(api_utils, "get_latest_users", users)
@@ -243,15 +247,15 @@ def test_query_validation_errors_are_not_reported_as_empty_results(monkeypatch, 
     assert (index_name or "base table") in caplog.text
 
 
-def test_tag_prefix_query_keeps_alphabetical_order_and_continuation(monkeypatch):
-    from query_dtos import TagQueryDTO
+def test_topic_prefix_query_keeps_alphabetical_order_and_continuation(monkeypatch):
+    from query_dtos import TopicQueryDTO
     cursor = {"pk": "POST_TAG#queues", "sk": "META", "tag_type_pk": "POST_TAG", "tag_name_sk": "queues"}
     calls = []
     def query(**kwargs):
         calls.append(kwargs)
         return {"Items": [{"tag_name_sk": "queues", "rating_sk": 1}], "LastEvaluatedKey": cursor}
     monkeypatch.setattr(shared_utils, "query_dynamodb_table", query)
-    tags = shared_utils.get_tags_by_prefix(TagQueryDTO(prefix="que", limit=1, offset=shared_utils.encode_offset(cursor)))
+    topics = shared_utils.get_topics_by_name(TopicQueryDTO(prefix="que", limit=1, offset=shared_utils.encode_offset(cursor)))
     assert calls[0]["scan_index_forward"] is True
     assert calls[0]["exclusive_start_key"] == cursor
-    assert shared_utils.decode_offset(tags[-1].offset) == cursor
+    assert shared_utils.decode_offset(topics[-1].offset) == cursor

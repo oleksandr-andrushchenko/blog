@@ -14,19 +14,13 @@
          'enabled': linkedin_publisher_enabled, 'connected': cur_user.has_linkedin_integration,
          'shared': article.linkedin_shared_at}
     ] %}
-    {% if facebook_page_publisher_enabled and cur_user.status == UserStatus.ACTIVE
-          and check_auth(cur_user, Permission.MANAGE_FACEBOOK_PAGE) and check_auth(cur_user, Permission.UTILS) %}
-        {% set sharing_platforms = sharing_platforms + [
-            {'key': 'facebook', 'name': 'Facebook Page', 'icon': 'facebook', 'route': 'share-article-facebook-page',
-             'enabled': true, 'connected': true, 'shared': article.facebook_shared_at,
-             'connection_url': url('utils') ~ '#facebook-page',
-             'connection_status_url': url('facebook-page-connection', absolute=True)}
-        ] %}
+    {% if cur_user.status == UserStatus.ACTIVE and check_auth(cur_user, Permission.UTILS) %}
+        {% include "fragments/project-article-sharing.html" %}
     {% endif %}
-    <section class="card shadow-sm my-4 article-sharing" aria-labelledby="article-sharing-heading">
+    <section class="card shadow-sm mb-4 article-sharing" aria-labelledby="article-sharing-heading">
         <div class="card-body">
-            <h2 id="article-sharing-heading" class="h4 card-title">
-                <i class="bi bi-share" aria-hidden="true"></i> Share article
+            <h2 id="article-sharing-heading" class="h5 card-title mb-0">
+                Publish to your accounts
             </h2>
             <p class="small text-secondary mb-3">Share to your connected accounts and channels.</p>
             {% if not can_share %}
@@ -36,65 +30,15 @@
                 </p>
             {% endif %}
             <div class="d-flex flex-wrap gap-2">
-                {% for platform in sharing_platforms %}
-                    {% set platform_connection_url = platform.connection_url | default(connection_url) %}
-                    {% set share_state = 'unavailable' if not platform.enabled else 'disconnected' if not platform.connected else 'shared' if platform.shared else 'connected' %}
-                    {% set connection_style = 'btn-light' if not platform.enabled else 'btn-dark' if platform.connected else 'btn-outline-dark' %}
-                    {% set share_action = platform.name ~ ' sharing is not available' if not platform.enabled else ('Share again to ' if platform.shared else 'Share to ') ~ platform.name if platform.connected else 'Connect ' ~ platform.name %}
-                    <div class="btn-group" role="group" aria-label="{{ platform.name }} sharing">
-                        {% if not platform.enabled %}
-                            <button type="button" class="btn btn-sm btn-light article-share-action"
-                                    id="{{ platform.key }}-share" data-state="unavailable"
-                                    aria-label="{{ share_action }}" title="{{ share_action }}" disabled>
-                        {% elif platform.connected %}
-                            <button type="button" class="btn btn-sm {{ 'btn-light' if platform.connection_status_url is defined else 'btn-success' if platform.shared else 'btn-dark' }} article-share-action"
-                                    id="{{ platform.key }}-share" data-state="{{ share_state }}"
-                                    data-platform="{{ platform.key }}" data-platform-name="{{ platform.name }}"
-                                    data-share-url="{{ url(platform.route, article_id=article.id, absolute=True) }}"
-                                    {% if platform.key == 'telegram' %}data-share-state-url="{{ url('telegram-share-state', article_id=article.id, absolute=True) }}" {% endif %}
-                                    data-profile-base="{{ platform.profile_base | default('') }}"
-                                    aria-label="{{ share_action }}" title="{{ share_action }}"
-                                    {% if platform.connection_status_url is defined %}
-                                        data-connection-status-url="{{ platform.connection_status_url }}"
-                                        data-can-share="{{ 'true' if can_share else 'false' }}"
-                                    {% endif %}
-                                    {% if not can_share or platform.connection_status_url is defined %}disabled{% endif %}>
-                        {% else %}
-                            <a href="{{ platform_connection_url }}" class="btn btn-sm btn-outline-dark article-share-action"
-                               id="{{ platform.key }}-share" data-state="disconnected"
-                               aria-label="{{ share_action }}" title="{{ share_action }}">
-                        {% endif %}
-                            <i class="bi bi-{{ platform.icon }} me-1" aria-hidden="true"></i>
-                            <span>{{ platform.name }}</span>
-                            <span class="mx-1" aria-hidden="true">·</span>
-                            <span data-share-state>{{ 'Checking…' if platform.connection_status_url is defined else 'Unavailable' if not platform.enabled else 'Connect' if not platform.connected else 'Shared' if platform.shared else 'Connected' }}</span>
-                        {% if not platform.enabled or platform.connected %}</button>{% else %}</a>{% endif %}
-                        {% if platform.connection_status_url is defined %}
-                            <a href="{{ platform_connection_url }}" class="btn btn-sm btn-outline-dark d-none" data-connect-action>
-                                <i class="bi bi-{{ platform.icon }} me-1" aria-hidden="true"></i>Connect {{ platform.name }}
-                            </a>
-                        {% endif %}
-                        {% if platform.enabled %}
-                            <a href="{{ platform_connection_url }}" class="btn btn-sm {{ connection_style }}"
-                               aria-label="Manage {{ platform.name }} connection" title="Manage {{ platform.name }} connection">
-                                <i class="bi bi-gear" aria-hidden="true"></i>
-                            </a>
-                        {% endif %}
-                    </div>
-                {% endfor %}
+                {% include "fragments/article-share-actions.html" %}
             </div>
             <p class="small mt-2 mb-0 d-none" id="article-sharing-status" role="status" aria-live="polite"></p>
-            {% if cur_user.status == UserStatus.ACTIVE and check_auth(cur_user, Permission.UTILS)
-                  and check_auth(cur_user, Permission.MANAGE_PROJECT_SOCIAL) %}
-                {% include "fragments/project-article-sharing.html" %}
-            {% endif %}
         </div>
     </section>
     <script>
       document.addEventListener('DOMContentLoaded', () => {
-        const status = document.getElementById('article-sharing-status')
-
         function message(text, button, username) {
+          const status = document.getElementById(button.dataset.statusId || 'article-sharing-status')
           status.textContent = text
           status.classList.remove('d-none')
           if (button.dataset.profileBase && typeof username === 'string' && username) {
@@ -106,6 +50,7 @@
             link.textContent = `Open ${button.dataset.platformName} profile`
             status.append(link)
           }
+          return status
         }
 
         function state(button, name, text, style = 'dark') {
@@ -157,7 +102,7 @@
                 if (data.shared && data.post_url) {
                   const destination = new URL(data.post_url)
                   if (destination.protocol === 'https:' && destination.hostname === 't.me' && !destination.username && !destination.password) {
-                    message(`Previously shared to ${data.channel_title}.`, button)
+                    const status = message(`Previously shared to ${data.channel_title}.`, button)
                     const link = document.createElement('a')
                     link.href = destination.href
                     link.target = '_blank'
@@ -217,7 +162,7 @@
               if (data.shared !== true) throw new Error('Unconfirmed share')
               state(button, 'shared', 'Shared', 'success')
               const destination = data.page_name || data.channel_title || (data.username ? `@${data.username}` : name)
-              message(`Shared to ${destination}.`, button)
+              const status = message(`Shared to ${destination}.`, button)
               if (typeof data.post_url === 'string') {
                 const destinationUrl = new URL(data.post_url)
                 if (destinationUrl.protocol === 'https:' &&

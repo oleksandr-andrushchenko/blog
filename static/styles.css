@@ -31,7 +31,7 @@
     max-width: 100%;
 }
 
-.tagify.form-control.tags-filter-input {
+.tagify.form-control.topics-filter-input {
     width: 18rem;
 }
 
@@ -93,7 +93,8 @@
     flex-basis: 100%;
 }
 
-#topic-prefix::-webkit-search-cancel-button {
+#topic-prefix::-webkit-search-cancel-button,
+#category-prefix::-webkit-search-cancel-button {
     -webkit-appearance: none;
     appearance: none;
 }
@@ -109,8 +110,8 @@
 }
 
 @media (min-width: 768px) {
-    .filter-toolbar > .filter-fields,
-    .filter-toolbar > .filter-fields > .filter-controls {
+    .filter-toolbar > .filter-fields:is(.show, .d-md-block),
+    .filter-toolbar > .filter-fields:is(.show, .d-md-block) > .filter-controls {
         display: contents !important;
     }
 }

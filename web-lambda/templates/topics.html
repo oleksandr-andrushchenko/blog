@@ -5,20 +5,20 @@
 {% set title = page_metadata.heading %}
 {% set subtitle = page_metadata.subtitle %}
 {% set meta_title = page_metadata.title %}
-{% set meta_robots = "noindex, follow" if tags_query.offset or tags_query.prefix else "index, follow" %}
-{% set meta_canonical_url = url("tags", type=None if tags_query.type == TagQueryDTO.DEFAULT_TYPE else tags_query.type,
-    prefix=tags_query.prefix,
-    limit=tags_query.limit if tags_query.limit != TagQueryDTO.DEFAULT_LIMIT else None, absolute=True) %}
+{% set meta_robots = "noindex, follow" if topics_query.offset or topics_query.prefix else "index, follow" %}
+{% set meta_canonical_url = url("topics", type=None if topics_query.type == TopicQueryDTO.DEFAULT_TYPE else topics_query.type,
+    prefix=topics_query.prefix,
+    limit=topics_query.limit if topics_query.limit != TopicQueryDTO.DEFAULT_LIMIT else None, absolute=True) %}
 {% set meta_desc = page_metadata.description %}
 
 {% block meta_schema %}
     {% set items = namespace(values=[]) %}
-    {% for tag in tags %}
+    {% for topic in topics %}
         {% set items.values = items.values + [{
             "@type": "ListItem",
             "position": loop.index,
-            "name": tag.name,
-            "url": articles_url(tags=[tag.slug], absolute=True)
+            "name": topic.name,
+            "url": url("topic", slug=topic.slug, absolute=True)
         }] %}
     {% endfor %}
     {{- {
@@ -38,22 +38,22 @@
             "@type": "BreadcrumbList",
             "itemListElement": [
                 {"@type": "ListItem", "position": 1, "name": "Home", "item": url("index", absolute=True)},
-                {"@type": "ListItem", "position": 2, "name": "Topics", "item": url("tags", absolute=True)}
+                {"@type": "ListItem", "position": 2, "name": "Topics", "item": url("topics", absolute=True)}
             ] + ([{
                 "@type": "ListItem",
                 "position": 3,
-                "name": tags_query.type | title,
+                "name": topics_query.type | title,
                 "item": meta_canonical_url
-            }] if tags_query.type != TagQueryDTO.DEFAULT_TYPE else [])
+            }] if topics_query.type != TopicQueryDTO.DEFAULT_TYPE else [])
         }
     } | tojson | safe -}}
 {% endblock %}
 
 {% block breadcrumbs %}
-    {% set breadcrumbs = {"Home": url("index"), "Topics": url("tags")} %}
+    {% set breadcrumbs = {"Home": url("index"), "Topics": url("topics")} %}
 
-    {% if tags_query.type and tags_query.type != TagQueryDTO.DEFAULT_TYPE %}
-        {% set breadcrumbs = breadcrumbs.update({tags_query.type | title: None}) or breadcrumbs %}
+    {% if topics_query.type and topics_query.type != TopicQueryDTO.DEFAULT_TYPE %}
+        {% set breadcrumbs = breadcrumbs.update({topics_query.type | title: None}) or breadcrumbs %}
     {% else %}
         {% set breadcrumbs = breadcrumbs.update({"Topics": None}) or breadcrumbs %}
     {% endif %}
@@ -65,24 +65,24 @@
     <h1>{{ title }}</h1>
     <p class="small text-secondary">{{ subtitle }}</p>
 
-    {% include "fragments/tag-filters.html" %}
+    {% include "fragments/topic-filters.html" %}
 
-    <div class="{{ {"def": 1, "sm": 2, "lg": 3, "xl": 4} | row_classes }} g-3 align-items-start" id="tags"
+    <div class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-2 align-items-start" id="topics"
          data-masonry-options='{"percentPosition": true }'>
-        {% include "fragments/tags.html" %}
+        {% include "fragments/topics.html" %}
     </div>
 
     <div id="topic-pagination">
-        {% if tags %}
-            {% with limit=tags_query.limit,
-                    offset=tags[-1].offset,
-                    url=url("tags-fragment", absolute=True, **tags_query.get_dict()),
-                    container="#tags",
+        {% if topics %}
+            {% with limit=topics_query.limit,
+                    offset=topics[-1].offset,
+                    url=url("topics-fragment", absolute=True, **topics_query.get_dict()),
+                    container="#topics",
                     auto_click=True %}
                 {% include "fragments/load-more-button.html" %}
             {% endwith %}
         {% endif %}
     </div>
-    <p id="topic-empty" role="status"{% if tags %} class="d-none"{% endif %}>{{ 'No topics match this prefix. Try a shorter search or clear the search field.' if tags_query.prefix else 'No topics available yet' }}</p>
+    <p id="topic-empty" role="status"{% if topics %} class="d-none"{% endif %}>{{ 'No topics match this prefix. Try a shorter search or clear the search field.' if topics_query.prefix else 'No topics available yet' }}</p>
     {% include "fragments/topic-search.html" %}
 {% endblock %}

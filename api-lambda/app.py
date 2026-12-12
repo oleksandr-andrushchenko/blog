@@ -6,6 +6,9 @@ import json
 from dataclasses import replace
 from urllib.parse import urlencode
 
+from thread_utils import to_thread
+from topic_compat import legacy_topic_location
+
 import login_link_service
 import linkedin_service
 
@@ -21,15 +24,14 @@ from api_deps import (
     get_error_response,
 )
 from api_utils import (
-    to_thread,
     ContactMessageDTO,
     ArticleDTO,
     ArticleCommentDTO,
-    Tag,
+    Topic,
     SlugDuplicationError,
     NotAuthorizedError,
     ArticleByOldSlugRequestedError,
-    TagByOldSlugRequestedError,
+    TopicByOldSlugRequestedError,
     UserByOldSlugRequestedError,
     UserNotFoundError,
     logger,
@@ -59,12 +61,12 @@ from api_utils import (
     get_article_comments,
     update_article_comment,
     get_article_comment_url,
-    get_tag_url,
-    update_tag,
+    get_topic_url,
+    update_topic,
     update_category,
-    get_user_tag_subscriptions,
-    create_tag_subscription,
-    delete_tag_subscription,
+    get_user_topic_subscriptions,
+    create_topic_subscription,
+    delete_topic_subscription,
     upsert_redirect,
 )
 from deps import (
@@ -80,9 +82,9 @@ from deps import (
     UpdateUserStatusDTODep,
     ArticleCommentDep,
     UpdateArticleCommentDTODep,
-    UpdateTagDTODep,
+    UpdateTopicDTODep,
     UpdateCategoryDTODep,
-    TagSubscriptionDTODep,
+    TopicSubscriptionDTODep,
     DropCDNCacheDTODep,
     UpsertRedirectDTODep,
     RelatedArticleQueryDep,
@@ -98,18 +100,19 @@ from shared_deps import (
     ArticleQueryDep,
     ArticleListingQueryDep,
     ArticleDep,
-    TagQueryDep,
+    TopicQueryDep,
     UserQueryDep,
     UserDep,
-    TagDep,
+    TopicDep,
     CategoryDep,
+    CategoryQueryDep,
 )
 from shared_utils import (
     CodeExchangeFailedError, InvalidCodeError, InvalidTokenError,
-    find_tag,
+    find_topic,
     get_categories,
     get_article_url,
-    get_tags
+    get_topics
 )
 from web import Application, Request, HTTPException, HTMLResponse, JSONResponse, RedirectResponse, \
     RequestValidationError, CORSMiddleware
@@ -117,7 +120,7 @@ from web import TrailingSlashMiddleware
 
 BANNED_PUBLIC_READS = {
     "api-articles", "article-hrefs", "articles-fragment", "related-articles-fragment",
-    "article-comments-fragment", "api-tags", "get-categories", "tags-fragment",
+    "article-comments-fragment", "api-topics", "get-categories", "categories-fragment", "topics-fragment",
     "users-fragment", "user-articles-fragment",
 }
 BANNED_ALLOWED_ACTIONS = {
@@ -171,7 +174,8 @@ app.add_middleware(
 
 @app.middleware("http")
 async def add_no_robots_to_api(request: Request, call_next):
-    response = await call_next(request)
+    location = legacy_topic_location(request)
+    response = RedirectResponse(url=location, status_code=308) if location else await call_next(request)
 
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     if (getattr(request.state, "banned_session", False) or
@@ -262,12 +266,12 @@ async def article_redirect_exception_handler(request: Request, exc: UserByOldSlu
     return RedirectResponse(url=url, status_code=308)
 
 
-@app.exception_handler(TagByOldSlugRequestedError)
-async def tag_redirect_exception_handler(request: Request, exc: TagByOldSlugRequestedError):
-    if request.url.path.startswith("/tags/"):
-        url = get_url(request, "edit-tag", slug=exc.tag.slug)
+@app.exception_handler(TopicByOldSlugRequestedError)
+async def topic_redirect_exception_handler(request: Request, exc: TopicByOldSlugRequestedError):
+    if request.url.path.startswith("/topics/"):
+        url = get_url(request, "edit-topic", slug=exc.topic.slug)
     else:
-        url = get_tag_url(request, exc.tag)
+        url = get_topic_url(request, exc.topic)
     return RedirectResponse(url=url, status_code=308)
 
 
@@ -308,7 +312,7 @@ async def articles_fragment(query_dto: ArticleListingQueryDep, cur_user: OptCurU
 
 @route("get", "api-articles", response_class=JSONResponse)
 async def _articles(cur_user: OptCurUserDep, request: Request) -> dict[str, str]:
-    articles = await asyncio.to_thread(get_all_articles, cur_user)
+    articles = await to_thread(get_all_articles, cur_user)
     return {get_article_url(request, article): article.title for article in articles}
 
 
@@ -323,7 +327,7 @@ async def related_articles_fragment(article: ArticleDep, query_dto: RelatedArtic
 
 @route("get", "article-hrefs", response_class=JSONResponse)
 async def _article_hrefs(cur_user: OptCurUserDep) -> dict[str, list[str]]:
-    return await asyncio.to_thread(get_all_article_hrefs, cur_user)
+    return await to_thread(get_all_article_hrefs, cur_user)
 
 
 @route("get", "article-comments-fragment", response_class=HTMLResponse)
@@ -403,69 +407,69 @@ async def _report_user(user: UserDep, message_dto: ContactMessageDTO, cur_user: 
     create_contact_message(message_dto, cur_user, req=request, report_target=user)
 
 
-@route("get", "tag-subscriptions", response_class=JSONResponse)
-async def _get_tag_subscriptions(cur_user: CurUserDep):
-    return get_user_tag_subscriptions(cur_user)
+@route("get", "topic-subscriptions", response_class=JSONResponse)
+async def _get_topic_subscriptions(cur_user: CurUserDep):
+    return get_user_topic_subscriptions(cur_user)
 
 
-@route("post", "create-tag-subscription", response_class=HTMLResponse)
-async def _create_tag_subscription(dto: TagSubscriptionDTODep, cur_user: CurUserDep, request: Request):
+@route("post", "create-topic-subscription", response_class=HTMLResponse)
+async def _create_topic_subscription(dto: TopicSubscriptionDTODep, cur_user: CurUserDep, request: Request):
     try:
-        async def get_tag():
-            if len(dto.tags) == 1:
-                return await to_thread(find_tag, dto.tags[0])
+        async def get_topic():
+            if len(dto.topics) == 1:
+                return await to_thread(find_topic, dto.topics[0])
             return None
 
         (
-            tag,
-            tag_subscription,
+            topic,
+            topic_subscription,
         ) = await asyncio.gather(
-            get_tag(),
-            to_thread(create_tag_subscription, dto, cur_user, req=request),
+            get_topic(),
+            to_thread(create_topic_subscription, dto, cur_user, req=request),
         )
-        return get_html_content("fragments/tag-subscription.html", {
+        return get_html_content("fragments/topic-subscription.html", {
             "cur_user": cur_user,
-            "tag": tag,
-            "tags": tag_subscription.tags,
-            "tag_subscription": tag_subscription,
+            "topic": topic,
+            "topics": topic_subscription.topics,
+            "topic_subscription": topic_subscription,
         })
     except SlugDuplicationError as exc:
         raise HTTPException(status_code=409, detail=exc.to_dict())
 
 
-@route("delete", "delete-tag-subscription",
+@route("delete", "delete-topic-subscription",
        response_class=HTMLResponse)
-async def _delete_tag_subscription(tag_subscription_id: str, cur_user: CurUserDep):
+async def _delete_topic_subscription(topic_subscription_id: str, cur_user: CurUserDep):
     try:
-        tag_subscription = delete_tag_subscription(tag_subscription_id, cur_user)
-        tag = find_tag(tag_subscription.tags[0]) if len(tag_subscription.tags) == 1 else None
-        return get_html_content("fragments/tag-subscription.html", {
+        topic_subscription = delete_topic_subscription(topic_subscription_id, cur_user)
+        topic = find_topic(topic_subscription.topics[0]) if len(topic_subscription.topics) == 1 else None
+        return get_html_content("fragments/topic-subscription.html", {
             "cur_user": cur_user,
-            "tag": tag,
-            "tags": tag_subscription.tags,
-            "tag_subscription": None,
+            "topic": topic,
+            "topics": topic_subscription.topics,
+            "topic_subscription": None,
         })
     except UserNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
 
-@route("patch", "update-tag", response_class=JSONResponse)
-async def _update_tag(update_tag_dto: UpdateTagDTODep, tag: TagDep,
+@route("patch", "update-topic", response_class=JSONResponse)
+async def _update_topic(update_topic_dto: UpdateTopicDTODep, topic: TopicDep,
                       cur_user: CurUserDep,
                       request: Request) -> str:
-    update_tag(tag, update_tag_dto, cur_user, request)
-    return get_tag_url(request, tag)
+    update_topic(topic, update_topic_dto, cur_user, request)
+    return get_topic_url(request, topic)
 
 
-def _get_nonempty_tag_suggestions(query_dto):
+def _get_nonempty_topic_suggestions(query_dto):
     page_query = replace(query_dto)
     matches = []
     while len(matches) < query_dto.limit:
         page_query.limit = query_dto.limit - len(matches)
-        page = get_tags(page_query)
+        page = get_topics(page_query)
         if not page:
             break
-        matches.extend(tag for tag in page if tag.articles_count > 0)
+        matches.extend(topic for topic in page if topic.articles_count > 0)
         next_offset = page[-1].offset
         if not next_offset or next_offset == page_query.offset:
             break
@@ -473,16 +477,25 @@ def _get_nonempty_tag_suggestions(query_dto):
     return matches
 
 
-@route("get", "api-tags", response_class=JSONResponse)
-async def _get_tags(query_dto: TagQueryDep, published_only: bool = False) -> list[Tag]:
+@route("get", "api-topics", response_class=JSONResponse)
+async def _get_topics(query_dto: TopicQueryDep, published_only: bool = False) -> list[Topic]:
     if published_only:
-        return _get_nonempty_tag_suggestions(query_dto)
-    return get_tags(query_dto)
+        return _get_nonempty_topic_suggestions(query_dto)
+    return get_topics(query_dto)
 
 
 @route("get", "get-categories", response_class=JSONResponse)
 async def _get_categories():
     return get_categories()
+
+
+@route("get", "categories-fragment", response_class=HTMLResponse)
+async def categories_fragment(query_dto: CategoryQueryDep, cur_user: OptCurUserDep) -> HTMLResponse:
+    categories = await to_thread(get_categories, query_dto)
+    return HTMLResponse(get_html_content("fragments/categories.html", {
+        "categories": categories,
+        "cur_user": cur_user,
+    }), headers={"Cache-Control": "private, no-store"})
 
 
 @route("patch", "update-category", response_class=JSONResponse)
@@ -493,10 +506,10 @@ async def _update_category(update_category_dto: UpdateCategoryDTODep,
     return get_url(request, "categories", True)
 
 
-@route("get", "tags-fragment", response_class=HTMLResponse)
-async def tags_fragment(query_dto: TagQueryDep, cur_user: OptCurUserDep) -> HTMLResponse:
-    return HTMLResponse(get_html_content("fragments/tags.html", {
-        "tags": get_tags(query_dto),
+@route("get", "topics-fragment", response_class=HTMLResponse)
+async def topics_fragment(query_dto: TopicQueryDep, cur_user: OptCurUserDep) -> HTMLResponse:
+    return HTMLResponse(get_html_content("fragments/topics.html", {
+        "topics": get_topics(query_dto),
         "cur_user": cur_user,
     }), headers={"Cache-Control": "private, no-store"})
 

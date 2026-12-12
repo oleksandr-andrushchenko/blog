@@ -8,8 +8,8 @@ const start = source.indexOf("function initializeSiteNotifications(root)")
 const script = source.slice(start, source.indexOf('\ndocument.addEventListener("DOMContentLoaded"', start))
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
-function element(tag = "div") {
-  return {tag, children: [], dataset: {}, attrs: {}, listeners: {}, hidden: false,
+function element(topic = "div") {
+  return {topic, children: [], dataset: {}, attrs: {}, listeners: {}, hidden: false,
     setAttribute(name, value) {this.attrs[name] = value},
     getAttribute(name) {return this.attrs[name] ?? null},
     removeAttribute(name) {delete this.attrs[name]},

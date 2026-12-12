@@ -1,0 +1,33 @@
+<section class="card shadow-sm text-bg-light mb-4">
+    <div class="card-body">
+        <h2 class="h4 card-title">
+            <i class="bi bi-tags" aria-hidden="true"></i> Interests
+        </h2>
+
+        {% if topic_subscriptions %}
+            <div class="d-flex flex-wrap gap-2">
+                {% for subscription in topic_subscriptions %}
+                    {% if cur_user and cur_user.id == user.id %}
+                        <div class="topic-subscription-item"
+                             data-topic-subscription-id="{{ subscription.id }}">
+                            <button class="btn btn-light btn-sm fw-semibold btn-topic-subscription bi bi-bell-slash"
+                                    type="button"
+                                    data-topic-subscription-id="{{ subscription.id }}"
+                                    title="Unsubscribe from {{ subscription.topics | join(' + ') }}">
+                                {{ subscription.topics | join(' + ') }}
+                            </button>
+                            <small class="topic-subscription-message text-secondary"></small>
+                        </div>
+                    {% else %}
+                        <a href="{{ articles_url(topics=subscription.topics) }}"
+                           class="badge text-bg-light text-decoration-none">
+                            {{ subscription.topics | join(' + ') }}
+                        </a>
+                    {% endif %}
+                {% endfor %}
+            </div>
+        {% else %}
+            <div class="text-muted small">N/A</div>
+        {% endif %}
+    </div>
+</section>

@@ -21,17 +21,18 @@ its branding, secrets, production data, and generated assets were not copied.
 | `0a0fbdd`, `32e9ee2` | Opt-in verified Telegram/Threads public identities on profiles and article pages, cached without credentials or public-page connection queries. Profile visibility uses the existing Save button. Integration cards remain hidden until API availability is confirmed. |
 | `2876937` | Optional Pinterest OAuth, owned public-board selection, and owner-only explicit publishing of an article cover/title/public preview/canonical link. Encrypted tokens stay API-owned; UUID receipts prevent repeating uncertain writes. Optional website Pinterest/Telegram/Threads links are separate public settings. |
 | `843914d` | Bounded published-only selection of more articles by the same active author, excluding the current article and preserving related-article pagination. |
-| `108f740`, `d7389f2` | Responsive collapsed article/user filter options while sort controls remain available. Existing category/tag serialization and semantic status colors are preserved. |
+| `108f740`, `d7389f2` | Responsive collapsed article/user filter options while sort controls remain available. Existing category/topic serialization and semantic status colors are preserved. |
 | `33e2bd9` | Preserve browser replacement placeholders in generated URLs while retaining Unicode encoding and request-free canonical route generation. |
 | `3b8c71d` | Remove the obsolete wildcard-cache target from generated worktree wrappers; keep the existing exact-path sitemap/erasure behavior. |
 | Action logging guidance | Successful article reactions log their canonical resource, actor, and previous/resulting action after persistence. Replayed desired-state actions remain no-ops. |
 
 ## Public terminology follow-up
 
-The public “Tags” → “Topics” presentation change (`145f248` and related wording commits) was missed
+The public “Topics” → “Topics” presentation change (`145f248` and related wording commits) was missed
 in the original pass and is now included: navigation/footer, listing titles and metadata/breadcrumbs,
 article filters/editor, finder suggestions, badge tooltips, subscription copy, emails, and public guidance.
-Existing `/tags` URLs, route names, form/API fields, stored keys, and user-authored topic names are preserved.
+The later Topics rename added canonical Topic URLs and fields, with compatibility for the original URLs,
+saved keys, and user-authored topic names.
 
 ## Already present
 
@@ -58,7 +59,7 @@ and exact-file sitemap invalidation. These were compared rather than overwritten
   promotions require site-specific eligibility/configuration and were not enabled or copied.
 - Prompt catalog home-page ordering, sparse-list indexing thresholds,
   and blanket typography/spacing rewrites were not imposed on an editorial article site.
-  Existing article canonicals, tag indexes, pagination restrictions, and metadata casing remain intact.
+  Existing article canonicals, topic indexes, pagination restrictions, and metadata casing remain intact.
 - No legacy cleanup, publication, deployment, invalidation, or secret creation was performed.
   Catalog metadata backfill was subsequently requested explicitly; see below. The existing uncommitted `navbar-expand-lg` edit was retained.
 
@@ -102,7 +103,7 @@ Only an explicit `--apply` command writes guarded repairs. See `pinterest-integr
 The follow-up ports separate visible `description` and `meta_description` fields on topics and categories,
 including topic-card descriptions, edit/create controls, plain-text validation (optional, at most 1,000 characters), and compatible defaults
 for old records. Web-owned `page_metadata.py` composes page headings, descriptive paragraphs, and search
-summaries from already loaded entities. Topic listings say “Recently Added Topics”. Topic/category
+summaries from already loaded entities. Topic/category
 collections show saved descriptions below the H1 and use their independent search summaries in metadata.
 Intersections retain scope-specific summaries. Article previews and user headline/about fields supply
 existing article/profile descriptions; no duplicate stored fields were added to these entities.
@@ -185,3 +186,62 @@ that configure the existing background Lambda. Existing Pinterest connections ne
 grant the additional permissions. Local development writes moderation emails to `.eml` files and
 does not provision AWS schedules. Scheduled social publishing, native sign-in, popularity scoring,
 separate worker packaging, and Microsoft Clarity are outside this follow-up.
+
+## December 11 follow-up
+
+| Source | SysDesPro adaptation |
+| --- | --- |
+| `4c3da62` | Article Open Graph and Twitter images fall back to the loaded category cover, then to the site image. |
+| `028a025` | Shared loading feedback updates accessible labels and prevents conflicting article, user, and comment reactions while requests are pending. |
+| `5ef329d` | HTTP Lambda handlers reuse workers across warm invocations and drain their work at the invocation boundary. DynamoDB sessions, resources, and tables are thread-local. |
+| `343e887`, `4f75549` | The Categories directory searches names and slugs through an API fragment. The homepage fills its Popular preview with articles outside the initial Latest preview, preserving the display order and Latest pagination. |
+| `cd09375` | A read-only command counts article creation by UTC day and current status through the existing DynamoDB index. |
+| `8e934d4`, `33301b0` | Reviewed category-cover replacement plans preserve old assets, protect reference updates, and resume using deterministic filenames. Production resolves missing storage settings from CloudFormation. |
+
+Run these maintenance commands through the `scripts-production` service. The article report accepts an
+optional UTC date and defaults to today. Results reflect the index at query time and use stored article creation
+timestamps and current statuses.
+
+```sh
+python scripts/count_articles_created.py 2026-12-11
+```
+
+The cover command accepts the existing category slug to static filename mapping. To review replacements, export
+the existing references, source hashes, and upload names into a new plan. Review the plan and preview before
+adding `--apply`.
+
+```sh
+python scripts/set_category_images.py .tmp/assignments.json --user-id USER_ID --write-plan .tmp/category-covers.json
+python scripts/set_category_images.py --user-id USER_ID --apply-plan .tmp/category-covers.json
+```
+
+Plans use the reviewed source bytes directly. If a run stops after upload, rerun the same plan. The command verifies
+the asset and its saved reference, reuses matching bytes, and rejects assignments with changed inputs or cover
+references. Previous covers stay available to cached pages. PNG, JPEG, and AVIF uploads wait for their existing
+responsive variants in production. No database indexes or infrastructure resources are added.
+
+## Dedicated category and topic pages
+
+The ports from `f055a73`, `343e887`, `a906caf`, `4f75549`, and `b696cab` add category and topic
+detail pages at `/categories/{slug}` and `/topics/{slug}`. They have their own canonical URLs, social
+images, collection schema, and breadcrumbs. The sitemap includes detail pages once they reach three
+published articles. Existing article archive URLs, pagination, and sitemap entries remain available.
+
+Category and topic editors support a search title and summary, an introduction and long description,
+use cases, engineering tips, FAQs, resource links, and an official website. Guide copy is optional.
+Related sections derive from the same bounded public previews as the detail pages.
+
+Run the reviewed copy tools through `scripts-production` to prepare optional fields for bulk editing:
+
+```sh
+python scripts/enrich_catalog_descriptions.py --production --guides --plan-file .tmp/catalog-guides.jsonl
+python scripts/enrich_catalog_descriptions.py --production --apply-plan .tmp/catalog-guides.jsonl
+```
+
+Fill the plan's `changes` objects before previewing it. Applying writes requires `--apply`. Guide
+values are validated by the same rules as the editors and compared with the saved values at review time.
+
+The Topics rename uses `/topics`, `/topics-fragment`, and `/topic-subscriptions` on the API and
+`/topics` on the website. Article and subscription requests use `topics`. Old URLs redirect with 308,
+and the application accepts legacy request fields and cursors. DynamoDB keys and indexes use their deployed
+names. Ship the API Lambda, web Lambda, and shared browser assets together for the renamed interfaces.

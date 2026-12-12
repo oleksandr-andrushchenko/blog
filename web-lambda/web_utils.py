@@ -1,5 +1,7 @@
 from activity_counters import ACTIVITY_COUNTER_VERSION, ACTIVITY_TIMEZONE, activity_counts, activity_day
 from shared_utils import get_dynamodb_item
+from collections import Counter
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlparse
@@ -24,6 +26,7 @@ from shared_utils import (
     check_authorization, verify_authorization,
     article_comment_from_dynamodb, decode_offset, get_url, get_article_url, get_user_url, logger,
     query_dynamodb_table, Key,
+    get_articles,
 )
 
 
@@ -208,21 +211,67 @@ def get_latest_published_articles(limit: int = BaseQueryDTO.DEFAULT_LIMIT) -> li
     return get_latest_articles(query_dto)
 
 
-def should_show_popular_articles(latest_articles: list[Article], popular_articles: list[Article]) -> bool:
-    """
-    Show popular posts only if popular_posts differ from latest_posts.
-    Comparison is based on post IDs.
-    """
-    latest_ids = [article.id for article in latest_articles]
-    popular_ids = [article.id for article in popular_articles]
-
-    # Show popular posts only if the lists are not exactly equal
-    return latest_ids != popular_ids
-
-
 def get_popular_published_articles(limit: int = BaseQueryDTO.DEFAULT_LIMIT) -> list[Article]:
     query_dto = ArticleQueryDTO(limit=limit)
     return get_popular_articles(query_dto)
+
+
+def get_distinct_popular_articles(latest_articles: list[Article], candidates: list[Article],
+                                  limit: int) -> list[Article]:
+    latest_ids = {article.id for article in latest_articles}
+    seen = set()
+    results = []
+    while candidates:
+        for article in candidates:
+            if article.id not in latest_ids and article.id not in seen:
+                results.append(article)
+            seen.add(article.id)
+        offset = candidates[-1].offset
+        if len(results) >= limit or not offset:
+            break
+        batch_size = min(BaseQueryDTO.DEFAULT_LIMIT, limit - len(results) + len(latest_ids - seen))
+        candidates = get_popular_articles(ArticleQueryDTO(limit=batch_size, offset=offset,
+                                                         type=ArticleQueryType.POPULAR))
+    return results[:limit]
+
+
+CATALOG_PREVIEW_SIZE = 8
+
+
+def get_catalog_article_preview(query: ArticleQueryDTO, excluded=()) -> list[Article]:
+    """Fill the preview and its lookahead with currently public, in-scope articles."""
+    size = CATALOG_PREVIEW_SIZE + 1
+    seen = {article.id for article in excluded}
+    topic = query.topics[0] if query.topics else None
+    results = []
+    while len(results) < size:
+        page = get_articles(query)
+        if not page:
+            break
+        for article in page:
+            if (article.id not in seen and article.status == ArticleStatus.PUBLISHED
+                    and (not query.category or article.category == query.category)
+                    and (not topic or topic in article.topics)):
+                results.append(article)
+                seen.add(article.id)
+        offset = page[-1].offset
+        if not offset or offset == query.offset:
+            break
+        query = replace(query, offset=offset)
+    return results[:size]
+
+
+def get_catalog_related_slugs(articles, *, topic_slug=None):
+    topics, categories = Counter(), Counter()
+    for article in articles:
+        topics.update(set(article.topics) - {topic_slug})
+        if topic_slug and article.category:
+            categories[article.category] += 1
+
+    def ranked(counts):
+        return sorted(counts, key=lambda slug: (-counts[slug], slug))[:6]
+
+    return ranked(topics), ranked(categories)
 
 
 def get_latest_article_comments(query_dto: ArticleCommentQueryDTO = None) -> list[dict]:
@@ -274,7 +323,7 @@ def parse_articles_url_slugs_path(slugs_path: str) -> dict:
     except ValueError:
         pass
 
-    data["tags"] = slugs
+    data["topics"] = slugs
 
     return data
 

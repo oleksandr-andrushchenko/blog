@@ -122,11 +122,12 @@ $.fn.setButtonLoading = function (loadingText = "Loading...") {
 
     if ($button.data("loading-original-content") === undefined) {
       $button.data("loading-original-content", $button.contents().detach())
+      const label = $button.attr("aria-label")
+      if (label !== undefined) $button.data("loading-original-label", label)
     }
 
     const $spinner = $("<span>", {
       class: "spinner-border spinner-border-sm me-2",
-      role: "status",
       "aria-hidden": "true"
     })
 
@@ -137,6 +138,7 @@ $.fn.setButtonLoading = function (loadingText = "Loading...") {
       .attr("aria-disabled", "true")
       .empty()
       .append($spinner, document.createTextNode(String(loadingText)))
+    if ($button.data("loading-original-label") !== undefined) $button.attr("aria-label", loadingText)
   })
 }
 
@@ -147,6 +149,8 @@ $.fn.clearButtonLoading = function () {
 
     if (originalContent !== undefined) {
       $button.empty().append(originalContent).removeData("loading-original-content")
+      const label = $button.data("loading-original-label")
+      if (label !== undefined) $button.attr("aria-label", label).removeData("loading-original-label")
       $button.prop("disabled", false)
         .removeClass("disabled")
         .removeAttr("aria-busy aria-disabled")
@@ -167,7 +171,7 @@ function handleFormSubmit(formSelector, submitUrl, options = {}) {
     onFinally = () => {},
     beforeSubmit = async () => {},
     resetOnSuccess = true,
-    loadingText = "Submitting...",
+    loadingText = method === "PATCH" ? "Saving..." : "Submitting...",
     authRequired = true
   } = options
 
@@ -184,8 +188,8 @@ function handleFormSubmit(formSelector, submitUrl, options = {}) {
   let submitting = false
 
   let validator = null
-  const tagFields = new Set(Object.entries(rules)
-    .filter(([, fieldRules]) => fieldRules.some(rule => rule.rule === "tags"))
+  const topicFields = new Set(Object.entries(rules)
+    .filter(([, fieldRules]) => fieldRules.some(rule => rule.rule === "topics"))
     .map(([field]) => field))
 
   if (typeof window.JustValidate !== "undefined") {
@@ -200,7 +204,7 @@ function handleFormSubmit(formSelector, submitUrl, options = {}) {
 
     Object.entries(rules).forEach(([field, fieldRules]) => {
       for (const fieldRuleId in fieldRules) {
-        if (fieldRules[fieldRuleId].rule === "tags") {
+        if (fieldRules[fieldRuleId].rule === "topics") {
           const {minCnt, maxCnt, minLen, maxLen} = fieldRules[fieldRuleId]
           fieldRules[fieldRuleId] = {
             validator: (value) => {
@@ -270,7 +274,7 @@ function handleFormSubmit(formSelector, submitUrl, options = {}) {
         input.classList.remove("is-invalid") // reset invalid states
       })
 
-      for (const field of tagFields) {
+      for (const field of topicFields) {
         let values = []
         try {
           values = JSON.parse(form.elements[field].value || "[]")
@@ -474,9 +478,9 @@ document.querySelectorAll("input[name='avatar_action']").forEach(radio => {
 })();
 
 
-// Tags input
+// Topics input
 (() => {
-  const input = document.getElementById("tags-input")
+  const input = document.getElementById("topics-input")
   if (!input || typeof Tagify === "undefined") return
   const url = input.dataset.url
   const injectHidden = input.dataset.hasOwnProperty("injectHidden")
@@ -493,22 +497,22 @@ document.querySelectorAll("input[name='avatar_action']").forEach(radio => {
   const tagify = new Tagify(input, {
     whitelist: [], // maxTags: 3,
     tagTextProp: "name",
-    enforceWhitelist: false, // validate: tag => /^[0-9A-Za-z-.#]{2,20}$/.test(tag.value) || "Invalid tag",
-    transformTag(tagData) {
-      // Keep an existing tag's slug/name pair intact. Only normalize free-form
-      // values; replacing tags from the `add` event makes Tagify briefly see the
+    enforceWhitelist: false, // validate: topic => /^[0-9A-Za-z-.#]{2,20}$/.test(topic.value) || "Invalid topic",
+    transformTag(topicData) {
+      // Keep an existing topic's slug/name pair intact. Only normalize free-form
+      // values; replacing topics from the `add` event makes Tagify briefly see the
       // selected value twice and reject/remove it as a duplicate.
-      if (!tagData.name || tagData.name === tagData.value) {
-        tagData.value = toKebabCase(tagData.value)
-        tagData.name = tagData.value
+      if (!topicData.name || topicData.name === topicData.value) {
+        topicData.value = toKebabCase(topicData.value)
+        topicData.name = topicData.value
       }
     },
     templates: {
-      dropdownItem(tagData) {
-        const className = tagData.class ? ` ${tagData.class}` : ""
-        const count = Number(tagData.articles_count)
+      dropdownItem(topicData) {
+        const className = topicData.class ? ` ${topicData.class}` : ""
+        const count = Number(topicData.articles_count)
         const badge = Number.isFinite(count) ? `<span class="badge text-bg-secondary flex-shrink-0">${escapeHtml(count.toLocaleString())} article${count === 1 ? "" : "s"}</span>` : ""
-        return `<div ${this.getAttributes(tagData)} class="tagify__dropdown__item${className} d-flex justify-content-between align-items-center gap-3" tabindex="0" role="option"><span class="text-break">${escapeHtml(tagData.name || tagData.value)}</span>${badge}</div>`
+        return `<div ${this.getAttributes(topicData)} class="tagify__dropdown__item${className} d-flex justify-content-between align-items-center gap-3" tabindex="0" role="option"><span class="text-break">${escapeHtml(topicData.name || topicData.value)}</span>${badge}</div>`
       }
     },
     dropdown: {
@@ -521,7 +525,7 @@ document.querySelectorAll("input[name='avatar_action']").forEach(radio => {
   let controller // for aborting the previous fetch
   let currentSuggestions = []
 
-  const toTagItem = d => {
+  const toTopicItem = d => {
     if (typeof d === "string") return {value: d, name: d}
     const value = d.slug || d.value || d.name
     const name = d.name || d.slug || d.value
@@ -538,18 +542,18 @@ document.querySelectorAll("input[name='avatar_action']").forEach(radio => {
     // rebuild hidden inputs on change
     function syncHiddenInputs() {
       hiddenContainer.innerHTML = ""
-      tagify.value.forEach(tag => {
+      tagify.value.forEach(topic => {
         const hidden = document.createElement("input")
         hidden.type = "hidden"
-        hidden.name = "tags"  // use "tags" so backend maps correctly
-        hidden.value = tag.value
+        hidden.name = "topics"  // use "topics" so backend maps correctly
+        hidden.value = topic.value
         hiddenContainer.appendChild(hidden)
       })
     }
 
     tagify.on("change", syncHiddenInputs)
 
-    // Immediately sync hidden inputs for any preloaded tags
+    // Immediately sync hidden inputs for any preloaded topics
     if (tagify.value.length) {
       syncHiddenInputs()
     }
@@ -601,7 +605,7 @@ document.querySelectorAll("input[name='avatar_action']").forEach(radio => {
               })
             }
           } else {
-            console.error(`Tags fetch failed with status ${res.status}`)
+            console.error(`Topics fetch failed with status ${res.status}`)
           }
           tagify.loading(false)
           return null
@@ -619,7 +623,7 @@ document.querySelectorAll("input[name='avatar_action']").forEach(radio => {
       })
       .then(data => {
         if (!data) return
-        currentSuggestions = data.map(toTagItem).filter(Boolean)
+        currentSuggestions = data.map(toTopicItem).filter(Boolean)
         tagify.whitelist = currentSuggestions
         tagify.loading(false)
         tagify.dropdown.show(value)
@@ -642,42 +646,52 @@ const tooltipList = [...tooltipTriggerList].map(tooltipTriggerEl => new bootstra
 
 // Like/dislike article (article impression)
 $(document).on("click", ".btn-article-like, .btn-article-dislike", function () {
+  if (this.disabled) return
   const $btn = $(this)
   const articleId = $btn.data("article-id")
   const action = $btn.data("action")
   const url = formatUrl(window.CONFIG.update_article_impression_url, {article_id: articleId})
 
-  $btn.setButtonLoading()
+  const $otherButtons = $btn.closest(".article-impressions").find("button:enabled").not(this)
+  $otherButtons.prop("disabled", true)
+  $btn.setButtonLoading(action === "like" ? "Updating like..." : "Updating dislike...")
 
   $.ajax({
-    url, method: "POST", contentType: "application/json", data: JSON.stringify({action}), success: function (res) {
+    url, method: "POST", timeout: 15000, contentType: "application/json", data: JSON.stringify({action}), success: function (res) {
       $btn.closest(".article-impressions").replaceWith(res)
     }, error: function (xhr) {
       console.error(`Error on article ${action}:`, xhr.responseText)
       alert(`Failed to ${action} article. Please try again.`)
     }, complete: function () {
       $btn.clearButtonLoading()
+      $otherButtons.prop("disabled", false)
     }
   })
 })
 
 // Follow/block user (user impression)
 $(document).on("click", ".btn-user-follow, .btn-user-block", function () {
+  if (this.disabled) return
   const $btn = $(this)
   const userId = $btn.data("user-id")
   const action = $btn.data("action")
   const url = formatUrl(window.CONFIG.update_user_impression_url, {user_id: userId})
 
-  $btn.setButtonLoading()
+  const active = $btn.hasClass("active")
+  const $otherButtons = $btn.closest(".user-impressions").find("button:enabled").not(this)
+  $otherButtons.prop("disabled", true)
+  $btn.setButtonLoading(action === "follow" ? (active ? "Unfollowing..." : "Following...") :
+    (active ? "Unblocking..." : "Blocking..."))
 
   $.ajax({
-    url, method: "POST", contentType: "application/json", data: JSON.stringify({action}), success: function (res) {
+    url, method: "POST", timeout: 15000, contentType: "application/json", data: JSON.stringify({action}), success: function (res) {
       $btn.closest(".user-impressions").replaceWith(res)
     }, error: function (xhr) {
       console.error(`Error on user ${action}:`, xhr.responseText)
       alert(`Failed to ${action} user. Please try again.`)
     }, complete: function () {
       $btn.clearButtonLoading()
+      $otherButtons.prop("disabled", false)
     }
   })
 })
@@ -897,33 +911,33 @@ $(function () {
   $(".share-btn.email").attr("href", `mailto:?subject=${pageTitle}&body=${shareText}`)
 })
 
-// Tag subscriptions
-$(document).on("click", ".btn-tag-subscription", function () {
+// Topic subscriptions
+$(document).on("click", ".btn-topic-subscription", function () {
   if (this.disabled) return
   const button = $(this)
-  const block = button.closest(".tag-subscription-block, .tag-subscription-item")
-  const message = block.find(".tag-subscription-message")
-  button.setButtonLoading()
-  const subscriptionId = button.attr("data-tag-subscription-id")
+  const block = button.closest(".topic-subscription-block, .topic-subscription-item")
+  const message = block.find(".topic-subscription-message")
+  const subscriptionId = button.attr("data-topic-subscription-id")
+  button.setButtonLoading(subscriptionId ? "Unsubscribing..." : "Subscribing...")
   const request = subscriptionId
     ? $.ajax({
-      url: formatUrl(window.CONFIG.delete_tag_subscription_url, {tag_subscription_id: subscriptionId}),
+      url: formatUrl(window.CONFIG.delete_topic_subscription_url, {topic_subscription_id: subscriptionId}),
       method: "DELETE",
       timeout: 15000
     })
     : $.ajax({
-      url: window.CONFIG.create_tag_subscription_url,
+      url: window.CONFIG.create_topic_subscription_url,
       method: "POST",
       timeout: 15000,
       contentType: "application/json",
-      data: JSON.stringify({tags: JSON.parse(button.attr("data-tags"))})
+      data: JSON.stringify({topics: JSON.parse(button.attr("data-topics"))})
     })
   request.done((html) => {
-    if (block.hasClass("tag-subscription-item")) {
+    if (block.hasClass("topic-subscription-item")) {
       block.remove()
       const interestsContent = $("#profile-interests-content")
-      if (interestsContent.length && !interestsContent.find(".tag-subscription-item").length) {
-        interestsContent.html('<div class="text-muted small tag-subscription-empty">You have no interests.</div>')
+      if (interestsContent.length && !interestsContent.find(".topic-subscription-item").length) {
+        interestsContent.html('<div class="text-muted small topic-subscription-empty">You have no interests.</div>')
       }
     } else {
       block.replaceWith(html)
@@ -948,21 +962,28 @@ $(document).on("click", ".share[data-share-url] .share-btn", function () {
 
 $(document).on("click", ".btn-comment-reaction", async function () {
   const button = this
+  if (button.disabled) return
   const block = button.closest(".comment-impressions")
-  const buttons = block.querySelectorAll("button")
+  const buttons = block.querySelectorAll("button:enabled")
+  const $button = $(button).setButtonLoading("Updating reaction...")
   buttons.forEach(value => { value.disabled = true })
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 15000)
   try {
     const response = await fetch(button.dataset.url, {
-      method: "POST", credentials: "include", headers: {"Content-Type": "application/json"},
+      method: "POST", credentials: "include", signal: controller.signal, headers: {"Content-Type": "application/json"},
       body: JSON.stringify({action: button.dataset.action})
     })
     if (!response.ok) throw new Error("Could not update this reaction. Refresh the page and try again.")
     const data = await response.json()
+    $button.clearButtonLoading()
     block.querySelector(".comment-likes-count").textContent = data.likes_count
     block.querySelector(".comment-dislikes-count").textContent = data.dislikes_count
   } catch (error) {
     alert(error.message)
   } finally {
+    clearTimeout(timeout)
+    $button.clearButtonLoading()
     buttons.forEach(value => { value.disabled = false })
   }
 })
@@ -1111,7 +1132,12 @@ function initializeSiteNotifications(root) {
     if (loading || closed) return
     loading = true
     items.setAttribute("aria-busy", "true")
-    if (menuOpen) items.textContent = "Loading notifications…"
+    if (menuOpen) {
+      const spinner = document.createElement("span")
+      spinner.className = "spinner-border spinner-border-sm me-2"
+      spinner.setAttribute("aria-hidden", "true")
+      items.replaceChildren(spinner, document.createTextNode("Loading notifications…"))
+    }
     try {
       const url = new URL(root.dataset.historyUrl)
       url.searchParams.set("limit", "10")
@@ -1298,7 +1324,7 @@ function initializeBookmarks() {
     const saved = button.dataset.bookmarkSaved !== "true"
     busy.add(id)
     const pendingControls = controls(id)
-    for (const control of pendingControls) $(control).setButtonLoading()
+    for (const control of pendingControls) $(control).setButtonLoading(saved ? "Bookmarking..." : "Removing bookmark...")
     const restoreControls = () => {
       for (const control of pendingControls) $(control).clearButtonLoading()
     }
@@ -1445,13 +1471,13 @@ function initializeAuthActions() {
     event.preventDefault()
     if (link.dataset.authBusy) return
     link.dataset.authBusy = "true"
-    link.setAttribute("aria-busy", "true")
+    $(link).setButtonLoading("Opening sign-in...")
     const error = link.parentElement.querySelector("[data-auth-error]")
     error?.remove()
     try {
       const body = {action: link.dataset.authAction, target: link.dataset.authTarget,
         return_url: new URL(link.href, window.location.href).searchParams.get("redirect_url") || window.location.pathname + window.location.search + window.location.hash}
-      if (link.dataset.authTags) body.tags = JSON.parse(link.dataset.authTags)
+      if (link.dataset.authTopics) body.topics = JSON.parse(link.dataset.authTopics)
       const result = await authActionRequest(window.CONFIG.begin_auth_action_url, body)
       window.location.assign(result.login_url)
     } catch (error) {
@@ -1463,7 +1489,7 @@ function initializeAuthActions() {
       link.after(message)
     } finally {
       delete link.dataset.authBusy
-      link.removeAttribute("aria-busy")
+      $(link).clearButtonLoading()
     }
   })
 

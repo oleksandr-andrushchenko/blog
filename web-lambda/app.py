@@ -1,6 +1,9 @@
 import asyncio
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
+from thread_utils import to_thread
+from topic_compat import legacy_topic_location
+
 from app_config import (
     get_allowed_origins, get_indexnow_key, get_static_base_url, get_static_files_dir, is_prod,
 )
@@ -12,7 +15,7 @@ from notifications import get_access_log, get_request_log_context
 from page_metadata import render_page as get_html_content
 from related_articles import get_related_articles
 from query_dtos import (
-    TagQueryDTO,
+    TopicQueryDTO,
 )
 from shared_deps import (
     get_opt_cur_user,
@@ -24,13 +27,14 @@ from shared_deps import (
     ArticleDep,
     UserQueryDep,
     UserDep,
-    TagDep,
-    TagQueryDep,
+    TopicDep,
+    TopicQueryDep,
     CategoryDep,
+    CategoryQueryDep,
 )
 from shared_utils import (
     template_request, find_category, find_redirect,
-    get_categories, get_category, get_static_url, get_tags,
+    get_articles_url, get_categories, get_category, get_static_url, get_topics,
 )
 from web import (
     Application,
@@ -52,9 +56,9 @@ from web_deps import (
     get_error_response,
 )
 from web_utils import (
+    CATALOG_PREVIEW_SIZE,
     set_token_cookie,
     drop_token_cookie,
-    to_thread,
     ArticleQueryDTO,
     ArticleCommentQueryDTO,
     InvalidTokenError,
@@ -62,7 +66,7 @@ from web_utils import (
     CodeExchangeFailedError,
     NotAuthorizedError,
     ArticleByOldSlugRequestedError,
-    TagByOldSlugRequestedError,
+    TopicByOldSlugRequestedError,
     UserByOldSlugRequestedError,
     logger,
     get_url,
@@ -72,7 +76,10 @@ from web_utils import (
     get_article_author_articles,
     get_articles,
     get_latest_published_articles,
-    get_popular_tags,
+    get_popular_topics,
+    get_distinct_popular_articles,
+    get_catalog_article_preview,
+    get_catalog_related_slugs,
     get_popular_published_articles,
     find_user,
     get_popular_active_users,
@@ -85,15 +92,13 @@ from web_utils import (
     UserStatus,
     UserBannedError,
     get_redirect_url,
-    should_show_popular_articles,
     get_article_comments,
     get_latest_article_comments,
     get_user_by_auth_token,
-    get_tag_url,
-    find_tag,
+    find_topic,
     get_user_activities,
-    get_user_tag_subscription_for_tags,
-    get_user_tag_subscriptions,
+    get_user_topic_subscription_for_topics,
+    get_user_topic_subscriptions,
     get_legacy_user_redirect_url,
     get_legacy_article_redirect_url,
     get_legacy_article_id_redirect_url,
@@ -107,7 +112,7 @@ from shared_utils import find_article_comment, jinja2_env
 jinja2_env().globals.update(creator_integration_links=creator_integration_links, contact_socials=website_social_links())
 
 BANNED_PRIVATE_ROUTES = {
-    "bookmarks", "new-article", "edit-article", "edit-tag", "edit-category", "edit-user",
+    "bookmarks", "new-article", "edit-article", "edit-topic", "edit-category", "edit-user",
     "auth-complete", "utils", "notification-center", "direct-messages", "direct-conversation",
 }
 
@@ -233,9 +238,10 @@ async def add_no_robots_to_auth_endpoints(request: Request, call_next):
 
 @app.middleware("http")
 async def redirect_legacy_web_endpoints(request: Request, call_next):
+    if location := legacy_topic_location(request):
+        return RedirectResponse(url=location, status_code=308)
     path = request.url.path
     replacements = (
-        ("/post-tags", "/tags"),
         ("/posts-fragment", "/articles-fragment"),
     )
     for old, new in replacements:
@@ -351,12 +357,12 @@ async def article_redirect_exception_handler(request: Request, exc: UserByOldSlu
     return RedirectResponse(url=url, status_code=308)
 
 
-@app.exception_handler(TagByOldSlugRequestedError)
-async def tag_redirect_exception_handler(request: Request, exc: TagByOldSlugRequestedError):
-    if request.url.path.startswith("/tags/"):
-        url = get_url(request, "edit-tag", slug=exc.tag.slug)
+@app.exception_handler(TopicByOldSlugRequestedError)
+async def topic_redirect_exception_handler(request: Request, exc: TopicByOldSlugRequestedError):
+    if request.scope.get("route_name") == "edit-topic":
+        url = get_url(request, "edit-topic", slug=exc.topic.slug)
     else:
-        url = get_tag_url(request, exc.tag)
+        url = get_articles_url(request, topics=[exc.topic.slug])
     return RedirectResponse(url=url, status_code=308)
 
 
@@ -364,28 +370,32 @@ async def tag_redirect_exception_handler(request: Request, exc: TagByOldSlugRequ
 async def index(cur_user: OptCurUserDep) -> str:
     latest_articles_query = ArticleQueryDTO()
     latest_article_comments_query = ArticleCommentQueryDTO(limit=3)
+    popular_preview_size = 8
     should_show_become_an_author = (cur_user and cur_user.published_articles_count == 0) or not cur_user
     (
-        popular_tags,
+        categories,
+        popular_topics,
         latest_articles,
         popular_articles,
         latest_article_comments,
         popular_users,
     ) = await asyncio.gather(
-        to_thread(get_popular_tags, TagQueryDTO(limit=12)),
+        to_thread(get_categories),
+        to_thread(get_popular_topics, TopicQueryDTO(limit=12)),
         to_thread(get_latest_published_articles, limit=latest_articles_query.limit),
-        to_thread(get_popular_published_articles, limit=8),
+        to_thread(get_popular_published_articles, limit=popular_preview_size),
         to_thread(get_latest_article_comments, latest_article_comments_query),
         to_thread(get_popular_active_users, limit=8),
     )
+    popular_articles = await to_thread(get_distinct_popular_articles, latest_articles, popular_articles,
+                                       popular_preview_size)
     return get_html_content("index.html", {
         "cur_user": cur_user,
-        "categories": get_categories(),
-        "popular_tags": popular_tags,
+        "categories": categories,
+        "popular_topics": popular_topics,
         "latest_articles_query": latest_articles_query,
         "latest_articles": latest_articles,
         "popular_articles": popular_articles,
-        "show_popular_articles": should_show_popular_articles(latest_articles, popular_articles),
         "latest_article_comments": latest_article_comments,
         "popular_users": popular_users,
         "should_show_become_an_author": should_show_become_an_author
@@ -414,12 +424,14 @@ async def _article_page(article: ArticleDep, cur_user: OptCurUserDep, request: R
         related_articles,
         comments,
         category,
+        article_topics,
     ) = await asyncio.gather(
         to_thread(get_article_author_articles, article),
         to_thread(find_article_impression, article, cur_user) if cur_user else asyncio.sleep(0, result=None),
         get_related_articles(article),
         to_thread(get_article_comments, article),
         to_thread(get_category, article.category),
+        asyncio.gather(*(to_thread(find_topic, slug) for slug in article.topics)),
     )
 
     focused_comment_id = request.query_params.get("comment", "")
@@ -442,6 +454,10 @@ async def _article_page(article: ArticleDep, cur_user: OptCurUserDep, request: R
         "focused_comment": focused_comment,
         "unavailable_comment": unavailable_comment,
         "category": category,
+        "article_topic_names": {
+            slug: topic.name for slug, topic in zip(article.topics, article_topics)
+            if topic
+        },
         "comments_query": ArticleCommentQueryDTO()
     })
     return HTMLResponse(html_content, headers={"Cache-Control": "private, no-store"} if cur_user else None)
@@ -451,34 +467,34 @@ async def _articles_page(query_dto: ArticleQueryDTO, cur_user: OptCurUserDep) ->
     if cur_user and cur_user.status == UserStatus.BANNED:
         query_dto.status = ArticleStatus.PUBLISHED
     category = find_category(query_dto.category) if query_dto.category else None
-    tag_slug = query_dto.tags[0] if query_dto.tags and len(query_dto.tags) == 1 else None
+    topic_slug = query_dto.topics[0] if query_dto.topics and len(query_dto.topics) == 1 else None
     (
         articles,
-        tag,
-        article_query_tags,
+        topic,
+        article_query_topics,
     ) = await asyncio.gather(
         to_thread(get_articles, query_dto, cur_user),
-        to_thread(find_tag, tag_slug) if tag_slug else asyncio.sleep(0, result=None),
-        asyncio.gather(*(to_thread(find_tag, tag) for tag in query_dto.tags)),
+        to_thread(find_topic, topic_slug) if topic_slug else asyncio.sleep(0, result=None),
+        asyncio.gather(*(to_thread(find_topic, topic) for topic in query_dto.topics)),
     )
-    if tag and tag_slug and tag.slug != tag_slug:
-        raise TagByOldSlugRequestedError(tag_slug, tag)
+    if topic and topic_slug and topic.slug != topic_slug:
+        raise TopicByOldSlugRequestedError(topic_slug, topic)
 
-    article_query_tag_names = [tag.name if tag else slug for tag, slug in zip(article_query_tags, query_dto.tags)]
-    article_query_tag_items = [
+    article_query_topic_names = [topic.name if topic else slug for topic, slug in zip(article_query_topics, query_dto.topics)]
+    article_query_topic_items = [
         {"value": slug, "name": name}
-        for slug, name in zip(query_dto.tags, article_query_tag_names)
+        for slug, name in zip(query_dto.topics, article_query_topic_names)
     ]
     return get_html_content("articles.html", {
         "cur_user": cur_user,
         "article_query": query_dto,
-        "article_query_tag_names": article_query_tag_names,
-        "article_query_tag_items": article_query_tag_items,
+        "article_query_topic_names": article_query_topic_names,
+        "article_query_topic_items": article_query_topic_items,
         "articles": articles,
-        "tag": tag,
+        "topic": topic,
         "category": category,
-        "tag_subscription": get_user_tag_subscription_for_tags(cur_user,
-                                                               query_dto.tags) if cur_user and query_dto.tags else None,
+        "topic_subscription": get_user_topic_subscription_for_topics(cur_user,
+                                                               query_dto.topics) if cur_user and query_dto.topics else None,
     })
 
 
@@ -498,22 +514,77 @@ async def articles_page(query_dto: ArticleListingQueryDep, cur_user: OptCurUserD
     return await _articles_page(query_dto, cur_user)
 
 
-@route("get", "tags", response_class=HTMLResponse)
-async def tags_page(query_dto: TagQueryDep, cur_user: OptCurUserDep) -> str:
-    tags = get_tags(query_dto)
-    return get_html_content("tags.html", {
+@route("get", "topics", response_class=HTMLResponse)
+async def topics_page(query_dto: TopicQueryDep, cur_user: OptCurUserDep) -> str:
+    topics = get_topics(query_dto)
+    return get_html_content("topics.html", {
         "cur_user": cur_user,
-        "tags": tags,
-        "tags_query": query_dto,
+        "topics": topics,
+        "topics_query": query_dto,
     })
 
 
 @route("get", "categories", response_class=HTMLResponse)
-async def categories_page(cur_user: OptCurUserDep) -> str:
+async def categories_page(query_dto: CategoryQueryDep, cur_user: OptCurUserDep) -> str:
     return get_html_content("categories.html", {
         "cur_user": cur_user,
-        "categories": get_categories(),
+        "categories": await to_thread(get_categories, query_dto),
+        "category_query": query_dto,
     })
+
+
+async def _catalog_page(entity, route_name, cur_user):
+    topic = route_name == "topic"
+    topic_slug = entity.slug if topic else None
+    scope = {"topics": [entity.slug]} if topic else {"category": entity.slug}
+    latest_query = ArticleQueryDTO(limit=CATALOG_PREVIEW_SIZE + 1, **scope)
+    latest, subscription = await asyncio.gather(
+        to_thread(get_catalog_article_preview, latest_query),
+        to_thread(get_user_topic_subscription_for_topics, cur_user, [entity.slug])
+        if topic and cur_user and cur_user.status == UserStatus.ACTIVE else asyncio.sleep(0, result=None),
+    )
+    visible_latest = latest[:CATALOG_PREVIEW_SIZE]
+    popular = []
+    if len(latest) > CATALOG_PREVIEW_SIZE:
+        popular_query = ArticleQueryDTO(limit=CATALOG_PREVIEW_SIZE * 2 + 1, type="popular", **scope)
+        popular = await to_thread(get_catalog_article_preview, popular_query, visible_latest)
+    visible_popular = popular[:CATALOG_PREVIEW_SIZE]
+    topics, categories = get_catalog_related_slugs([*visible_latest, *visible_popular], topic_slug=topic_slug)
+    related_topics, related_categories = await asyncio.gather(
+        asyncio.gather(*(to_thread(find_topic, slug) for slug in topics)),
+        asyncio.gather(*(to_thread(find_category, slug) for slug in categories)),
+    )
+    related_topics = {topic.slug: topic for topic in related_topics if topic and topic.slug != topic_slug}
+    return HTMLResponse(get_html_content("catalog-entry.html", {
+        "cur_user": cur_user,
+        "entity": entity,
+        "entity_route": route_name,
+        "article_count": entity.articles_count if topic else entity.published_articles_count,
+        "article_scope": scope,
+        "latest_articles": visible_latest,
+        "popular_articles": visible_popular,
+        "more_latest": len(latest) > CATALOG_PREVIEW_SIZE,
+        "more_popular": len(popular) > CATALOG_PREVIEW_SIZE,
+        "related_topics": list(related_topics.values()),
+        "related_categories": [category for category in related_categories if category],
+        "topic_subscription": subscription,
+    }), headers={"Cache-Control": "private, no-store", "Vary": "Cookie"} if cur_user else {"Vary": "Cookie"})
+
+
+@route("get", "category", response_class=HTMLResponse)
+async def category_page(category: CategoryDep, cur_user: OptCurUserDep):
+    return await _catalog_page(category, "category", cur_user)
+
+
+@route("get", "topic", response_class=HTMLResponse)
+async def topic_page(slug: str, request: Request, cur_user: OptCurUserDep):
+    topic = await to_thread(find_topic, slug)
+    if topic is None:
+        raise HTTPException(404, "Topic not found")
+    if topic.slug != slug:
+        url = get_url(request, "topic", slug=topic.slug)
+        return RedirectResponse(url + (f"?{request.url.query}" if request.url.query else ""), status_code=308)
+    return await _catalog_page(topic, "topic", cur_user)
 
 
 @route("get", "article")
@@ -582,12 +653,12 @@ async def contacts(cur_user: OptCurUserDep) -> str:
     })
 
 
-@route("get", "edit-tag", response_class=HTMLResponse)
-async def edit_tag(tag: TagDep, cur_user: CurUserDep) -> str:
-    verify_authorization(cur_user, Permission.UPDATE_TAG, tag)
-    return get_html_content("edit-tag.html", {
+@route("get", "edit-topic", response_class=HTMLResponse)
+async def edit_topic(topic: TopicDep, cur_user: CurUserDep) -> str:
+    verify_authorization(cur_user, Permission.UPDATE_TOPIC, topic)
+    return get_html_content("edit-topic.html", {
         "cur_user": cur_user,
-        "tag": tag,
+        "topic": topic,
     })
 
 
@@ -631,12 +702,12 @@ async def _user_page(user: UserDep, articles_query_dto: ArticleQueryDep, cur_use
         articles,
         user_impression,
         activities,
-        tag_subscriptions,
+        topic_subscriptions,
     ) = await asyncio.gather(
         to_thread(get_latest_articles_by_user, user, articles_query_dto, cur_user),
         to_thread(find_user_impression, user, cur_user) if cur_user else asyncio.sleep(0, result=None),
         to_thread(get_user_activities, user, activities_year),
-        to_thread(get_user_tag_subscriptions, user),
+        to_thread(get_user_topic_subscriptions, user),
     )
 
     html_content = get_html_content("user.html", {
@@ -647,7 +718,7 @@ async def _user_page(user: UserDep, articles_query_dto: ArticleQueryDep, cur_use
         "user_impression": user_impression,
         "activities": activities,
         "activities_year": activities_year,
-        "tag_subscriptions": tag_subscriptions,
+        "topic_subscriptions": topic_subscriptions,
     })
     return HTMLResponse(html_content)
 

@@ -1,4 +1,4 @@
-"""Backfill compact tag-listing metadata; production dry-run by default.
+"""Backfill compact topic-listing metadata; production dry-run by default.
 
 Deploy the index and all API/worker writers first. Pause catalog edits/imports
 for a full --apply --activate run; activation verifies the complete GSI contents.
@@ -18,14 +18,14 @@ def print_record(record):
 
 
 def backfill_article(table, article_id, *, apply):
-    from shared_utils import add_put_tag_combos_transact, dynamodb_transact_write, article_from_dynamodb
+    from shared_utils import add_put_topic_combos_transact, dynamodb_transact_write, article_from_dynamodb
 
     key = {'pk': f'POST#{article_id}', 'sk': 'META'}
     item = table.get_item(Key=key, ConsistentRead=True).get('Item')
     if not item or item['status'] != 'published':
         return set()
     writes = []
-    add_put_tag_combos_transact(writes, article_from_dynamodb(item))
+    add_put_topic_combos_transact(writes, article_from_dynamodb(item))
     names, values, conditions = {}, {}, []
     for field in ('status', 'tags', 'rating_sk', 'category', 'created_at'):
         alias = '#' + field
@@ -50,7 +50,7 @@ def backfill_article(table, article_id, *, apply):
     if apply and not complete:
         dynamodb_transact_write(writes)
     print_record({'input': item, 'output': {
-        'action': 'skip' if complete else 'backfill-tag-listings', 'applied': apply and not complete,
+        'action': 'skip' if complete else 'backfill-topic-listings', 'applied': apply and not complete,
         'relations': relations,
     }})
     return {(operation['Put']['Item']['pk'], operation['Put']['Item']['sk'],
@@ -58,15 +58,15 @@ def backfill_article(table, article_id, *, apply):
 
 
 def activate(table, expected):
-    from article_listing_index import TAG_LISTING_READY_KEY, TAG_RATING_INDEX
+    from article_listing_index import TOPIC_LISTING_READY_KEY, TOPIC_RATING_INDEX
     from shared_utils import add_dynamodb_put_transact, dynamodb_transact_write
 
     indexes = table.meta.client.describe_table(TableName=table.name)['Table'].get('GlobalSecondaryIndexes', [])
-    if not any(index['IndexName'] == TAG_RATING_INDEX and index['IndexStatus'] == 'ACTIVE'
+    if not any(index['IndexName'] == TOPIC_RATING_INDEX and index['IndexStatus'] == 'ACTIVE'
                for index in indexes):
-        raise RuntimeError('Tag popularity index is not ACTIVE')
+        raise RuntimeError('Topic popularity index is not ACTIVE')
     indexed = set()
-    params = {'IndexName': TAG_RATING_INDEX, 'ProjectionExpression': 'pk, sk, tag_rating_sk', 'Limit': 1000}
+    params = {'IndexName': TOPIC_RATING_INDEX, 'ProjectionExpression': 'pk, sk, topic_rating_sk', 'Limit': 1000}
     while True:
         page = table.scan(**params)
         indexed.update((item['pk'], item['sk'], item['tag_rating_sk']) for item in page.get('Items', []))
@@ -78,7 +78,7 @@ def activate(table, expected):
                            f'{len(indexed - expected)} unexpected. Keep catalog edits paused and rerun; '
                            'GSI propagation may still be in progress.')
     writes = []
-    add_dynamodb_put_transact(writes, TAG_LISTING_READY_KEY, {'version': 1})
+    add_dynamodb_put_transact(writes, TOPIC_LISTING_READY_KEY, {'version': 1})
     dynamodb_transact_write(writes)
 
 

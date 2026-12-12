@@ -2,7 +2,8 @@
 import re
 
 from app_config import config, get_publisher_enabled
-from query_dtos import ArticleStatus, ArticleQueryType, TagQueryType, UserQueryType, UserStatus
+from catalog_content import MIN_INDEXABLE_ARTICLES
+from query_dtos import ArticleStatus, ArticleQueryType, TopicQueryType, UserQueryType, UserStatus
 from shared_utils import get_html_content, html_to_text
 
 
@@ -42,22 +43,22 @@ def simple_metadata(title, *, subtitle='', description=''):
             'description': description}
 
 
-def get_tags_page_metadata(query):
+def get_topics_page_metadata(query):
     if query is not None and query.prefix:
         result = simple_metadata('Search Topics',
             subtitle='Find topics by prefix, in alphabetical order',
             description='Search system design topics by prefix to find engineering concepts and related articles.')
         result['title'] = metadata_title('Search System Design Topics')
         return result
-    popular = query is not None and query.type == TagQueryType.POPULAR
-    heading = 'Popular Topics' if popular else 'Recently Added Topics'
+    popular = query is not None and query.type == TopicQueryType.POPULAR
+    heading = 'Popular Topics' if popular else 'Topics'
     result = simple_metadata(heading,
         subtitle=('Explore popular topics to find articles about the systems and engineering decisions that interest you'
-                  if popular else 'Explore newly added topics to find articles about the systems and engineering decisions that interest you'),
+                  if popular else 'Explore topics to find articles about the systems and engineering decisions that interest you'),
         description=('Explore popular system design topics and discover articles about backend engineering, architecture, and production systems.'
-                     if popular else 'Explore newly added system design topics and discover articles about backend engineering, architecture, and production systems.'))
+                     if popular else 'Explore system design topics and discover articles about backend engineering, architecture, and production systems.'))
 
-    result['title'] = metadata_title('Popular System Design Topics' if popular else 'Recently Added System Design Topics')
+    result['title'] = metadata_title('Popular System Design Topics' if popular else 'System Design Topics')
     return result
 
 
@@ -87,22 +88,20 @@ def get_users_page_metadata(query):
 def get_articles_page_metadata(context):
     query = context['article_query']
     category = context.get('category')
-    tag = context.get('tag')
-    names = context.get('article_query_tag_names') or query.tags
-    names = [name if name != slug else slug.title() for name, slug in zip(names, query.tags)]
-    topic = ' and '.join(names)
+    topic = context.get('topic')
+    names = context.get('article_query_topic_names') or query.topics
+    names = [name if name != slug else slug.title() for name, slug in zip(names, query.topics)]
+    topic_label = ' and '.join(names)
     category_name = category.name if category else (query.category.title() if query.category else None)
-    category_context = category_name if category_name and topic else None
-    subject = topic or category_name
+    category_context = category_name if category_name and topic_label else None
+    subject = topic_label or category_name
     order = 'Popular' if query.type == ArticleQueryType.POPULAR else None
     status = query.status.title() if query.status != ArticleStatus.PUBLISHED else None
     heading = ' '.join(value for value in (order, subject, status, 'Articles') if value)
-    if not subject and not status and not order:
-        heading = 'Recently Added Articles'
     if category_context:
         heading += f' in {category_context}'
-    single_entity = (category if category and not query.tags else
-                     tag if len(query.tags) == 1 and not query.category else None)
+    single_entity = (category if category and not query.topics else
+                     topic if len(query.topics) == 1 and not query.category else None)
     guide = html_to_text(getattr(single_entity, 'description', ''))
     if not guide and category:
         guide = html_to_text(category.description)
@@ -119,10 +118,10 @@ def get_articles_page_metadata(context):
                              description=description_summary(saved_meta or scope, guide if not saved_meta else ''))
     count = None
     if query.status == ArticleStatus.PUBLISHED:
-        if category and not query.tags:
+        if category and not query.topics:
             count = getattr(category, 'published_articles_count', None)
-        elif tag and len(query.tags) == 1 and not query.category:
-            count = getattr(tag, 'articles_count', None)
+        elif topic and len(query.topics) == 1 and not query.category:
+            count = getattr(topic, 'articles_count', None)
     result['title'] = metadata_title(heading, count=count)
     return result
 
@@ -130,10 +129,17 @@ def get_articles_page_metadata(context):
 def page_metadata_for(template, context):
     user = context.get('user')
     article = context.get('article')
-    if template == 'tags.html':
-        return get_tags_page_metadata(context.get('tags_query'))
+    if template == 'topics.html':
+        return get_topics_page_metadata(context.get('topics_query'))
     if template == 'categories.html':
         return get_categories_page_metadata()
+    if template == "catalog-entry.html":
+        entity = context["entity"]
+        return {
+            "title": f"{entity.meta_title or entity.name + ' — System Design'} | {config['site_name']}",
+            "description": entity.meta_description or entity.description or f"Explore system design articles about {entity.name}.",
+            "robots": "index, follow" if context["article_count"] >= MIN_INDEXABLE_ARTICLES else "noindex, follow",
+        }
     if template == 'articles.html':
         return get_articles_page_metadata(context)
     if template == 'users.html':
@@ -161,7 +167,7 @@ def page_metadata_for(template, context):
         'new-article.html': ('New Article', 'Share a technical article with the explanations and examples readers need'),
         'edit-article.html': (f'Edit {article.title}' if article else 'Edit Article', 'Update your explanations, examples, and article details'),
         'edit-category.html': (f"Edit {context['category'].name}" if context.get('category') else 'Edit Category', 'Set the category name, description, and search summary'),
-        'edit-tag.html': (f"Edit {context['tag'].name}" if context.get('tag') else 'Edit Topic', 'Update the topic name, description, and search summary'),
+        'edit-topic.html': (f"Edit {context['topic'].name}" if context.get('topic') else 'Edit Topic', 'Update the topic name, description, and search summary'),
         'edit-user.html': (f'Edit {user.name}' if user else 'Edit Profile', 'Manage public profile details and account settings'),
         'contacts.html': ('Contacts', 'Ask a question, report a problem, or share an idea with the team'),
         'utils.html': ('Utils', 'Manage sitemaps, cached assets, and redirects'),

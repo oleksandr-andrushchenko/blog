@@ -1,0 +1,7 @@
+{% if contact_socials %}
+    <section class="border rounded p-3 mb-4" aria-labelledby="follow-site-heading">
+        <h2 class="h5 mb-0" id="follow-site-heading">Follow {{ site_name }}</h2>
+        <p class="small text-secondary mb-3">Get new system design articles in your feed</p>
+        {% include "fragments/site-social-links.html" %}
+    </section>
+{% endif %}

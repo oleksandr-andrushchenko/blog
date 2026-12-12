@@ -18,7 +18,7 @@ from boto3.dynamodb.conditions import Key
 from app_config import config, is_prod
 from shared_utils import (
     logger,
-    DynamoDBTransactionError, add_decrease_tags_rating_transact,
+    DynamoDBTransactionError, add_decrease_topics_rating_transact,
     add_dynamodb_article_update_transact,
     add_dynamodb_delete_transact, add_dynamodb_put_transact, add_dynamodb_update_transact,
     add_update_category_published_count_transact, compute_rating_sk, dynamodb_transact_write,
@@ -443,7 +443,7 @@ def _remove(code, state, item, phase):
     if sk.startswith('IMP#') and action in ('like', 'dislike'):
         field = action + 's_count'
         if not own_article and article_item:
-            # Keep tag-listing popularity mirrors in step with the article rating.
+            # Keep topic-listing popularity mirrors in step with the article rating.
             delta = -1 if action == 'like' else 1
             article = article_from_dynamodb(article_item)
             add_dynamodb_article_update_transact(writes, article,
@@ -476,7 +476,7 @@ def _remove(code, state, item, phase):
     elif is_content and sk == 'META' and item.get('status') == 'published':
         article = article_from_dynamodb(item)
         now = utc_now()
-        add_decrease_tags_rating_transact(writes, article.tags, now)
+        add_decrease_topics_rating_transact(writes, article.topics, now)
         add_update_category_published_count_transact(writes, article.category, -1, now)
     _guard_state(writes, code, state)
     try:

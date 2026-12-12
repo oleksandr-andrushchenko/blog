@@ -36,7 +36,9 @@
                     </p>
 
                     <form id="generate-sitemap-form" novalidate>
-                        <button class="btn btn-dark" type="submit">Generate & Notify</button>
+                        <button class="btn btn-dark" type="submit">
+                            <i class="bi bi-diagram-3" aria-hidden="true"></i> Generate & Notify
+                        </button>
                     </form>
 
                     <script>
@@ -65,7 +67,9 @@
                         <input id="cdn-cache-paths" class="form-control mb-3" name="paths" type="text"
                                value="/robots.txt,/sitemap.xml,/scripts.js,/styles.css"
                                placeholder="Add cache path" autocomplete="off">
-                        <button class="btn btn-dark" type="submit">Drop</button>
+                        <button class="btn btn-dark" type="submit">
+                            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Drop
+                        </button>
                     </form>
 
                     <script>
@@ -74,9 +78,9 @@
                         const pathTagify = new Tagify(pathInput, {
                           duplicates: false,
                           dropdown: {enabled: 0},
-                          transformTag(tagData) {
-                            tagData.value = tagData.value.trim()
-                            tagData.name = tagData.value
+                          transformTag(topicData) {
+                            topicData.value = topicData.value.trim()
+                            topicData.name = topicData.value
                           }
                         })
 
@@ -119,7 +123,9 @@
                             <input id="redirect-to" class="form-control" name="redirect_to" type="text"
                                    placeholder="/new-page">
                         </div>
-                        <button class="btn btn-dark" type="submit">Upsert</button>
+                        <button class="btn btn-dark" type="submit">
+                            <i class="bi bi-save" aria-hidden="true"></i> Upsert
+                        </button>
                     </form>
 
                     <script>

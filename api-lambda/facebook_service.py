@@ -418,8 +418,8 @@ def _cover_for_upload(media):
 
 def _caption(article, link=None):
     hashtags = {}
-    for tag in (article.category, *article.tags):
-        name = ''.join(re.findall(r'[^\W_]+', tag.title()))
+    for topic in (article.category, *article.topics):
+        name = ''.join(re.findall(r'[^\W_]+', topic.title()))
         if name and not name.isdecimal():
             hashtags.setdefault(name.casefold(), '#' + name)
     preview = html_to_text(article.preview or '')[:4000].strip()

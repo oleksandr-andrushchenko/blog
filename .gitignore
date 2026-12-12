@@ -46,13 +46,18 @@ static/*
 !static/aedecb19-0624-4dc0-a40a-226099cca935_640x640.webp
 !static/414f4b09-0464-4df9-8909-b509f537d163.mp4
 !static/bf170c2e-8569-464e-bd60-52007808d166_540x960.webp
-!static/sysdespro_1200x630.png
+!static/branding_1200x630.png
+!static/branding_1731x909.png
+!static/branding_3840x2016.png
+!static/logo-header.svg
+!static/social-avatar-1024x1024.png
 !static/favicon.ico
 !static/favicon.svg
 !static/favicon-96x96.png
 !static/apple-touch-icon.png
 !static/web-app-manifest-192x192.png
 !static/web-app-manifest-512x512.png
+!static/web-app-manifest-1024x1024.png
 !static/site.webmanifest
 
 dynamodb-data/

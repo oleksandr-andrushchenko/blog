@@ -8,7 +8,7 @@ upload and mutation request parsing belongs to the API lambda.
 from typing import Annotated
 
 from article_dtos import UpdateArticleCommentDTO, UpdateArticleCommentImpressionDTO, UpdateArticleDTO, \
-    UpdateArticleImpressionDTO, UpdateArticleStatusDTO, UpdateTagDTO
+    UpdateArticleImpressionDTO, UpdateArticleStatusDTO, UpdateTopicDTO
 from basic_dtos import ImageFileDTO
 from cdn_cache_dtos import DropCDNCacheDTO
 from category_dtos import UpdateCategoryDTO
@@ -16,7 +16,7 @@ from query_dtos import ArticleCommentQueryDTO
 from related_articles import RelatedArticleQueryDTO
 from redirect_dtos import UpsertRedirectDTO
 from shared_utils import ArticleComment, ArticleCommentNotFoundError, get_article_comment
-from tag_subscription_dtos import TagSubscriptionDTO
+from topic_subscription_dtos import TopicSubscriptionDTO
 from user_dtos import UpdateUserDTO, UpdateUserImpressionDTO, UpdateUserStatusDTO
 from web import Depends, Body, HTTPException, Request, RequestValidationError
 
@@ -39,7 +39,7 @@ def get_update_user_dto(value: UpdateUserDTO = Body(...)) -> UpdateUserDTO:
     return value
 
 
-def get_tag_subscription_dto(value: TagSubscriptionDTO = Body(...)) -> TagSubscriptionDTO:
+def get_topic_subscription_dto(value: TopicSubscriptionDTO = Body(...)) -> TopicSubscriptionDTO:
     return value
 
 
@@ -87,7 +87,7 @@ def get_update_user_impression_dto(value: UpdateUserImpressionDTO = Body(...)) -
     return value
 
 
-def get_update_tag_dto(value: UpdateTagDTO = Body(...)) -> UpdateTagDTO:
+def get_update_topic_dto(value: UpdateTopicDTO = Body(...)) -> UpdateTopicDTO:
     return value
 
 
@@ -104,9 +104,9 @@ ArticleCommentDep = Annotated[ArticleComment, Depends(get_article_comment_by_id)
 UpdateArticleCommentDTODep = Annotated[UpdateArticleCommentDTO, Depends(get_update_article_comment_dto)]
 UpdateArticleCommentImpressionDTODep = Annotated[
     UpdateArticleCommentImpressionDTO, Depends(get_update_article_comment_impression_dto)]
-UpdateTagDTODep = Annotated[UpdateTagDTO, Depends(get_update_tag_dto)]
+UpdateTopicDTODep = Annotated[UpdateTopicDTO, Depends(get_update_topic_dto)]
 UpdateCategoryDTODep = Annotated[UpdateCategoryDTO, Depends(get_update_category_dto)]
-TagSubscriptionDTODep = Annotated[TagSubscriptionDTO, Depends(get_tag_subscription_dto)]
+TopicSubscriptionDTODep = Annotated[TopicSubscriptionDTO, Depends(get_topic_subscription_dto)]
 DropCDNCacheDTODep = Annotated[DropCDNCacheDTO, Depends(get_drop_cdn_cache_dto)]
 UpsertRedirectDTODep = Annotated[UpsertRedirectDTO, Depends(get_upsert_redirect_dto)]
 ImageFileDTODep = Annotated[ImageFileDTO, Depends(get_image_file)]

@@ -16,7 +16,7 @@ from app_config import get_config
 from article_dtos import ArticleCommentDTO
 from basic_dtos import UserTokenDTO
 from sitemap_handler import get_web_request
-from tag_subscription_dtos import TagSubscriptionDTO
+from topic_subscription_dtos import TopicSubscriptionDTO
 
 
 @pytest.fixture
@@ -44,7 +44,7 @@ def test_comment_notification_links_to_the_rendered_comment_anchor(resources):
 
 def test_subscription_notification_links_to_the_matching_collection(resources):
     user, _, logger = resources
-    api_utils.create_tag_subscription(TagSubscriptionDTO(tags=['cache', 'queues']), user, req=get_web_request())
+    api_utils.create_topic_subscription(TopicSubscriptionDTO(topics=['cache', 'queues']), user, req=get_web_request())
     assert logger.info.call_args.kwargs['extra']['context'] == 'https://site.example/cache/queues/articles'
 
 

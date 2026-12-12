@@ -1,7 +1,7 @@
 <div class="col">
     <article class="card text-bg-light shadow-sm overflow-hidden h-100">
         <div class="row g-0 h-100">
-            <a href="{{ articles_url(category=category.slug) }}"
+            <a href="{{ url('category', slug=category.slug) }}"
                class="{{ {"def": 4} | col_classes }} order-last text-decoration-none d-flex bg-secondary-subtle">
                 {% if category.image_filename %}
                     {% with filename=category.image_filename, alt=category.name,
@@ -17,8 +17,11 @@
             </a>
             <div class="{{ {"def": 8} | col_classes }} d-flex">
                 <div class="card-body d-flex flex-column">
+                    {% with card_type_label="Category", card_type_icon="collection" %}
+                        {% include "fragments/card-type.html" %}
+                    {% endwith %}
                     <{{ category_heading_tag | default("h2") }} class="{{ 'h6' if category_heading_tag | default('h2') == 'h3' else 'h5' }} card-title">
-                        <a href="{{ articles_url(category=category.slug) }}"
+                        <a href="{{ url('category', slug=category.slug) }}"
                            class="link-body-emphasis text-decoration-none">{{ category.name }}</a>
                     </{{ category_heading_tag | default("h2") }}>
                     <p class="card-text small flex-grow-1">{{ category.description }}</p>

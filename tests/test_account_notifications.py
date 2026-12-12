@@ -19,16 +19,17 @@ import email_service
 import shared_utils
 from article_dtos import ArticleCommentDTO, UpdateArticleImpressionDTO, UpdateArticleStatusDTO
 from shared_utils import article_from_dynamodb, user_from_dynamodb
+from topic_compat import TOPIC_STORAGE_NAMES
 from user_dtos import UpdateUserDTO, UpdateUserImpressionDTO
 
-PREFERENCES = ('notify_direct_messages', 'notify_article_status', 'notify_user_impressions', 'notify_article_impressions', 'notify_tag_articles', 'notify_article_comments', 'notify_comment_impressions', 'notify_article_shares')
+PREFERENCES = ('notify_direct_messages', 'notify_article_status', 'notify_user_impressions', 'notify_article_impressions', 'notify_topic_articles', 'notify_article_comments', 'notify_comment_impressions', 'notify_article_shares')
 
 
 @pytest.mark.parametrize('preference', PREFERENCES)
 def test_email_preferences_default_enabled_and_preserve_explicit_opt_out(preference):
     item = {'id': 'owner', 'name': 'Creator', 'created_at': 1}
     assert getattr(user_from_dynamodb(item), preference) is True
-    assert getattr(user_from_dynamodb({**item, preference: False}), preference) is False
+    assert getattr(user_from_dynamodb({**item, TOPIC_STORAGE_NAMES.get(preference, preference): False}), preference) is False
     assert UpdateUserDTO(**{preference: False}).get_changes() == {preference: False}
 
 

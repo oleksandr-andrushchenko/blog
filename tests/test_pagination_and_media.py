@@ -14,7 +14,7 @@ from pyquery import PyQuery
 project_root = Path(os.environ.get("PROJECT_ROOT", Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(project_root / "shared"))
 from api_route_metadata import API_URL_ROUTES
-from query_dtos import ArticleCommentQueryDTO, ArticleListingQueryDTO, ArticleQueryDTO, UserQueryDTO, TagQueryDTO
+from query_dtos import ArticleCommentQueryDTO, ArticleListingQueryDTO, ArticleQueryDTO, UserQueryDTO, TopicQueryDTO
 from shared_utils import encode_offset, get_jinja2_env
 sys.path.insert(0, str(project_root / "web-lambda"))
 from page_metadata import page_metadata_for
@@ -25,10 +25,10 @@ from web_route_metadata import WEB_URL_ROUTES
 PRODUCTION_CURSOR = "eyJwayI6ICJQT1NUI2VhMWMwZmE3LTA3NWYtNDVlMi1hYTQ2LTRkZjQ1NDBjODg4NiIsICJyYXRpbmdfc2siOiAxMTc4ODA1MzI2NDIzNiwgInBvc3Rfc3RhdHVzX3BrIjogIlBPU1QjcHVibGlzaGVkIiwgInNrIjogIk1FVEEifQ=="
 
 
-def test_production_popular_cursor_is_rejected_for_latest_tag_listing():
+def test_production_popular_cursor_is_rejected_for_latest_topic_listing():
     with pytest.raises(RequestValidationError, match="offset"):
-        parse_dto(ArticleListingQueryDTO, {"tags": ["web-protocols"], "offset": PRODUCTION_CURSOR})
-    query = parse_dto(ArticleListingQueryDTO, {"tags": ["web-protocols"], "type": "popular",
+        parse_dto(ArticleListingQueryDTO, {"topics": ["web-protocols"], "offset": PRODUCTION_CURSOR})
+    query = parse_dto(ArticleListingQueryDTO, {"topics": ["web-protocols"], "type": "popular",
                                               "offset": PRODUCTION_CURSOR})
     assert query.offset == PRODUCTION_CURSOR
 
@@ -43,10 +43,10 @@ def test_global_listing_cursor_matches_sort_and_status(sort_order, sort_key):
             parse_dto(ArticleListingQueryDTO, {"type": sort_order, "offset": offset, **params})
 
 
-def test_latest_tag_cursor_matches_tag_combination():
+def test_latest_topic_cursor_matches_topic_combination():
     offset = encode_offset({"pk": "POST_TAG_COMBO#http#web-protocols", "sk": "POST#1782360470433#example"})
-    assert parse_dto(ArticleListingQueryDTO, {"tags": ["web-protocols", "http"], "offset": offset}).offset == offset
-    for params in ({"tags": ["http"]}, {"tags": ["http", "web-protocols"], "type": "popular"}, {}):
+    assert parse_dto(ArticleListingQueryDTO, {"topics": ["web-protocols", "http"], "offset": offset}).offset == offset
+    for params in ({"topics": ["http"]}, {"topics": ["http", "web-protocols"], "type": "popular"}, {}):
         with pytest.raises(RequestValidationError, match="offset"):
             parse_dto(ArticleListingQueryDTO, {"offset": offset, **params})
 
@@ -66,11 +66,11 @@ def test_user_article_cursor_remains_accepted_by_profile_query():
 class Elements(HTMLParser):
     def __init__(self, html):
         super().__init__()
-        self.tags = {}
+        self.topics = {}
         self.feed(html)
 
-    def handle_starttag(self, tag, attrs):
-        self.tags.setdefault(tag, []).append(dict(attrs))
+    def handle_starttag(self, topic, attrs):
+        self.topics.setdefault(topic, []).append(dict(attrs))
 
 
 def cursor(sort_key="created_at", category="cloud-infrastructure", status="published"):
@@ -114,15 +114,19 @@ def render():
 
 @pytest.mark.parametrize("template,data", [
     ("articles.html", {"article_query": ArticleQueryDTO(category="cloud-infrastructure", offset=cursor()),
-                       "articles": [], "tag": None, "category": None,
-                       "article_query_tag_names": [], "article_query_tag_items": []}),
+                       "articles": [], "topic": None, "category": None,
+                       "article_query_topic_names": [], "article_query_topic_items": []}),
     ("users.html", {"user_query": UserQueryDTO(offset=encode_offset({"pk": "USER#example", "sk": "META", "user_status_pk": "USER#active", "created_at": 1})), "users": []}),
-    ("tags.html", {"tags_query": TagQueryDTO(offset=encode_offset({"pk": "POST_TAG#example", "sk": "META", "tag_type_pk": "POST_TAG", "created_at": 1})), "tags": []}),
+    ("topics.html", {"topics_query": TopicQueryDTO(offset=encode_offset({"pk": "POST_TAG#example", "sk": "META", "tag_type_pk": "POST_TAG", "created_at": 1})), "topics": []}),
 ])
 def test_sort_links_restart_pagination(render, template, data):
-    links = Elements(render(template, **data)).tags["a"]
-    sort_links = [link for link in links if "btn" in link.get("class", "")
-                  and ("bi-clock" in link["class"] or "bi-star" in link["class"] or "bi-heart" in link["class"])]
+    html = render(template, **data)
+    if template == "topics.html":
+        sort_links = [link.attrib for link in PyQuery(html)("#topic-sort a")]
+    elif template == "articles.html":
+        sort_links = [link.attrib for link in PyQuery(html)('[aria-label="Sort articles"] a')]
+    else:
+        sort_links = [link.attrib for link in PyQuery(html)('[aria-label="Sort users"] a')]
     assert len(sort_links) == 2
     for link in sort_links:
         params = parse_qs(urlsplit(link["href"]).query)
@@ -134,12 +138,12 @@ def test_sort_links_restart_pagination(render, template, data):
 @pytest.mark.parametrize("status", ["published", "unpublished"])
 def test_article_breadcrumbs_preserve_filter_hierarchy(render, status):
     query = ArticleQueryDTO(type="popular", category="cloud-infrastructure",
-                            tags=["aws", "networking"], status=status)
+                            topics=["aws", "networking"], status=status)
     doc = PyQuery(render(
-        "articles.html", article_query=query, articles=[], tag=None,
+        "articles.html", article_query=query, articles=[], topic=None,
         category=SimpleNamespace(name="Cloud Infrastructure", slug=query.category, description="Cloud guides",
                                  image_filename=None),
-        article_query_tag_names=["AWS", "Networking"], article_query_tag_items=[],
+        article_query_topic_names=["AWS", "Networking"], article_query_topic_items=[],
     ))
     schema = json.loads(doc('script[type="application/ld+json"]').text())
     crumbs = schema["breadcrumb"]["itemListElement"]
@@ -167,8 +171,8 @@ def test_article_breadcrumbs_preserve_filter_hierarchy(render, status):
 
 def test_article_breadcrumbs_keep_duplicate_display_names(render):
     doc = PyQuery(render(
-        "articles.html", article_query=ArticleQueryDTO(tags=["articles"]), articles=[], tag=None,
-        category=None, article_query_tag_names=["Articles"], article_query_tag_items=[],
+        "articles.html", article_query=ArticleQueryDTO(topics=["articles"]), articles=[], topic=None,
+        category=None, article_query_topic_names=["Articles"], article_query_topic_items=[],
     ))
     assert [item.text() for item in doc(".breadcrumb li").items()] == ["Home", "Articles", "Articles"]
 
@@ -176,11 +180,11 @@ def test_article_breadcrumbs_keep_duplicate_display_names(render):
 @pytest.mark.parametrize("template,query_name,query_type,extra", [
     ("articles.html", "article_query", ArticleQueryDTO,
      {"articles": [SimpleNamespace(id="example", title="Example", slug="example", user_slug="author",
-                                   tags=[], status="published", created_at=1782360470433,
+                                   topics=[], status="published", created_at=1782360470433,
                                    offset=None, rating=0, comments_count=0)],
-      "tag": None, "category": None, "article_query_tag_names": [], "article_query_tag_items": []}),
+      "topic": None, "category": None, "article_query_topic_names": [], "article_query_topic_items": []}),
     ("users.html", "user_query", UserQueryDTO, {"users": []}),
-    ("tags.html", "tags_query", TagQueryDTO, {"tags": []}),
+    ("topics.html", "topics_query", TopicQueryDTO, {"topics": []}),
     ("user.html", "article_query", ArticleQueryDTO,
      {"user": SimpleNamespace(id="author", username="author", name="Author", status="active",
                               published_articles_count=0, headline="", about="", avatar_filename=None, website=None, github_username=None)}),
@@ -191,13 +195,13 @@ def test_cursor_listing_pages_are_not_indexable(render, template, query_name, qu
         if offset:
             if query_type is UserQueryDTO:
                 offset = encode_offset({"pk": "USER#example", "sk": "META", "user_status_pk": "USER#active", "created_at": 1})
-            elif query_type is TagQueryDTO:
+            elif query_type is TopicQueryDTO:
                 offset = encode_offset({"pk": "POST_TAG#example", "sk": "META", "tag_type_pk": "POST_TAG", "created_at": 1})
             else:
                 partition = {"post_user_status_pk": "POST#author#published"} if template == "user.html" else {"post_status_pk": "POST#published"}
                 offset = encode_offset({"pk": "POST#example", "sk": "META", "created_at": 1, **partition})
         html = render(template, metadata_only=True, **{query_name: query_type(offset=offset), **extra})
-        robots = [meta["content"] for meta in Elements(html).tags["meta"] if meta.get("name") == "robots"]
+        robots = [meta["content"] for meta in Elements(html).topics["meta"] if meta.get("name") == "robots"]
         assert robots == [expected]
 
 
@@ -208,19 +212,38 @@ def test_category_covers_have_safe_standalone_and_listing_loading(render):
     images = [dict(image.attrib) for image in PyQuery(render("categories.html", categories=categories))("main img")]
     assert [image["loading"] for image in images] == ["eager", "eager", "lazy"]
     assert all(image["decoding"] == "async" for image in images)
-    standalone = Elements(render("fragments/category.html", category=categories[0])).tags["img"]
+    standalone = Elements(render("fragments/category.html", category=categories[0])).topics["img"]
     assert standalone[0]["loading"] == "lazy"
+
+
+@pytest.mark.parametrize(("cover", "category_cover", "expected"), [
+    ("article_640x320.webp", "category_640x640.webp", "article_640x320.webp"),
+    (None, "category_640x640.webp", "category_640x640.webp"),
+    (None, None, "site_1200x630.png"),
+])
+def test_article_social_cover_follows_the_fallback_order(render, cover, category_cover, expected):
+    article = SimpleNamespace(id="example", user_slug=None, title="An Article", topics=[], image_filename=cover,
+                              created_at=1000, updated_at=1000, published_at=1000, status="published",
+                              content="<p>Example</p>", comments_count=0, is_premium=False, preview="Example")
+    author = SimpleNamespace(id="author", username=None, name="An Author", website=None)
+    category = SimpleNamespace(name="Systems", image_filename=category_cover)
+    doc = PyQuery(render("article.html", metadata_only=True, article=article, author=author,
+                         category=category, comments=[], site_img_filename="site_1200x630.png"))
+    assert doc('meta[property="og:image"]').attr("content").endswith("/" + expected)
+    assert doc('meta[name="twitter:image"]').attr("content").endswith("/" + expected)
+    if cover is None and category_cover:
+        assert doc('meta[property="og:image:alt"]').attr("content") == "Category cover for Systems"
 
 
 def test_avif_image_uses_responsive_webp_variants(render):
     elements = Elements(render("fragments/image.html", filename="example_1280x800.avif", alt="Example"))
-    source = elements.tags["source"][0]
+    source = elements.topics["source"][0]
     assert source["type"] == "image/webp"
     assert "example_640x400.webp" in source["srcset"]
-    assert elements.tags["img"][0]["src"].endswith("example_1280x800.avif")
+    assert elements.topics["img"][0]["src"].endswith("example_1280x800.avif")
 
 
-@pytest.mark.parametrize("dto_type", [ArticleQueryDTO, UserQueryDTO, TagQueryDTO, ArticleCommentQueryDTO])
+@pytest.mark.parametrize("dto_type", [ArticleQueryDTO, UserQueryDTO, TopicQueryDTO, ArticleCommentQueryDTO])
 @pytest.mark.parametrize("offset", ["756028461", "invalid", encode_offset({"unexpected": "value"}), encode_offset(["wrong"]), encode_offset({"pk": "POST#example", "sk": "META", "created_at": float("nan")})])
 def test_collection_query_rejects_malformed_cursor_before_database_access(dto_type, offset):
     with pytest.raises(RequestValidationError, match="offset"):
@@ -240,7 +263,7 @@ def test_load_more_partial_never_renders_pagination_anchors(render):
 def test_topic_prefix_is_normalized_before_cursor_validation(prefix, expected):
     offset = encode_offset({"pk": "POST_TAG#example", "sk": "META", "tag_type_pk": "POST_TAG",
                             "tag_name_sk": expected + "-example"})
-    query = parse_dto(TagQueryDTO, {"prefix": prefix, "offset": offset})
+    query = parse_dto(TopicQueryDTO, {"prefix": prefix, "offset": offset})
     assert query.prefix == expected
     assert query.offset == offset
 
@@ -248,28 +271,29 @@ def test_topic_prefix_is_normalized_before_cursor_validation(prefix, expected):
 @pytest.mark.parametrize("prefix", ["", "   ", "x" * 41])
 def test_topic_prefix_rejects_empty_or_overlong_search(prefix):
     with pytest.raises(RequestValidationError, match="prefix"):
-        parse_dto(TagQueryDTO, {"prefix": prefix})
+        parse_dto(TopicQueryDTO, {"prefix": prefix})
 
 
 @pytest.mark.parametrize("has_results", [False, True])
 def test_topic_search_form_and_results_preserve_pagination(render, has_results):
-    query = TagQueryDTO(prefix=" System Design ", type="popular", limit=2)
+    query = TopicQueryDTO(prefix=" System Design ", type="popular", limit=2)
     offset = encode_offset({"pk": "POST_TAG#example", "sk": "META", "tag_type_pk": "POST_TAG",
                             "tag_name_sk": "system-design-example"})
-    tag = SimpleNamespace(name="System Design", slug="system-design", image_filename=None,
+    topic = SimpleNamespace(name="System Design", slug="system-design", image_filename=None,
                           description="Engineering concepts", articles_count=0, offset=offset)
-    doc = PyQuery(render("tags.html", tags_query=query, tags=[tag] if has_results else []))
+    doc = PyQuery(render("topics.html", topics_query=query, topics=[topic] if has_results else []))
     form = doc('form[aria-label="Filter topics"]')
-    assert form.attr("action") == "/tags"
+    assert form.attr("action") == "/topics"
     assert form.attr("method") == "get"
-    assert form.attr("data-url").endswith("/tags-fragment")
+    assert form.attr("data-url").endswith("/topics-fragment")
     assert form('label[for="topic-prefix"]').text() == "Filter by prefix:"
     assert form('input[name="prefix"]').val() == "system-design"
     assert form('input[name="limit"]').val() == "2"
-    assert not form('input[name="offset"], button[type="submit"]')
+    assert not form('input[name="offset"]')
+    assert form('noscript button[type="submit"]')
     assert doc("main h1").text() == "Search Topics"
     assert doc('meta[name="robots"]').attr("content") == "noindex, follow"
-    assert doc("#tags")
+    assert doc("#topics")
     assert doc("#topic-pagination")
     assert "No topics match this prefix" in doc("#topic-empty").text()
     assert ("d-none" in (doc("#topic-empty").attr("class") or "")) == has_results

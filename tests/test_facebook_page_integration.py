@@ -35,7 +35,7 @@ def actor():
 def article(actor):
     return SimpleNamespace(id='article-' + actor.id, owner_id=actor.id, status='published',
                            title='Example article', preview='<p>Public preview</p>', category='system-design',
-                           tags=['System Design', 'caching', '2026'], image_filename=None, facebook_shared_at=None)
+                           topics=['System Design', 'caching', '2026'], image_filename=None, facebook_shared_at=None)
 
 
 @pytest.fixture

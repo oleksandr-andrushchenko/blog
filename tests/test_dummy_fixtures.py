@@ -65,6 +65,8 @@ def test_dummy_fixture_cli_completes_without_http_request(tmp_path):
 
     statuses = Counter()
     catalog_entities = Counter()
+    featured_guides = {}
+    guide_fields = ("meta_title", "long_description", "use_cases", "engineering_tips", "faq", "resources", "official_url")
     articles_with_images = 0
     cursor = {}
     while True:
@@ -79,6 +81,8 @@ def test_dummy_fixture_cli_completes_without_http_request(tmp_path):
                     assert '<' not in item[field] and '>' not in item[field]
                 assert item['description'] != item['meta_description']
                 assert not item['description'].endswith('.')
+                if (item['pk'], item['sk']) in {("CATEGORY", "distributed-systems"), ("POST_TAG#event-driven", "META")}:
+                    featured_guides[kind] = item
 
             for field in ('avatar_filename', 'image_filename'):
                 if item.get(field):
@@ -95,3 +99,9 @@ def test_dummy_fixture_cli_completes_without_http_request(tmp_path):
     assert statuses == {"published": 75, "unpublished": 3, "rejected": 3}
     assert articles_with_images > 0
     assert catalog_entities == {"category": 16, "topic": 24}
+    assert set(featured_guides) == {"category", "topic"}
+    for kind, item in featured_guides.items():
+        assert all(item.get(field) for field in guide_fields)
+        assert item.get("image_filename") in FIXTURE_IMAGES
+        count_field = "published_articles_count" if kind == "category" else "posts_count"
+        assert item[count_field] >= 3

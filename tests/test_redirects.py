@@ -101,7 +101,7 @@ class TrailingSlashRedirectTests(unittest.TestCase):
         return asyncio.run(run())
 
     def test_trailing_slash_redirects_preserve_origin_and_query(self):
-        query = "tag=a%2Fb&tag=c+d&empty="
+        query = "topic=a%2Fb&topic=c+d&empty="
         for scheme in ("http", "https"):
             for host in ("example.com", "www.example.com"):
                 for suffix in ("", "/", "///", "%2F"):

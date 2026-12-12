@@ -51,7 +51,7 @@
     <div class="container">
         {% set homepage_article_grid = {"def": 1, "sm": 2, "lg": 3} | row_classes %}
         {% set homepage_article_image_sizes = {"1400px": "306px", "1200px": "261px", "992px": "296px", "768px": "336px", "576px": "246px", "default": "calc(100vw - 26px)"} %}
-        {% if show_popular_articles %}
+        {% if popular_articles %}
             <section class="mb-4">
                 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-0">
                     <h2 class="h5 mb-0">Popular articles</h2>
@@ -60,18 +60,13 @@
                     </a>
                 </div>
                 <p class="text-secondary mb-3 small">Explore articles ranked by community feedback</p>
-                {% if popular_articles %}
-                    <div id="popular-articles" class="{{ homepage_article_grid }} g-3 mb-2"
-                         data-masonry-options='{"percentPosition": true }'>
-                        {% with articles=popular_articles,
-                                article_img_sizes=homepage_article_image_sizes, eager_article_images=1 %}
-                            {% include "fragments/articles.html" %}
-                        {% endwith %}
-                    </div>
-
-                {% else %}
-                    <div>N/A</div>
-                {% endif %}
+                <div id="popular-articles" class="{{ homepage_article_grid }} g-3 mb-2"
+                     data-masonry-options='{"percentPosition": true }'>
+                    {% with articles=popular_articles,
+                            article_img_sizes=homepage_article_image_sizes, eager_article_images=1 %}
+                        {% include "fragments/articles.html" %}
+                    {% endwith %}
+                </div>
             </section>
         {% endif %}
 
@@ -81,7 +76,9 @@
             <section class="mb-4" aria-labelledby="categories-heading">
                 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-0">
                     <h2 class="h5 mb-0" id="categories-heading">Browse by category</h2>
-                    <a href="{{ url('categories') }}" class="btn btn-light btn-sm">View all categories</a>
+                    <a href="{{ url('categories') }}" class="btn btn-light btn-sm">
+                        <i class="bi bi-collection" aria-hidden="true"></i> View all categories
+                    </a>
                 </div>
                 <p class="text-secondary mb-3 small">Choose an engineering area to explore</p>
                 <div id="categories" class="{{ {"def": 1, "lg": 3} | row_classes }} g-3">
@@ -97,16 +94,16 @@
         <section class="mb-4">
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-0">
                 <h2 class="h5 mb-0">Popular topics</h2>
-                <a href="{{ url('tags') }}" class="btn btn-light btn-sm">
+                <a href="{{ url('topics') }}" class="btn btn-light btn-sm">
                     <i class="bi bi-tags" aria-hidden="true"></i> View all topics
                 </a>
             </div>
             <p class="text-secondary mb-3 small">Find articles about a specific subject, technology, or practice</p>
-            {% if popular_tags %}
-                <div id="homepage-topics" class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3 align-items-start"
+            {% if popular_topics %}
+                <div id="homepage-topics" class="{{ {"def": 2, "sm": 3} | row_classes }} g-3 align-items-start"
                      data-masonry-options='{"percentPosition": true}'>
-                    {% with tags=popular_tags, topic_heading_level=3 %}
-                        {% include "fragments/tags.html" %}
+                    {% with topics=popular_topics, topic_heading_level=3 %}
+                        {% include "fragments/topics.html" %}
                     {% endwith %}
                 </div>
             {% else %}

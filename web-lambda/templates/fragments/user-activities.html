@@ -1,6 +1,6 @@
 {% if activities %}
     <section id="activity-calendar" class="mb-4">
-        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-0">
             <h2 class="h5 mb-0">
                 {% if activities.total %}{{ '{:,}'.format(activities.total) }} activities{% else %}Activity{% endif %} {% if activities.year %}in
                 {{ activities.year }}{% else %}in the past year{% endif %}
@@ -19,6 +19,7 @@
             </div>
         </div>
 
+        <p class="small text-secondary mb-3">See when this member wrote articles and joined discussions</p>
         <div class="d-flex justify-content-between gap-2 overflow-x-auto pb-2" role="group" aria-label="Activity calendar">
             {% for month in activities.months %}
                 <div class="flex-shrink-0 text-center">

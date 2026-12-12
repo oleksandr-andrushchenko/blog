@@ -1,35 +1,65 @@
 {% import 'fragments/project-social-destinations.html' as project with context %}
-{% set enabled_destinations = project.destinations | selectattr('3') | list %}
-{% if enabled_destinations %}
-    <div class="border-top mt-3 pt-3">
-        <h3 class="h6">Project accounts</h3>
-        <div class="d-flex flex-wrap gap-2">
-            {% for provider, label, icon, enabled in enabled_destinations %}
+{% set project_destinations = project.destinations if check_auth(cur_user, Permission.MANAGE_PROJECT_SOCIAL) else [] %}
+{% set can_manage_facebook = check_auth(cur_user, Permission.MANAGE_FACEBOOK_PAGE) %}
+{% if project_destinations or can_manage_facebook %}
+    <section class="card shadow-sm mb-4" aria-labelledby="project-sharing-heading">
+        <div class="card-body">
+            <h2 class="h5 mb-0" id="project-sharing-heading">Publish to project accounts</h2>
+            <p class="small text-secondary mb-3">Publish this article to the project's connected accounts</p>
+            {% if not can_share %}
+                <p class="small mb-3">Publish this article before sharing it.</p>
+            {% endif %}
+            {% if can_manage_facebook %}
+                <div class="{{ 'border-bottom pb-2 mb-2' if project_destinations else '' }}">
+                    <div class="small fw-semibold"><i class="bi bi-facebook" aria-hidden="true"></i> Facebook Page</div>
+                    {% if not facebook_page_publisher_enabled %}
+                        <p class="small text-secondary mb-2">Publishing is not configured</p>
+                    {% endif %}
+                    {% set facebook_platform = {
+                        'key': 'facebook', 'name': 'Facebook Page', 'icon': 'facebook', 'route': 'share-article-facebook-page',
+                        'enabled': facebook_page_publisher_enabled, 'connected': true, 'shared': article.facebook_shared_at,
+                        'connection_url': url('utils') ~ ('#facebook-page' if facebook_page_publisher_enabled else '#project-social-accounts'),
+                        'connection_status_url': url('facebook-page-connection', absolute=True)
+                    } %}
+                    {% with sharing_platforms=[facebook_platform], sharing_status_id="project-facebook-sharing-status" %}
+                        {% include "fragments/article-share-actions.html" %}
+                    {% endwith %}
+                    <p id="project-facebook-sharing-status" class="small mt-2 mb-0 d-none" role="status"></p>
+                </div>
+            {% endif %}
+            {% for provider, label, icon, enabled in project_destinations %}
                 {% set previous = article.project_shares.get(provider) %}
-                <div class="btn-group btn-group-sm" data-project-share
+                <div{% if not loop.last %} class="border-bottom pb-2 mb-2"{% endif %}
+                     {% if enabled %}data-project-share
                      data-provider="{{ provider }}" data-label="{{ label }}"
                      data-status="{{ url('project-social-connection', provider=provider, absolute=True) }}"
                      data-url="{{ url('share-article-project-social', article_id=article.id, provider=provider, absolute=True) }}"
-                     data-shared="{{ 'true' if previous else 'false' }}">
-                    <button type="button" class="btn btn-light" data-project-publish disabled>
-                        <i class="bi bi-{{ icon }} me-1" aria-hidden="true"></i>
-                        <span data-project-label>{{ label }}</span>
-                    </button>
-                    <a class="btn btn-outline-dark" href="{{ url('utils') }}#project-{{ provider }}"
-                       aria-label="Manage project {{ label }}" title="Manage project {{ label }}">
-                        <i class="bi bi-gear" aria-hidden="true"></i>
-                    </a>
-                    {% if previous and previous.post_url %}
-                        <a class="btn btn-outline-dark" href="{{ previous.post_url }}" target="_blank"
-                           rel="nofollow noopener noreferrer" aria-label="Open previous project {{ label }} post">
-                            <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+                     data-shared="{{ 'true' if previous else 'false' }}"{% endif %}>
+                    <div class="small fw-semibold"><i class="bi bi-{{ icon }}" aria-hidden="true"></i> {{ label }}</div>
+                    <p class="small text-secondary mb-2" data-project-connection-status>{{ 'Checking connection…' if enabled else 'Publishing is not configured' }}</p>
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Project {{ label }} publishing">
+                        <button type="button" class="btn btn-light" data-project-publish disabled>
+                            <i class="bi bi-{{ icon }} me-1" aria-hidden="true"></i>
+                            <span data-project-label>Publish</span>
+                        </button>
+                        <a class="btn btn-outline-dark" href="{{ url('utils') }}#{{ 'project-' ~ provider if enabled else 'project-social-accounts' }}"
+                           aria-label="Manage project {{ label }}" title="Manage project {{ label }}">
+                            <i class="bi bi-gear" aria-hidden="true"></i>
                         </a>
-                    {% endif %}
+                        {% if previous and previous.post_url %}
+                            <a class="btn btn-outline-dark" href="{{ previous.post_url }}" target="_blank"
+                               rel="nofollow noopener noreferrer" aria-label="Open previous project {{ label }} post">
+                                <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+                            </a>
+                        {% endif %}
+                    </div>
                 </div>
             {% endfor %}
+            <p id="project-sharing-status" class="small mt-2 mb-0" role="status" aria-live="polite"></p>
         </div>
-        <p id="project-sharing-status" class="small mt-2 mb-0" role="status" aria-live="polite"></p>
-    </div>
+    </section>
+{% endif %}
+{% if project_destinations | selectattr('3') | list %}
     <script>
       document.addEventListener("DOMContentLoaded", () => {
         const status = document.getElementById("project-sharing-status")
@@ -39,10 +69,12 @@
           const {url, provider, label} = group.dataset
           const button = group.querySelector("[data-project-publish]")
           const caption = group.querySelector("[data-project-label]")
+          const connectionStatus = group.querySelector("[data-project-connection-status]")
           let shared = group.dataset.shared === "true"
 
           function ready() {
-            caption.textContent = shared ? label + " · Shared" : label
+            caption.textContent = shared ? "Publish again" : "Publish"
+            connectionStatus.textContent = shared ? "Previously published" : "Connected"
             button.className = "btn " + (shared ? "btn-success" : "btn-dark")
             button.disabled = !canShare
           }
@@ -54,15 +86,15 @@
             })
             .then(connection => {
               if (connection.connected && connection.ready !== false) ready()
-              else caption.textContent = label + (connection.configured ? " · Connect in Utils" : " · Unavailable")
+              else connectionStatus.textContent = connection.configured ? "Connect in Utils" : "Publishing is not configured"
             })
-            .catch(() => {caption.textContent = label + " · Unavailable"})
+            .catch(() => {connectionStatus.textContent = "Could not check the connection"})
 
           button.addEventListener("click", async () => {
             if (button.disabled || !canShare) return
             button.disabled = true
             button.setAttribute("aria-busy", "true")
-            caption.textContent = label + " · Sharing…"
+            caption.textContent = "Publishing…"
             status.textContent = ""
             try {
               const eventId = crypto.randomUUID()
@@ -102,7 +134,7 @@
                 }
                 if (data.status !== "processing") break
                 progress = true
-                caption.textContent = label + " · Processing…"
+                caption.textContent = "Processing…"
                 await new Promise(resolve => setTimeout(resolve, Math.min(60, Math.max(1, data.retry_after || 1)) * 1000))
               }
             } catch (_) {
@@ -110,7 +142,7 @@
             } finally {
               button.removeAttribute("aria-busy")
             }
-            caption.textContent = label + " · Check account"
+            caption.textContent = "Check account"
             status.textContent = "Check the project " + label + " account before trying again."
           })
         })

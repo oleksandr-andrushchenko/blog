@@ -1,10 +1,10 @@
 from typing import Annotated, Optional
 
-from query_dtos import ArticleListingQueryDTO, ArticleQueryDTO, BaseQueryDTO, decode_query_offset
+from query_dtos import ArticleListingQueryDTO, ArticleQueryDTO, BaseQueryDTO, CategoryQueryDTO, decode_query_offset
 from shared_utils import (
     User,
     Article,
-    TagQueryDTO,
+    TopicQueryDTO,
     UserQueryDTO,
     InvalidTokenError,
     ArticleNotFoundError,
@@ -12,9 +12,9 @@ from shared_utils import (
     get_user_by_auth_token,
     get_article,
     get_user,
-    Tag,
-    TagNotFoundError,
-    get_tag,
+    Topic,
+    TopicNotFoundError,
+    get_topic,
     Category,
     CategoryNotFoundError,
     get_category,
@@ -75,10 +75,10 @@ def get_article_by_id(article_id: str, cur_user: OptCurUserDep = None) -> Articl
         raise HTTPException(status_code=404, detail=str(e))
 
 
-def get_tag_by_slug(slug: str, cur_user: CurUserDep) -> Tag:
+def get_topic_by_slug(slug: str, cur_user: CurUserDep) -> Topic:
     try:
-        return get_tag(slug, cur_user)
-    except TagNotFoundError as e:
+        return get_topic(slug, cur_user)
+    except TopicNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
 
@@ -96,15 +96,15 @@ def get_category_by_slug(slug: str) -> Category:
         raise HTTPException(status_code=404, detail=str(e))
 
 
-def get_article_query(request: Request, tags: list[str] = Query([])) -> ArticleQueryDTO:
+def get_article_query(request: Request, topics: list[str] = Query([])) -> ArticleQueryDTO:
     data = dict(request.query_params)
-    data.update({"tags": tags})
+    data.update({"topics": topics if "topics" in request.query_params else request.query_params.getlist("tags")})
     return parse_dto(ArticleQueryDTO, data)
 
 
-def get_article_listing_query(request: Request, tags: list[str] = Query([])) -> ArticleListingQueryDTO:
+def get_article_listing_query(request: Request, topics: list[str] = Query([])) -> ArticleListingQueryDTO:
     data = dict(request.query_params)
-    data.update({"tags": tags})
+    data.update({"topics": topics if "topics" in request.query_params else request.query_params.getlist("tags")})
     return parse_dto(ArticleListingQueryDTO, data)
 
 
@@ -113,6 +113,7 @@ UserQueryDep = Annotated[UserQueryDTO, Depends()]
 ArticleDep = Annotated[Article, Depends(get_article_by_id)]
 ArticleQueryDep = Annotated[ArticleQueryDTO, Depends(get_article_query)]
 ArticleListingQueryDep = Annotated[ArticleListingQueryDTO, Depends(get_article_listing_query)]
-TagQueryDep = Annotated[TagQueryDTO, Depends()]
-TagDep = Annotated[Tag, Depends(get_tag_by_slug)]
+TopicQueryDep = Annotated[TopicQueryDTO, Depends()]
+TopicDep = Annotated[Topic, Depends(get_topic_by_slug)]
 CategoryDep = Annotated[Category, Depends(get_category_by_slug)]
+CategoryQueryDep = Annotated[CategoryQueryDTO, Depends()]

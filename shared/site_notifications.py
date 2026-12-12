@@ -13,7 +13,7 @@ NOTIFICATION_ICONS = {
     "notify_comment_impressions": "hand-thumbs-up", "notify_article_shares": "share",
     "notify_direct_messages": "chat-dots", "notify_article_comments": "chat-left-text",
     "notify_article_status": "journal-check", "notify_user_impressions": "person-plus",
-    "notify_article_impressions": "hand-thumbs-up", "notify_tag_articles": "tags",
+    "notify_article_impressions": "hand-thumbs-up", "notify_topic_articles": "tags",
 }
 
 NOTIFICATION_ACTION_ICONS = {

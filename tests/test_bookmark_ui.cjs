@@ -30,9 +30,9 @@ function setup(buttons, handler, signedIn = true, counters = []) {
       update_bookmark_url: '/bookmarks/{article_id}'},
       alert: text => alerts.push(text)},
     $: control => ({
-      setButtonLoading() {
+      setButtonLoading(loadingText) {
         control.loading = true
-        control.loadingText = 'Loading...'
+        control.loadingText = loadingText
         control.disabled = true
         control.setAttribute('aria-busy', 'true')
       },
@@ -142,7 +142,7 @@ test('all copies show loading feedback, block repeated clicks, and restore updat
   const click = page.click(buttons[0])
   for (const control of buttons.slice(0, 2)) {
     assert.equal(control.disabled, true)
-    assert.equal(control.loadingText, 'Loading...')
+    assert.equal(control.loadingText, 'Bookmarking...')
     assert.equal(control.attrs['aria-busy'], 'true')
   }
   assert.equal(buttons[2].disabled, false)

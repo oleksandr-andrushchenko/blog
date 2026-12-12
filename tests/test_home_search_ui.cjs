@@ -18,7 +18,7 @@ function setup({categories = [{name: 'API Design', slug: 'api-design', published
     addEventListener(name, callback) {this.listeners[name] = callback}}
   const status = {id: 'home-search-help', textContent: '', classList: classList()}
   status.classList.add('invisible')
-  const input = {dataset: {categories: JSON.stringify(categories), tagsUrl: 'https://api.example.test/tags'},
+  const input = {dataset: {categories: JSON.stringify(categories), topicsUrl: 'https://api.example.test/topics'},
     closest: () => form, getAttribute: () => status.id}
   const requests = [], navigation = [], timers = new Map()
   let finder, timerId = 0, ready
@@ -61,10 +61,10 @@ test('finder waits for deferred dependencies and exposes accessible selection-on
   assert.equal(fallback.form.action, 'https://example.test/articles')
 })
 
-test('categories appear immediately, tag requests debounce and use only the published API', async () => {
+test('categories appear immediately, topic requests debounce and use only the published API', async () => {
   const app = setup({fetcher: async () => reply([
-    {name: 'API design tag', slug: 'api-design', articles_count: 15},
-    {name: 'Empty tag', slug: 'empty', articles_count: 0}
+    {name: 'API design topic', slug: 'api-design', articles_count: 15},
+    {name: 'Empty topic', slug: 'empty', articles_count: 0}
   ])})
   app.type('API')
   assert.equal(app.requests.length, 0)
@@ -75,7 +75,7 @@ test('categories appear immediately, tag requests debounce and use only the publ
   assert.equal(app.requests.length, 1)
   const url = app.requests[0].url
   assert.equal(url.origin, 'https://api.example.test')
-  assert.equal(url.pathname, '/tags')
+  assert.equal(url.pathname, '/topics')
   assert.equal(url.searchParams.get('prefix'), 'api-design')
   assert.equal(url.searchParams.get('limit'), '4')
   assert.equal(url.searchParams.get('published_only'), 'true')
@@ -93,7 +93,7 @@ test('selection navigates to existing filters and preserves returned Unicode and
   const url = new URL(app.navigation[0])
   assert.equal(url.origin, 'https://example.test')
   assert.equal(url.pathname, '/articles')
-  assert.equal(url.searchParams.get('tags'), 'legacy__Кешування')
+  assert.equal(url.searchParams.get('topics'), 'legacy__Кешування')
   assert.equal(url.searchParams.has('offset'), false)
   const category = setup()
   category.type('API')
@@ -164,7 +164,7 @@ test('suggestion names are escaped and counts are formatted as article counts', 
   const app = setup()
   const render = app.finder.settings.templates.dropdownItem
   const html = render.call({getAttributes: () => 'data-value="safe"'},
-    {name: '<img src=x onerror="unsafe()"> & name', kind: 'Tag', count: 1200})
+    {name: '<img src=x onerror="unsafe()"> & name', kind: 'Topic', count: 1200})
   assert.ok(html.includes('&lt;img'))
   assert.ok(!html.includes('<img'))
   assert.ok(html.includes('1,200 articles'))

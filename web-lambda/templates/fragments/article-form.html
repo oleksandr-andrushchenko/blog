@@ -1,42 +1,53 @@
-<form class="row" id="article-form" novalidate>
-    <div class="{{ {"def": 12, "lg": 6, "xl": 8} | col_classes }}">
-        <label class="w-100">
-            <textarea class="form-control h1 border-0" id="title" name="title" placeholder="Title"
-                      rows="1" autofocus>{{ article.title if article else "" }}</textarea>
-        </label>
-    </div>
+{% macro form_section(heading_id, title, icon) %}
+    <section class="card shadow-sm mb-4" aria-labelledby="{{ heading_id }}">
+        <div class="card-header bg-body-tertiary py-3">
+            <h2 class="h5 mb-0" id="{{ heading_id }}"><i class="bi bi-{{ icon }} me-2" aria-hidden="true"></i>{{ title }}</h2>
+        </div>
+        <div class="card-body p-3 p-md-4">
+            {{ caller() }}
+        </div>
+    </section>
+{% endmacro %}
 
-    <div class="{{ {"def": 12, "lg": 6, "xl": 8} | col_classes }} d-flex flex-column gap-2">
-        <label class="w-100">
-            <textarea class="form-control editor" id="content" name="content" placeholder="Content" rows="12">{{ article.content if article else "" }}</textarea>
-        </label>
-    </div>
+<form id="article-form" novalidate>
+    {% call form_section('article-details-heading', 'Article details', 'pencil-fill') %}
+        <div class="mb-3">
+            <label class="form-label label-required" for="title">Title</label>
+            <textarea class="form-control h1" id="title" name="title" rows="1" autofocus>{{ article.title if article else "" }}</textarea>
+        </div>
+        <div>
+            <label class="form-label label-required" for="content">Content</label>
+            <textarea class="form-control editor" id="content" name="content" rows="12">{{ article.content if article else "" }}</textarea>
+        </div>
+    {% endcall %}
 
-    <div class="{{ {"def": 12, "lg": 6, "xl": 4} | col_classes }} d-flex flex-column gap-2">
-        <fieldset class="mb-2">
-            <legend class="col-form-label text-secondary">Category:</legend>
-            <div class="d-flex flex-wrap gap-3">
+    {% call form_section('article-organization-heading', 'Category and topics', 'tags') %}
+        <fieldset class="mb-4">
+            <legend class="col-form-label text-secondary">Category</legend>
+            <div class="{{ {"def": 1, "sm": 2, "xl": 3} | row_classes }} g-2">
                 {% for category in categories %}
-                    <div class="form-check">
-                        <input class="form-check-input" type="radio" name="category"
-                               id="category-{{ loop.index }}" value="{{ category.slug }}"
-                               {% if article and article.category == category.slug %}checked{% endif %}>
-                        <label class="form-check-label" for="category-{{ loop.index }}">
-                            {{ category.name }}
-                        </label>
+                    <div class="col">
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="category"
+                                   id="category-{{ loop.index }}" value="{{ category.slug }}"
+                                   {% if article and article.category == category.slug %}checked{% endif %}>
+                            <label class="form-check-label w-100" for="category-{{ loop.index }}">{{ category.name }}</label>
+                        </div>
                     </div>
                 {% endfor %}
             </div>
         </fieldset>
 
-        <small class="text-secondary bi bi-tags"> Topics:</small>
-        {% with url=url("api-tags", absolute=True), value=article.tags if article else [] %}
-            {% include "fragments/tags-input.html" %}
+        <label class="form-label label-required" for="topics-input">Topics</label>
+        {% with url=url("api-topics", absolute=True), value=article.topics if article else [] %}
+            {% include "fragments/topics-input.html" %}
         {% endwith %}
+    {% endcall %}
 
-        {% if not article or cur_user.id == article.owner_id %}
-            <fieldset id="article-support-providers" class="mb-3">
-                <legend class="h6">Author support links</legend>
+    {% if not article or cur_user.id == article.owner_id %}
+        {% call form_section('article-support-heading', 'Author support', 'link-45deg') %}
+            <fieldset id="article-support-providers">
+                <legend class="h6">Support links <span class="small fw-normal text-secondary">(optional)</span></legend>
                 <div class="form-check">
                     <input type="checkbox" class="form-check-input" id="inherit-support" name="inherit_support"
                            {% if not article or article.support_providers is none %}checked{% endif %}>
@@ -49,7 +60,7 @@
                         <label class="form-check-label" for="support-{{ link.id }}">{{ link.name }}</label>
                     </div>
                 {% endfor %}
-                <h3 class="h6 mt-3">Crypto support wallets</h3>
+                <h3 class="h6 mt-3">Crypto wallets <span class="small fw-normal text-secondary">(optional)</span></h3>
                 <div class="form-check">
                     <input type="checkbox" class="form-check-input" id="inherit-wallets" name="inherit_wallets"
                            {% if not article or article.support_wallets is none %}checked{% endif %}>
@@ -62,21 +73,20 @@
                         <label class="form-check-label" for="wallet-{{ wallet.id }}">{{ wallet.currency }}{% if wallet.network %} ({{ wallet.network }}){% endif %}</label>
                     </div>
                 {% endfor %}
-                <p class="form-text">Manage support pages in your <a href="{{ url('edit-user', user_id=cur_user.id) }}#earn">profile</a>.</p>
+                <p class="form-text mb-0">Manage support links and wallets in your <a href="{{ url('edit-user', user_id=cur_user.id) }}#earn">profile</a>.</p>
             </fieldset>
-        {% endif %}
-        <div>
-            <p class="small text-body-secondary mb-2">
-                By submitting an article, you agree to our
-                <a href="{{ url('terms') }}" class="link-body-emphasis" target="_blank" rel="noopener noreferrer">Terms
-                    of Service <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i><span class="visually-hidden"> (opens in a new tab)</span></a>.
-            </p>
-            <button type="submit" class="btn btn-dark">
-                <i class="bi {% if article %}bi-arrow-clockwise{% else %}bi-plus-lg{% endif %}"></i>
-                {% if article %}Update{% else %}Create{% endif %} article
-            </button>
-        </div>
-    </div>
+        {% endcall %}
+    {% endif %}
+
+    <p class="small text-body-secondary mb-2">
+        By submitting an article, you agree to our
+        <a href="{{ url('terms') }}" class="link-body-emphasis" target="_blank" rel="noopener noreferrer">Terms of
+            Service <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i><span class="visually-hidden"> (opens in a new tab)</span></a>.
+    </p>
+    <button type="submit" class="btn btn-dark">
+        <i class="bi {% if article %}bi-arrow-clockwise{% else %}bi-plus-lg{% endif %}" aria-hidden="true"></i>
+        {% if article %}Update{% else %}Create{% endif %} article
+    </button>
 </form>
 
 <script>
@@ -111,7 +121,7 @@
           validator: () => document.querySelectorAll('#article-form input[name="category"]:checked').length > 0,
           errorMessage: "Select a category"
         }],
-        tags: [{rule: "required"}, {rule: "tags", minCnt: 1, maxCnt: 3, minLen: 2, maxLen: 40}]
+        topics: [{rule: "required"}, {rule: "topics", minCnt: 1, maxCnt: 3, minLen: 2, maxLen: 40}]
       },
       onSuccess: (res) => res && (window.location.href = res),
     })

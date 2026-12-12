@@ -22,7 +22,7 @@
             ('Article dislikes', 'hand-thumbs-down', user.article_dislikes_received_count, 'Article dislikes received count'),
             ('Article reports', 'flag', user.article_reports_count, 'Article reports received count'),
             ('Comments', 'chat-text', user.article_comments_received_count, 'Comments received count'),
-            ('Interests', 'tags', user.tag_subscriptions_count, 'Interests count')
+            ('Interests', 'topics', user.topic_subscriptions_count, 'Interests count')
         ] %}
     {% endif %}
     {% for label, icon, count, title in stats %}

@@ -4,7 +4,7 @@ Reviewed committed history through `2c70e12` on sibling branch `feature/2` (Nove
 Prompt generation, credit, importer, and prompt-template features are excluded where they have no article equivalent.
 
 - `044d5fb`, `1de0940`: shared metadata for article cards, detail pages and API fragments. Compact cards show
-  one tag and an overflow count; detail pages show all tags. Existing category display casing is preserved.
+  one topic and an overflow count; detail pages show all topics. Existing category display casing is preserved.
   Category lookup for card names has since been replaced by article snapshots (see below).
   Author and publication/modification dates remain available in the metadata.
 - `5cf7665`: a status dropdown, grouped feedback, and a reason-based article report form. Status submission
@@ -28,8 +28,8 @@ Verification uses `make tests` and the existing JavaScript harnesses, plus
 - `c1aa3c8`: activity calendars follow every query page, including pages containing only hidden activities.
   Current contribution counters no longer suppress historical reads; recent entries remain separately limited.
 - `88d884a`: user/card metadata and page actions use reusable shared and web-owned fragments respectively.
-  Article category/tag badges are separate from author/date/statistics metadata. Configured category casing,
-  one-tag compact cards and publication/modification dates are preserved.
+  Article category/topic badges are separate from author/date/statistics metadata. Configured category casing,
+  one-topic compact cards and publication/modification dates are preserved.
   Counts use comma grouping and omit empty statistics; reaction controls keep their labels and small sizing
   on initial renders and API replacements. Detailed profile engagement remains owner-only.
 - `88d884a`: user and article reports use dedicated API endpoints. Contact storage and cumulative target/owner
@@ -50,14 +50,14 @@ including validation errors, draft preservation, guest submission, and permissio
 
 ## Homepage article finder
 
-The sibling homepage autocomplete is adapted for article categories and tags. The web-owned
+The sibling homepage autocomplete is adapted for article categories and topics. The web-owned
 `fragments/article-search.html` uses the homepage's existing category catalog and the existing
-published-only tag API; it adds no controller queries or backend endpoints. Suggestions include public
-article counts and navigate to the existing category/tag listings. Browse and write links remain usable
+published-only topic API; it adds no controller queries or backend endpoints. Suggestions include public
+article counts and navigate to the existing category/topic listings. Browse and write links remain usable
 without JavaScript. Article-title full-text search and prompt-specific model filters are outside this port.
 The total beside Meet the community sums all category publication counters already loaded for the page.
-Article listings also offer a category dropdown alongside tag filters. The category catalog is loaded
-once in the listing template for the options. Changing category retains tag, sort, and status
+Article listings also offer a category dropdown alongside topic filters. The category catalog is loaded
+once in the listing template for the options. Changing category retains topic, sort, and status
 filters; selecting All categories omits the empty slug. Run `node tests/test_article_filters_ui.cjs`
 for form serialization coverage.
 

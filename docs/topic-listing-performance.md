@@ -1,17 +1,17 @@
-# Ordered tag listings and rollout
+# Ordered topic listings and rollout
 
-Published tag relations retain their existing `POST_TAG_COMBO#...` / `POST#...`
+Published topic relations retain their existing `POST_TAG_COMBO#...` / `POST#...`
 keys and gain compact category, creation-time, and rating metadata. The sparse
-`TAG_COMBOS_BY_RATING` GSI orders each tag combination by rating and article ID,
+`TAG_COMBOS_BY_RATING` GSI orders each topic combination by rating and article ID,
 including negative ratings and deterministic ties.
 
-Normal popular-tag pages load one page plus one lookahead article. Category/tag
+Normal popular-topic pages load one page plus one lookahead article. Category/topic
 intersections can evaluate multiple bounded relation pages. Batch reads must
 finish before a cursor advances; incomplete reads fail rather than silently
 skipping results. Latest listings keep creation-time ordering. Category-only,
 unpublished, and OR-filter queries retain their existing paths.
 
-Rating, publication, and category/tag mutations maintain relation metadata
+Rating, publication, and category/topic mutations maintain relation metadata
 transactionally. Snapshot guards reject concurrent stale updates. Account
 erasure maintains the same metadata when removing reactions on surviving
 articles. Existing relation keys and legacy pagination cursors remain usable.
@@ -28,7 +28,7 @@ Each deployment and production write requires explicit authorization.
 
    ```bash
    docker compose -f docker-compose.scripts.production.yml run --rm scripts-production \
-     python scripts/backfill_tag_listing_index.py --table-name YOUR_TABLE --limit 5
+     python scripts/backfill_topic_listing_index.py --table-name YOUR_TABLE --limit 5
    ```
 
 3. After review and authorization, pause article edits and imports. Backfill all
@@ -36,7 +36,7 @@ Each deployment and production write requires explicit authorization.
 
    ```bash
    docker compose -f docker-compose.scripts.production.yml run --rm scripts-production \
-     python scripts/backfill_tag_listing_index.py --table-name YOUR_TABLE --apply --activate
+     python scripts/backfill_topic_listing_index.py --table-name YOUR_TABLE --apply --activate
    ```
 
 The script reloads each article and conditions writes on its metadata snapshot.
@@ -45,7 +45,7 @@ Reruns are safe. `--activate` requires `--apply` and rejects limited runs. If th
 GSI differs from expected keys or ratings, activation fails; allow propagation
 and rerun with edits still paused. Resume writes after verification.
 
-Test initial and subsequent pages, latest/popular ordering, and category/tag
+Test initial and subsequent pages, latest/popular ordering, and category/topic
 combinations after rollout. Local development must recreate its table with
 `make recreate-local-dynamodb` after this schema change. No static asset or CDN
 invalidation is needed for the index change.

@@ -22,6 +22,7 @@ import itertools
 import json
 import os
 from pathlib import Path
+from catalog_content import GUIDE_FIELDS, validate_guide_field
 
 def bootstrap(*, production=False):
     if not production or os.environ.get('APP_STAGE') != 'prod':
@@ -36,13 +37,18 @@ def bootstrap(*, production=False):
 COPY_FIELDS = ('description', 'meta_description')
 
 
-def candidates(table, kind):
+def candidates(table, kind, *, guides=False):
     from boto3.dynamodb.conditions import Key
 
     params = {'KeyConditionExpression': Key('pk').eq(kind.upper()),
               'ProjectionExpression': 'pk, sk, #n, #d, #m',
               'ExpressionAttributeNames': {'#n': 'name', '#d': 'description', '#m': 'meta_description'}}
-    if kind == 'tag':
+    if guides:
+        for index, field in enumerate(GUIDE_FIELDS):
+            alias = f'#guide{index}'
+            params['ExpressionAttributeNames'][alias] = field
+            params['ProjectionExpression'] += ', ' + alias
+    if kind == 'topic':
         params.update(IndexName='TAGS_BY_TYPE_NAME', KeyConditionExpression=Key('tag_type_pk').eq('POST_TAG'))
     else:
         params['ConsistentRead'] = True
@@ -55,15 +61,16 @@ def candidates(table, kind):
 
 
 
-def proposal(kind, item, *, refresh=False, examples=()):
+def proposal(kind, item, *, refresh=False, examples=(), guides=False):
 
-    missing = [field for field in COPY_FIELDS if refresh or not item.get(field)]
+    fields = (*COPY_FIELDS, *GUIDE_FIELDS) if guides else COPY_FIELDS
+    missing = [field for field in fields if refresh or not item.get(field)]
     if not missing:
         return None
-    slug = item['pk'][9:] if kind == 'tag' else item['sk']
+    slug = item['pk'][9:] if kind == 'topic' else item['sk']
     name = item.get('name') or slug
-    name = name.replace('-', ' ').replace('_', ' ') if kind == 'tag' else name
-    snapshot = {key: item[key] for key in ('pk', 'sk', 'name', *COPY_FIELDS) if key in item}
+    name = name.replace('-', ' ').replace('_', ' ') if kind == 'topic' else name
+    snapshot = {key: item[key] for key in ('pk', 'sk', 'name', *fields) if key in item}
     return {'kind': kind, 'slug': slug, 'name': name, 'snapshot': snapshot,
             'missing': missing, 'changes': {}, 'examples': list(examples),
             'replace_existing': refresh}
@@ -74,9 +81,11 @@ def apply_record(table, record, *, apply=False):
     from validation import validate_catalog_description
 
     kind, slug = record['kind'], record['slug']
-    if kind not in ('category', 'tag') or not isinstance(slug, str) or not slug:
+    if kind == 'tag':
+        kind = 'topic'
+    if kind not in ('category', 'topic') or not isinstance(slug, str) or not slug:
         raise ValueError('Invalid catalog plan identity')
-    key = {'pk': 'POST_TAG#' + slug, 'sk': 'META'} if kind == 'tag' else {'pk': kind.upper(), 'sk': slug}
+    key = {'pk': 'POST_TAG#' + slug, 'sk': 'META'} if kind == 'topic' else {'pk': kind.upper(), 'sk': slug}
     snapshot, changes = record['snapshot'], record['changes']
     if record.get('operation') not in (None, 'trim_final_period'):
         raise ValueError('Unsupported catalog plan operation')
@@ -86,9 +95,10 @@ def apply_record(table, record, *, apply=False):
         raise ValueError('Catalog plan key does not match its identity')
     if not changes:
         return 'unchanged'
-    if set(changes) - {'description', 'meta_description'}:
-        raise ValueError('Catalog plan may update only description fields')
-    changes = {field: validate_catalog_description(value) for field, value in changes.items()}
+    if set(changes) - set((*COPY_FIELDS, *GUIDE_FIELDS)):
+        raise ValueError('Catalog plan may update only catalog copy and guide fields')
+    changes = {field: validate_catalog_description(value) if field in COPY_FIELDS else validate_guide_field(field, value)
+               for field, value in changes.items()}
     if record.get('operation') == 'trim_final_period':
         from catalog_copy import without_final_period
 
@@ -107,7 +117,8 @@ def apply_record(table, record, *, apply=False):
     names = {'#pk': 'pk'}
     values = {}
     conditions = ['attribute_exists(#pk)']
-    for index, field in enumerate(('name', 'description', 'meta_description')):
+    guarded_fields = tuple(dict.fromkeys(('name', *COPY_FIELDS, *changes)))
+    for index, field in enumerate(guarded_fields):
         alias = '#old' + str(index)
         names[alias] = field
         if field in snapshot:
@@ -122,7 +133,7 @@ def apply_record(table, record, *, apply=False):
         names[alias], values[token] = field, value
         setters.append(f'{alias} = {token}')
     if any(current.get(field) != snapshot.get(field) or (field in current) != (field in snapshot)
-           for field in ('name', *COPY_FIELDS)):
+           for field in guarded_fields):
         return 'changed_since_review'
     if not apply:
         return 'preview'
@@ -153,8 +164,8 @@ def public_examples(kind, item):
     from query_dtos import ArticleQueryDTO
     from shared_utils import get_articles
 
-    slug = item['pk'][9:] if kind == 'tag' else item['sk']
-    filters = {'tags': [slug]} if kind == 'tag' else {kind: slug}
+    slug = item['pk'][9:] if kind == 'topic' else item['sk']
+    filters = {'topics': [slug]} if kind == 'topic' else {kind: slug}
     return [{'title': article.title, 'description': article.preview}
             for article in get_articles(ArticleQueryDTO(limit=3, **filters))]
 
@@ -177,7 +188,8 @@ def completed_identities(path):
     if path is None:
         return set()
     with path.open() as source:
-        return {(record['kind'], record['slug']) for record in map(json.loads, source)}
+        return {('topic' if record['kind'] == 'tag' else record['kind'], record['slug'])
+                for record in map(json.loads, source)}
 
 
 
@@ -190,12 +202,13 @@ def positive(value):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--kind', action='append', choices=('tag', 'category'))
+    parser.add_argument('--kind', action='append', choices=('topic', 'category'))
     parser.add_argument('--limit', type=positive, default=50)
     parser.add_argument('--workers', type=positive, default=1)
     parser.add_argument('--plan-file', type=Path, help='Write exact JSONL plans without bootstrap log lines')
     parser.add_argument('--resume-plan', type=Path, help='Skip records already exported into this plan')
     parser.add_argument('--include-examples', action='store_true', help='Include public article examples for authoring; adds database reads')
+    parser.add_argument('--guides', action='store_true', help='Include optional SEO and guide fields in review snapshots')
     parser.add_argument('--refresh', action='store_true', help='Propose replacements for existing copy; apply remains separate')
     parser.add_argument('--trim-final-periods', action='store_true',
                         help='Export punctuation-only changes to visible catalog descriptions; apply separately')
@@ -205,10 +218,10 @@ def main():
     args = parser.parse_args()
     if args.workers > 16:
         parser.error('Use at most 16 workers')
-    if args.trim_final_periods and (args.refresh or args.include_examples):
-        parser.error('Punctuation cleanup cannot refresh copy or load examples')
+    if args.trim_final_periods and (args.refresh or args.include_examples or args.guides):
+        parser.error('Punctuation cleanup cannot refresh copy, load examples, or export guides')
     if args.apply_plan and (args.include_examples or args.refresh or args.plan_file or args.resume_plan
-                            or args.trim_final_periods):
+                            or args.trim_final_periods or args.guides):
         parser.error('Apply a reviewed plan separately from exporting review inputs')
     if args.apply and not args.apply_plan:
         parser.error('--apply requires --apply-plan')
@@ -242,23 +255,24 @@ def main():
                 raise SystemExit(1)
         return
     completed = completed_identities(args.resume_plan)
+    fields = (*COPY_FIELDS, *GUIDE_FIELDS) if args.guides else COPY_FIELDS
     def stream(kind):
-        for item in candidates(table, kind):
-            slug = item['pk'][9:] if kind == 'tag' else item['sk']
+        for item in candidates(table, kind, guides=args.guides):
+            slug = item['pk'][9:] if kind == 'topic' else item['sk']
             if ((kind, slug) not in completed
                     and (args.refresh or args.trim_final_periods
-                         or not item.get('description') or not item.get('meta_description'))):
+                         or any(not item.get(field) for field in fields))):
                 if args.trim_final_periods and punctuation_proposal(kind, item) is None:
                     continue
                 yield kind, item
-    streams = [stream(kind) for kind in dict.fromkeys(args.kind or ('category', 'tag'))]
+    streams = [stream(kind) for kind in dict.fromkeys(args.kind or ('category', 'topic'))]
     pairs = itertools.islice((pair for group in itertools.zip_longest(*streams) for pair in group if pair is not None), args.limit)
     def plan(pair):
         kind, item = pair
         if args.trim_final_periods:
             return punctuation_proposal(kind, item)
         examples = public_examples(kind, item) if args.include_examples else ()
-        return proposal(kind, item, refresh=args.refresh, examples=examples)
+        return proposal(kind, item, refresh=args.refresh, examples=examples, guides=args.guides)
     destination = None
     if args.plan_file:
         mode = 'a' if args.resume_plan and args.plan_file.resolve() == args.resume_plan.resolve() else 'x'

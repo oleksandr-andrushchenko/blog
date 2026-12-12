@@ -49,6 +49,22 @@ def test_category_image_replacement_can_preserve_shared_previous_image(monkeypat
     assert delete.call_count == int(not preserve)
 
 
+def test_reviewed_cover_write_checks_previous_reference_without_rewriting_category_copy(monkeypatch):
+    category = SimpleNamespace(slug="cloud", image_filename="old.webp")
+    actor = SimpleNamespace(status="active")
+    monkeypatch.setattr(api_utils, "verify_authorization", Mock())
+    write = Mock()
+    monkeypatch.setattr(api_utils, "dynamodb_transact_write", write)
+    api_utils.update_category(
+        category, UpdateCategoryDTO(image_action="replace", image_filename="next.webp"), actor,
+        expected_image="old.webp", preserve_previous_image=True,
+    )
+    update = write.call_args.args[0][0]["Update"]
+    assert update["ConditionExpression"] == "attribute_exists(pk) AND #old_image = :old_image"
+    assert update["ExpressionAttributeValues"][":old_image"] == "old.webp"
+    assert set(update["ExpressionAttributeNames"].values()) == {"image_filename", "updated_at"}
+
+
 def prepare_run(tmp_path, monkeypatch):
     output = BytesIO()
     Image.new("RGB", (8, 6), "blue").save(output, format="PNG")

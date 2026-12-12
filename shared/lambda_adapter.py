@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 
+from thread_utils import invocation_workers
 
 def _scope(event: dict) -> dict:
     request_context = event.get("requestContext", {})
@@ -101,7 +103,10 @@ async def _invoke(app, event: dict, request_id=None) -> dict:
 
 
 def make_handler(app):
+    workers = ThreadPoolExecutor(thread_name_prefix="lambda-request")
+
     def handler(event, context):
-        return asyncio.run(_invoke(app, event, getattr(context, "aws_request_id", None)))
+        with invocation_workers(workers):
+            return asyncio.run(_invoke(app, event, getattr(context, "aws_request_id", None)))
 
     return handler

@@ -30,8 +30,8 @@ function decorate(element = {}) {
 
 function installFormSubmit(context, records) {
   const originalCreate = context.document.createElement
-  context.document.createElement = tag => {
-    const node = decorate(originalCreate ? originalCreate(tag) : {})
+  context.document.createElement = topic => {
+    const node = decorate(originalCreate ? originalCreate(topic) : {})
     const originalHtml = Object.getOwnPropertyDescriptor(node, "innerHTML")
     Object.defineProperty(node, "innerHTML", {
       get() {return this.html || ""},

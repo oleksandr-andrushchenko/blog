@@ -21,15 +21,15 @@ function serialize(params) {
   return formData
 }
 
-test('all categories omits the empty slug while keeping repeated tags and sort/status', () => {
-  const params = serialize('category=&tags=caching&tags=redis&type=popular&status=unpublished')
+test('all categories omits the empty slug while keeping repeated topics and sort/status', () => {
+  const params = serialize('category=&topics=caching&topics=redis&type=popular&status=unpublished')
   assert.equal(params.has('category'), false)
-  assert.deepEqual(params.getAll('tags'), ['caching', 'redis'])
+  assert.deepEqual(params.getAll('topics'), ['caching', 'redis'])
   assert.equal(params.get('type'), 'popular')
   assert.equal(params.get('status'), 'unpublished')
 })
 
 test('selected category and other filters survive form serialization', () => {
-  const query = 'category=distributed-systems&tags=redis&type=latest&status=published'
+  const query = 'category=distributed-systems&topics=redis&type=latest&status=published'
   assert.equal(serialize(query).toString(), query)
 })

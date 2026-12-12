@@ -13,7 +13,7 @@ function initializeTopicSearch() {
   function setLoading(active) {
     loading.classList.toggle("d-none", !active)
     clear.classList.toggle("d-none", active || !input.value)
-    const grid = document.getElementById("tags")
+    const grid = document.getElementById("topics")
     if (active) grid.setAttribute("aria-busy", "true")
     else grid.removeAttribute("aria-busy")
   }
@@ -32,7 +32,7 @@ function initializeTopicSearch() {
       if (!response.ok) throw new Error("Topic search failed")
       const html = await response.text()
       if (current !== version) return
-      const oldGrid = document.getElementById("tags")
+      const oldGrid = document.getElementById("topics")
       const grid = oldGrid.cloneNode(false)
       grid.removeAttribute("style")
       grid.removeAttribute("aria-busy")
@@ -47,8 +47,11 @@ function initializeTopicSearch() {
         const button = document.createElement("button")
         button.type = "button"
         button.className = "btn btn-light btn-sm btn-load-more"
-        button.textContent = "Load more"
-        Object.assign(button.dataset, {url: url.toString(), offset, limit: url.searchParams.get("limit"), container: "#tags"})
+        const icon = document.createElement("i")
+        icon.className = "bi bi-chevron-down"
+        icon.setAttribute("aria-hidden", "true")
+        button.append(icon, " Load more")
+        Object.assign(button.dataset, {url: url.toString(), offset, limit: url.searchParams.get("limit"), container: "#topics"})
         pagination.append(button)
       }
       const hasResults = !!grid.children.length

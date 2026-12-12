@@ -1,5 +1,4 @@
 from integration_profiles import visible_profile
-import asyncio
 import base64
 import copy
 import datetime
@@ -17,10 +16,11 @@ from dataclasses import dataclass, asdict, field
 from datetime import datetime, timezone
 from decimal import Decimal
 from enum import StrEnum
-from functools import lru_cache, partial
 from heapq import nlargest
 from html import unescape
+from threading import local
 from typing import Callable, TypeVar, Any
+from unicodedata import normalize
 from urllib.parse import quote, urlencode
 
 from jinja2 import Environment, FileSystemLoader, pass_context, select_autoescape
@@ -44,11 +44,16 @@ from app_config import (
 )
 from article_dtos import (ArticleCommentImpressionAction, ArticleImpressionAction)
 from basic_dtos import UserTokenDTO
+from catalog_content import CatalogGuide, guide_from_item
 from notifications import ContextFormatter, configure_telegram_logging
-from article_listing_index import TAG_LISTING_READY_KEY, TAG_RATING_INDEX, tag_listing_fields, tag_rating_key
+from article_listing_index import TOPIC_LISTING_READY_KEY, TOPIC_RATING_INDEX, topic_listing_fields, topic_rating_key
 from query_dtos import (BaseQueryDTO, ArticleCommentQueryDTO, ArticleQueryDTO, ArticleQueryType, ArticleStatus,
-                        TagQueryDTO, TagQueryType, UserQueryDTO, UserQueryType, UserStatus)
-from tag_subscription_dtos import TagSubscription
+                        CategoryQueryDTO, CategorySortType,
+                        TopicQueryDTO, TopicQueryType, UserQueryDTO, UserQueryType, UserStatus)
+from topic_subscription_dtos import TopicSubscription
+from topic_compat import (
+    LEGACY_TOPIC_PERMISSIONS, TOPICS_STORAGE_FIELD, TOPIC_NOTIFICATION_STORAGE_FIELD, TOPIC_STORAGE_NAMES,
+)
 from user_dtos import UserImpressionAction
 from creator_link_models import SupportLink
 
@@ -61,11 +66,6 @@ def Key(*args, **kwargs):
 def is_aws_client_error(exc: Exception) -> bool:
     from botocore.exceptions import ClientError
     return isinstance(exc, ClientError)
-
-
-def to_thread(func, *args, **kwargs):
-    loop = asyncio.get_event_loop()
-    return loop.run_in_executor(None, partial(func, *args, **kwargs))
 
 
 @dataclass(slots=True)
@@ -92,7 +92,7 @@ class User:
     following_count: int
     comment: str | None
     article_comments_count: int
-    tag_subscriptions_count: int
+    topic_subscriptions_count: int
     redirect_to: str | None
     created_at: int
     updated_at: int | None
@@ -121,7 +121,7 @@ class User:
     notify_article_status: bool = True
     notify_user_impressions: bool = True
     notify_article_impressions: bool = True
-    notify_tag_articles: bool = True
+    notify_topic_articles: bool = True
     notify_article_comments: bool = True
     notify_comment_impressions: bool = True
     notify_article_shares: bool = True
@@ -229,7 +229,7 @@ def sanitize_forbidden_html(value):
 
 
 @dataclass(slots=True)
-class Tag:
+class Topic(CatalogGuide):
     name: str
     slug: str
     rating: int
@@ -241,7 +241,7 @@ class Tag:
 
 
 @dataclass(slots=True)
-class Category:
+class Category(CatalogGuide):
     name: str
     slug: str
     description: str
@@ -283,7 +283,7 @@ class Article:
     content: str
     category: str
     preview: str | None
-    tags: list[str]
+    topics: list[str]
     status: ArticleStatus
     comment: str | None
     rating: int
@@ -393,8 +393,8 @@ class Permission(StrEnum):
     UPDATE_ARTICLE_IMPRESSION = "toggle_post_impression"
     READ_NON_PUBLISHED_ARTICLE = "read_non_published_post"
 
-    READ_TAG = "read_post_tag"
-    UPDATE_TAG = "update_post_tag"
+    READ_TOPIC = "read_post_topic"
+    UPDATE_TOPIC = "update_post_topic"
     UPDATE_CATEGORY = "update-category"
 
     CREATE_ARTICLE_COMMENT = "create_post_comment"
@@ -458,7 +458,7 @@ class ArticleByOldSlugRequestedError(Exception):
         self.article = article
 
 
-class TagNotFoundError(BaseError):
+class TopicNotFoundError(BaseError):
     pass
 
 
@@ -466,10 +466,10 @@ class CategoryNotFoundError(BaseError):
     pass
 
 
-class TagByOldSlugRequestedError(Exception):
-    def __init__(self, slug: str, tag: Tag):
+class TopicByOldSlugRequestedError(Exception):
+    def __init__(self, slug: str, topic: Topic):
         self.slug = slug
-        self.tag = tag
+        self.topic = topic
 
 
 class ArticleCommentNotFoundError(BaseError):
@@ -505,27 +505,27 @@ class UserByOldSlugRequestedError(Exception):
         self.user = user
 
 
-def tag_subscription_key(tags: list[str]) -> str:
-    return "#".join(sorted(set(sanitize_tags(tags))))
+def topic_subscription_key(topics: list[str]) -> str:
+    return "#".join(sorted(set(sanitize_topics(topics))))
 
 
-def tag_subscription_from_dynamodb(item: dict[str, Any]) -> TagSubscription:
-    return TagSubscription(item.get("tag_subscription_id") or item["article_tag_subscription_id"], item["user_id"],
-                           item["tags"],
+def topic_subscription_from_dynamodb(item: dict[str, Any]) -> TopicSubscription:
+    return TopicSubscription(item.get("tag_subscription_id") or item["article_tag_subscription_id"], item["user_id"],
+                           item[TOPICS_STORAGE_FIELD],
                            item["created_at"])
 
 
-def get_user_tag_subscriptions(user: User) -> list[TagSubscription]:
-    if user.tag_subscriptions_count == 0:
+def get_user_topic_subscriptions(user: User) -> list[TopicSubscription]:
+    if user.topic_subscriptions_count == 0:
         return []
     response = query_dynamodb_table(
         key_condition_expr=Key("pk").eq(f"USER#{user.id}") & Key("sk").begins_with("ARTICLE_TAG_SUBSCRIPTION#"))
-    return [tag_subscription_from_dynamodb(item) for item in response.get("Items", [])]
+    return [topic_subscription_from_dynamodb(item) for item in response.get("Items", [])]
 
 
-def get_user_tag_subscription_for_tags(user: User, tags: list[str]) -> TagSubscription | None:
-    wanted = tag_subscription_key(tags)
-    return next((item for item in get_user_tag_subscriptions(user) if item.key == wanted), None)
+def get_user_topic_subscription_for_topics(user: User, topics: list[str]) -> TopicSubscription | None:
+    wanted = topic_subscription_key(topics)
+    return next((item for item in get_user_topic_subscriptions(user) if item.key == wanted), None)
 
 
 class Lazy:
@@ -550,6 +550,7 @@ def verify_authorization(
     Verify if user has access to perform action requiring `permission`.
     """
     hierarchy = hierarchy or get_permission_hierarchy()
+    permission = LEGACY_TOPIC_PERMISSIONS.get(permission, permission)
 
     # Owner check
     if resource:
@@ -565,7 +566,7 @@ def verify_authorization(
     if Permission.ALL in permissions:
         return True
 
-    if permission in permissions:
+    if any(LEGACY_TOPIC_PERMISSIONS.get(grant, grant) == permission for grant in permissions):
         return True
 
     # Check inherited permissions
@@ -593,11 +594,11 @@ def check_authorization(
         return False
 
 
-def sanitize_tags(value):
+def sanitize_topics(value):
     if not value:
         return []
-    # Preserve existing tag/subscription keys; DTOs normalize newly supplied article tags.
-    normalized = [re.sub(r"\s+", "-", re.sub(r"[^\w\s-]", "", tag.lower().strip())) for tag in value]
+    # Preserve existing topic/subscription keys; DTOs normalize newly supplied article topics.
+    normalized = [re.sub(r"\s+", "-", re.sub(r"[^\w\s-]", "", topic.lower().strip())) for topic in value]
     return list(dict.fromkeys(normalized))
 
 
@@ -718,8 +719,8 @@ def jinja2_articles_url(ctx, query: ArticleQueryDTO | None = None, **params) -> 
 
 
 @pass_context
-def jinja2_articles_tag_url(ctx, tag: Tag, **params) -> str:
-    return get_tag_url(ctx.get("request"), tag, **params)
+def jinja2_topic_url(ctx, topic: Topic, **params) -> str:
+    return get_topic_url(ctx.get("request"), topic, **params)
 
 
 def get_articles_url(req, query: ArticleQueryDTO | None = None, **params) -> str:
@@ -736,9 +737,9 @@ def get_articles_url(req, query: ArticleQueryDTO | None = None, **params) -> str
         if type_ != str(ArticleQueryDTO.DEFAULT_TYPE):
             slugs.append(type_)
 
-    tags = params.pop("tags", None)
-    if tags:
-        slugs.extend(sorted({str(t) for t in tags if t}))
+    topics = params.pop("topics", None)
+    if topics:
+        slugs.extend(sorted({str(t) for t in topics if t}))
 
     status = params.pop("status", None)
     if status:
@@ -760,8 +761,8 @@ def get_articles_url(req, query: ArticleQueryDTO | None = None, **params) -> str
     return get_url(req, "articles-by-slugs", slugs_path="/".join(slugs), **params)
 
 
-def get_tag_url(req, tag: Tag) -> str:
-    return get_articles_url(req, tags=[tag.slug])
+def get_topic_url(req, topic: Topic, **params) -> str:
+    return get_url(req, "topic", slug=topic.slug, **params)
 
 
 @pass_context
@@ -1012,18 +1013,18 @@ def get_jinja2_env():
         "article_url": jinja2_article_url,
         "articles_url": jinja2_articles_url,
         "users_url": jinja2_users_url,
-        "tag_url": jinja2_articles_tag_url,
+        "topic_url": jinja2_topic_url,
         "Permission": Permission,
         "check_auth": check_authorization,
         "ArticleStatus": ArticleStatus,
         "ArticleImpressionAction": ArticleImpressionAction,
         "UserImpressionAction": UserImpressionAction,
         "ArticleQueryType": ArticleQueryType,
-        "TagQueryType": TagQueryType,
+        "TopicQueryType": TopicQueryType,
         "UserQueryType": UserQueryType,
         "UserStatus": UserStatus,
         "ArticleQueryDTO": ArticleQueryDTO,
-        "TagQueryDTO": TagQueryDTO,
+        "TopicQueryDTO": TopicQueryDTO,
         "UserQueryDTO": UserQueryDTO,
         "article_sentiment_rating": article_sentiment_rating,
         "html_to_text": html_to_text,
@@ -1036,19 +1037,25 @@ def get_jinja2_env():
 jinja2_env = Lazy(get_jinja2_env)
 
 
-@lru_cache
+_dynamodb_thread_state = local()
+
+
 def get_dynamodb_resource():
-    import boto3
-    args = {} if is_prod() else {
-        "region_name": get_aws_region(),
-        "endpoint_url": get_dynamodb_endpoint(),
-    }
-    return boto3.resource("dynamodb", **args)
+    if not hasattr(_dynamodb_thread_state, "resource"):
+        from boto3 import Session
+
+        args = {} if is_prod() else {
+            "region_name": get_aws_region(),
+            "endpoint_url": get_dynamodb_endpoint(),
+        }
+        _dynamodb_thread_state.resource = Session().resource("dynamodb", **args)
+    return _dynamodb_thread_state.resource
 
 
-@lru_cache
 def get_dynamodb_table():
-    return get_dynamodb_resource().Table(get_dynamodb_table_name())
+    if not hasattr(_dynamodb_thread_state, "table"):
+        _dynamodb_thread_state.table = get_dynamodb_resource().Table(get_dynamodb_table_name())
+    return _dynamodb_thread_state.table
 
 
 template_request = ContextVar("template_request", default=None)
@@ -1317,7 +1324,7 @@ def article_from_dynamodb(d_item: dict[str, Any]) -> Article:
         generation=d_item.get("generation"),
         bookmarks_count=int(d_item.get("bookmarks_count", 0)),
         preview=d_item.get("preview"),
-        tags=d_item.get("tags", []),
+        topics=d_item.get(TOPICS_STORAGE_FIELD, []),
         status=d_item["status"],
         comment=d_item.get("comment"),
         rating=d_item["rating_sk"],
@@ -1409,57 +1416,57 @@ def get_text_diff_percentage(t1, t2) -> int:
     return int(change_percentage)
 
 
-def add_put_tag_combos_transact(transacts: list, article: Article, slug: str | None = None) -> None:
+def add_put_topic_combos_transact(transacts: list, article: Article, slug: str | None = None) -> None:
     from itertools import combinations
-    for r in range(1, len(article.tags) + 1):
-        for combo in combinations(sorted(article.tags), r):
+    for r in range(1, len(article.topics) + 1):
+        for combo in combinations(sorted(article.topics), r):
             if slug is None or slug in combo:
-                tag_combo_key = ("POST_TAG_COMBO#" + "#".join(combo),
+                topic_combo_key = ("POST_TAG_COMBO#" + "#".join(combo),
                                  f"POST#{article.created_at}#{article.id}")
-                add_dynamodb_put_transact(transacts, tag_combo_key, tag_listing_fields(article))
+                add_dynamodb_put_transact(transacts, topic_combo_key, topic_listing_fields(article))
 
 
-def add_delete_tag_combos_transact(transacts: list, article: Article, slug: str | None = None) -> None:
+def add_delete_topic_combos_transact(transacts: list, article: Article, slug: str | None = None) -> None:
     from itertools import combinations
-    for r in range(1, len(article.tags) + 1):
-        for combo in combinations(sorted(article.tags), r):
+    for r in range(1, len(article.topics) + 1):
+        for combo in combinations(sorted(article.topics), r):
             if slug is None or slug in combo:
-                tag_combo_key = ("POST_TAG_COMBO#" + "#".join(combo),
+                topic_combo_key = ("POST_TAG_COMBO#" + "#".join(combo),
                                  f"POST#{article.created_at}#{article.id}")
-                add_dynamodb_delete_transact(transacts, tag_combo_key)
+                add_dynamodb_delete_transact(transacts, topic_combo_key)
 
 
-def add_increase_tags_rating_transact(transacts: list, tags: list, now):
-    for tag in tags:
+def add_increase_topics_rating_transact(transacts: list, topics: list, now):
+    for topic in topics:
         transacts.append({
             "Update": {
                 "TableName": get_dynamodb_table_name(),
                 "Key": {
-                    "pk": f"POST_TAG#{tag}",
+                    "pk": f"POST_TAG#{topic}",
                     "sk": "META"
                 },
                 "UpdateExpression": (
-                    "SET #new_tag_name_sk = if_not_exists(#new_tag_name_sk, :tag_name_sk), "
+                    "SET #new_topic_name_sk = if_not_exists(#new_topic_name_sk, :topic_name_sk), "
                     "    #new_name = if_not_exists(#new_name, :name), "
-                    "    #new_tag_type_pk = if_not_exists(#new_tag_type_pk, :tag_type_pk), "
+                    "    #new_topic_type_pk = if_not_exists(#new_topic_type_pk, :topic_type_pk), "
                     "    #new_rating_sk = if_not_exists(#new_rating_sk, :def_rating_sk) + :rating_sk_inc, "
                     "    #posts_count = if_not_exists(#posts_count, :zero) + :inc, "
                     "    #new_created_at = if_not_exists(#new_created_at, :now), "
                     "    #new_updated_at = :now "
                 ),
                 "ExpressionAttributeNames": {
-                    "#new_tag_name_sk": "tag_name_sk",
+                    "#new_topic_name_sk": "tag_name_sk",
                     "#new_name": "name",
-                    "#new_tag_type_pk": "tag_type_pk",
+                    "#new_topic_type_pk": "tag_type_pk",
                     "#new_rating_sk": "rating_sk",
                     "#posts_count": "posts_count",
                     "#new_created_at": "created_at",
                     "#new_updated_at": "updated_at",
                 },
                 "ExpressionAttributeValues": {
-                    ":tag_name_sk": tag,
-                    ":name": tag,
-                    ":tag_type_pk": "POST_TAG",
+                    ":topic_name_sk": topic,
+                    ":name": topic,
+                    ":topic_type_pk": "POST_TAG",
                     ":now": now,
                     ":def_rating_sk": compute_rating_sk(0, now),
                     ":rating_sk_inc": compute_rating_sk(1),
@@ -1470,13 +1477,13 @@ def add_increase_tags_rating_transact(transacts: list, tags: list, now):
         })
 
 
-def add_decrease_tags_rating_transact(transacts: list, tags: list, now):
-    for tag in tags:
+def add_decrease_topics_rating_transact(transacts: list, topics: list, now):
+    for topic in topics:
         transacts.append({
             "Update": {
                 "TableName": get_dynamodb_table_name(),
                 "Key": {
-                    "pk": f"POST_TAG#{tag}",
+                    "pk": f"POST_TAG#{topic}",
                     "sk": "META"
                 },
                 "UpdateExpression": (
@@ -1615,7 +1622,8 @@ def user_from_dynamodb(d_item: dict[str, Any]) -> User:
         address=d_item.get("address"),
         about=d_item.get("about"),
         providers=d_item.get("providers", {}),
-        permissions=d_item.get("permissions", [Permission.REGULAR]),
+        permissions=[LEGACY_TOPIC_PERMISSIONS.get(grant, grant)
+                     for grant in d_item.get("permissions", [Permission.REGULAR])],
         status=d_item.get("status", UserStatus.ACTIVE),
         published_articles_count=d_item.get("published_posts_count", 0),
         unpublished_articles_count=d_item.get("unpublished_posts_count", 0),
@@ -1627,7 +1635,7 @@ def user_from_dynamodb(d_item: dict[str, Any]) -> User:
         ban_until=d_item.get("ban_until"),
         ban_schedule_id=d_item.get("ban_schedule_id"),
         article_comments_count=d_item.get("post_comments_count", 0),
-        tag_subscriptions_count=d_item.get("tag_subscriptions_count", d_item.get("article_tag_subscriptions_count", 0)),
+        topic_subscriptions_count=d_item.get("tag_subscriptions_count", d_item.get("article_tag_subscriptions_count", 0)),
         has_telegram_integration=d_item.get("has_telegram_integration", False),
         telegram_show_on_user_page=d_item.get("telegram_show_on_user_page", False),
         telegram_show_on_articles_pages=d_item.get("telegram_show_on_articles_pages", False),
@@ -1650,7 +1658,7 @@ def user_from_dynamodb(d_item: dict[str, Any]) -> User:
         notify_article_status=d_item.get("notify_article_status", True),
         notify_user_impressions=d_item.get("notify_user_impressions", True),
         notify_article_impressions=d_item.get("notify_article_impressions", True),
-        notify_tag_articles=d_item.get("notify_tag_articles", True),
+        notify_topic_articles=d_item.get(TOPIC_NOTIFICATION_STORAGE_FIELD, True),
         notify_article_comments=d_item.get("notify_article_comments", True),
         notify_comment_impressions=d_item.get("notify_comment_impressions", True),
         notify_article_shares=d_item.get("notify_article_shares", True),
@@ -1717,7 +1725,7 @@ def build_dynamodb_put_item_params(
     params = {
         "TableName": get_dynamodb_table_name(),
         "Item": {
-            **values,
+            **{TOPIC_STORAGE_NAMES.get(name, name): value for name, value in values.items()},
             "pk": pk,
             "sk": sk
         }
@@ -1763,7 +1771,7 @@ def build_dynamodb_update_item_params(
         for field, value in changes.items():
             name_alias = f"#new_{field}"
             value_alias = f":new_{field}"
-            expr_attr_names[name_alias] = field
+            expr_attr_names[name_alias] = TOPIC_STORAGE_NAMES.get(field, field)
 
             if value is None:
                 remove_parts.append(name_alias)
@@ -1854,21 +1862,21 @@ def add_dynamodb_article_update_transact(transacts: list, article: Article, chan
                                     changes=changes, deltas=deltas, add_updated_at=add_updated_at)
     article.rating = (changes or {}).get('rating_sk', previous.rating) + (deltas or {}).get('rating_sk', 0)
     if article.status != ArticleStatus.PUBLISHED or not (
-            {'rating_sk', 'category', 'tags', 'status'} & ((changes or {}).keys() | (deltas or {}).keys())):
+            {'rating_sk', 'category', 'topics', 'status'} & ((changes or {}).keys() | (deltas or {}).keys())):
         return
     update = transacts[-1]['Update']
     names = update.setdefault('ExpressionAttributeNames', {})
     values = update.setdefault('ExpressionAttributeValues', {})
     guards = [update.get('ConditionExpression', 'attribute_exists(pk)')]
     for name, value in (('status', previous.status), ('rating_sk', previous.rating),
-                        ('tags', previous.tags), ('category', previous.category)):
+                        ('topics', previous.topics), ('category', previous.category)):
         alias, token = '#listing_' + name, ':listing_' + name
-        names[alias], values[token] = name, value
+        names[alias], values[token] = TOPIC_STORAGE_NAMES.get(name, name), value
         default_value = not value or (name == 'category' and value == 'other')
         guards.append(f'({alias} = {token} OR attribute_not_exists({alias}))' if default_value else f'{alias} = {token}')
     update['ConditionExpression'] = ' AND '.join(guards)
     writes = []
-    add_put_tag_combos_transact(writes, article)
+    add_put_topic_combos_transact(writes, article)
     for write in writes:
         item = write['Put']['Item']
         existing = next((i for i, operation in enumerate(transacts)
@@ -1880,10 +1888,10 @@ def add_dynamodb_article_update_transact(transacts: list, article: Article, chan
             transacts[existing] = write
 
 
-def add_dynamodb_tag_update_transact(transacts: list, tag: Tag,
+def add_dynamodb_topic_update_transact(transacts: list, topic: Topic,
                                      changes: dict[str, Any] | None = None,
                                      deltas: dict[str, Any] | None = None) -> None:
-    return add_dynamodb_obj_update_transact(transacts, tag, (f"POST_TAG#{tag.slug}", "META"),
+    return add_dynamodb_obj_update_transact(transacts, topic, (f"POST_TAG#{topic.slug}", "META"),
                                             changes=changes,
                                             deltas=deltas)
 
@@ -2009,13 +2017,13 @@ def decode_offset(token: str) -> dict | None:
 def get_articles(query_dto: ArticleQueryDTO = None, cur_user: User = None) -> list[Article]:
     if query_dto is None:
         query_dto = ArticleQueryDTO()
-    if query_dto.tags and query_dto.status == ArticleStatus.PUBLISHED and tag_listing_index_ready():
-        return get_indexed_tag_articles(query_dto)
-    if query_dto.category and query_dto.tags:
+    if query_dto.topics and query_dto.status == ArticleStatus.PUBLISHED and topic_listing_index_ready():
+        return get_indexed_topic_articles(query_dto)
+    if query_dto.category and query_dto.topics:
         fetch_page = get_popular_articles if query_dto.type == ArticleQueryType.POPULAR else get_latest_articles
         page_query = copy.copy(query_dto)
         articles = []
-        wanted_tags = set(query_dto.tags)
+        wanted_topics = set(query_dto.topics)
         continuation_offset = None
         while len(articles) < query_dto.limit:
             page_query.limit = query_dto.limit - len(articles)
@@ -2024,7 +2032,7 @@ def get_articles(query_dto: ArticleQueryDTO = None, cur_user: User = None) -> li
                 continuation_offset = None
                 break
             continuation_offset = page[-1].offset
-            articles.extend(article for article in page if wanted_tags.issubset(set(article.tags)))
+            articles.extend(article for article in page if wanted_topics.issubset(set(article.topics)))
             if not continuation_offset:
                 break
             page_query.offset = continuation_offset
@@ -2036,11 +2044,11 @@ def get_articles(query_dto: ArticleQueryDTO = None, cur_user: User = None) -> li
                 if query_dto.type == ArticleQueryType.POPULAR
                 else get_latest_articles(query_dto, cur_user))
     if query_dto.type == ArticleQueryType.POPULAR:
-        if query_dto.tags:
-            return get_popular_articles_by_tags(query_dto, cur_user)
+        if query_dto.topics:
+            return get_popular_articles_by_topics(query_dto, cur_user)
         return get_popular_articles(query_dto, cur_user)
-    if query_dto.tags:
-        return get_latest_articles_by_tags(query_dto, cur_user)
+    if query_dto.topics:
+        return get_latest_articles_by_topics(query_dto, cur_user)
     return get_latest_articles(query_dto, cur_user)
 
 
@@ -2155,15 +2163,15 @@ def get_popular_articles(query_dto: ArticleQueryDTO = None, cur_user: User = Non
     )
 
 
-def get_latest_articles_by_tags(query_dto: ArticleQueryDTO = None, cur_user: User = None) -> list[Article]:
+def get_latest_articles_by_topics(query_dto: ArticleQueryDTO = None, cur_user: User = None) -> list[Article]:
     if query_dto is None:
         query_dto = ArticleQueryDTO()
-    if not query_dto.tags:
+    if not query_dto.topics:
         return get_latest_articles(query_dto, cur_user)
 
     table = get_dynamodb_table()
     query_args = {
-        "KeyConditionExpression": Key("pk").eq("POST_TAG_COMBO#" + "#".join(sorted(query_dto.tags))),
+        "KeyConditionExpression": Key("pk").eq("POST_TAG_COMBO#" + "#".join(sorted(query_dto.topics))),
         "ScanIndexForward": False,
         "Limit": query_dto.limit,
     }
@@ -2205,7 +2213,7 @@ def get_article_comments(article: Article, query_dto: ArticleCommentQueryDTO | N
     )
 
 
-def get_popular_articles_by_tags(
+def get_popular_articles_by_topics(
         query_dto: ArticleQueryDTO = None,
         cur_user: User = None,
         or_mode: bool = False
@@ -2213,14 +2221,14 @@ def get_popular_articles_by_tags(
     if query_dto is None:
         query_dto = ArticleQueryDTO()
 
-    if not query_dto.tags:
+    if not query_dto.topics:
         return get_popular_articles(query_dto, cur_user)
 
     if (query_dto.status == ArticleStatus.PUBLISHED and not or_mode and not query_dto.category):
-        if tag_listing_index_ready():
+        if topic_listing_index_ready():
             indexed_query = copy.copy(query_dto)
             indexed_query.type = ArticleQueryType.POPULAR
-            return get_indexed_tag_articles(indexed_query)
+            return get_indexed_topic_articles(indexed_query)
         after = None
         if query_dto.offset:
             cursor = decode_offset(query_dto.offset)
@@ -2229,7 +2237,7 @@ def get_popular_articles_by_tags(
                 after = (int(rating) - 10 ** 38, article_id)
             else:
                 after = (cursor["rating_sk"], cursor["pk"].removeprefix("POST#"))
-        ranked = nlargest(query_dto.limit + 1, _popular_tag_candidates(query_dto.tags, after),
+        ranked = nlargest(query_dto.limit + 1, _popular_topic_candidates(query_dto.topics, after),
                           key=lambda article: (article.rating, article.id))
         results = ranked[:query_dto.limit]
         for article in results:
@@ -2242,14 +2250,14 @@ def get_popular_articles_by_tags(
             })
         return results
 
-    # Popular articles are ordered by a global index, so tag filtering has to
+    # Popular articles are ordered by a global index, so topic filtering has to
     # happen after each query. Keep following DynamoDB's continuation cursor:
     # a response can stop at the 1 MB page-size limit before any matching
     # article is encountered.
     page_query = copy.copy(query_dto)
     page_query.limit = max(query_dto.limit * 5, 100)
     page_query.offset = query_dto.offset
-    wanted_tags = set(query_dto.tags)
+    wanted_topics = set(query_dto.topics)
     filtered_articles = []
 
     while len(filtered_articles) < query_dto.limit:
@@ -2259,9 +2267,9 @@ def get_popular_articles_by_tags(
 
         next_offset = articles[-1].offset
         for article in articles:
-            article_tags = set(article.tags)
-            matches = bool(wanted_tags.intersection(article_tags)) if or_mode \
-                else wanted_tags.issubset(article_tags)
+            article_topics = set(article.topics)
+            matches = bool(wanted_topics.intersection(article_topics)) if or_mode \
+                else wanted_topics.issubset(article_topics)
             if not matches:
                 continue
 
@@ -2302,23 +2310,23 @@ def get_articles_by_ids(article_ids, *, consistent_read=False):
     return [article_from_dynamodb(records[identifier]) for identifier in identifiers if identifier in records]
 
 
-def tag_listing_index_ready():
+def topic_listing_index_ready():
     """The migration enables reads only after existing relations are indexed."""
-    state = get_dynamodb_item(*TAG_LISTING_READY_KEY)
+    state = get_dynamodb_item(*TOPIC_LISTING_READY_KEY)
     return bool(state and state.get('version') == 1)
 
 
-def get_indexed_tag_articles(query_dto):
+def get_indexed_topic_articles(query_dto):
     """Read only ordered matching relations and one page of article metadata."""
     from boto3.dynamodb.conditions import Attr
 
     table = get_dynamodb_table()
-    partition = 'POST_TAG_COMBO#' + '#'.join(sorted(query_dto.tags))
+    partition = 'POST_TAG_COMBO#' + '#'.join(sorted(query_dto.topics))
     popular = query_dto.type == ArticleQueryType.POPULAR
     condition = Key('pk').eq(partition)
     params = {'ScanIndexForward': False}
     if popular:
-        params['IndexName'] = TAG_RATING_INDEX
+        params['IndexName'] = TOPIC_RATING_INDEX
     else:
         condition &= Key('sk').begins_with('POST#')
     if query_dto.offset:
@@ -2328,7 +2336,7 @@ def get_indexed_tag_articles(query_dto):
         elif popular:
             article_id = (cursor['pk'].removeprefix('POST#') if cursor['sk'] == 'META'
                          else cursor['sk'].split('#', 2)[2])
-            condition &= Key('tag_rating_sk').lt(tag_rating_key(cursor['rating_sk'], article_id))
+            condition &= Key('tag_rating_sk').lt(topic_rating_key(cursor['rating_sk'], article_id))
         else:
             sk = (cursor['sk'] if cursor['sk'] != 'META'
                   else f"POST#{cursor['created_at']}#{cursor['pk'].removeprefix('POST#')}")
@@ -2340,7 +2348,7 @@ def get_indexed_tag_articles(query_dto):
     for expression in filters:
         params['FilterExpression'] = (params['FilterExpression'] & expression
                                     if 'FilterExpression' in params else expression)
-    wanted = set(query_dto.tags)
+    wanted = set(query_dto.topics)
     matches = []
     seen = set()
     while len(matches) <= query_dto.limit:
@@ -2354,7 +2362,7 @@ def get_indexed_tag_articles(query_dto):
         for item in relations:
             article = articles.get(item['post_id'])
             if (article is None or article.id in seen or article.status != ArticleStatus.PUBLISHED
-                    or not wanted.issubset(article.tags)
+                    or not wanted.issubset(article.topics)
                     or (query_dto.category and article.category != query_dto.category)):
                 continue
             seen.add(article.id)
@@ -2373,15 +2381,15 @@ def get_indexed_tag_articles(query_dto):
     return results
 
 
-def _popular_tag_candidates(tags, after):
-    """Rank only tag members, loading bounded batches and retaining no full catalog."""
+def _popular_topic_candidates(topics, after):
+    """Rank only topic members, loading bounded batches and retaining no full catalog."""
     table = get_dynamodb_table()
     params = {
-        "KeyConditionExpression": Key("pk").eq("POST_TAG_COMBO#" + "#".join(sorted(tags))),
+        "KeyConditionExpression": Key("pk").eq("POST_TAG_COMBO#" + "#".join(sorted(topics))),
         "ProjectionExpression": "post_id",
         "Limit": 100,
     }
-    wanted_tags = set(tags)
+    wanted_topics = set(topics)
     seen = set()
     while True:
         page = table.query(**params)
@@ -2395,7 +2403,7 @@ def _popular_tag_candidates(tags, after):
                 response = table.meta.client.batch_get_item(RequestItems={table.name: {"Keys": pending}})
                 for item in response.get("Responses", {}).get(table.name, []):
                     article = article_from_dynamodb(item)
-                    if (article.status == ArticleStatus.PUBLISHED and wanted_tags.issubset(article.tags)
+                    if (article.status == ArticleStatus.PUBLISHED and wanted_topics.issubset(article.topics)
                             and (after is None or (article.rating, article.id) < after)):
                         yield article
                 pending = response.get("UnprocessedKeys", {}).get(table.name, {}).get("Keys", [])
@@ -2410,10 +2418,10 @@ def _popular_tag_candidates(tags, after):
         params["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
 
-def tag_from_dynamodb(d_item: dict[str, Any]) -> Tag:
+def topic_from_dynamodb(d_item: dict[str, Any]) -> Topic:
     # logger.debug(d_item)
     slug = d_item["tag_name_sk"]
-    return Tag(
+    return Topic(
         name=d_item.get("name") or slug,
         slug=slug,
         rating=d_item["rating_sk"],
@@ -2422,6 +2430,7 @@ def tag_from_dynamodb(d_item: dict[str, Any]) -> Tag:
         offset=None,
         description=d_item.get("description", ""),
         meta_description=d_item.get("meta_description", ""),
+        **guide_from_item(d_item),
     )
 
 
@@ -2433,11 +2442,12 @@ def category_from_dynamodb(slug: str, d_item: dict[str, Any]) -> Category:
         meta_description=d_item.get("meta_description", ""),
         published_articles_count=d_item.get("published_articles_count", 0),
         image_filename=d_item.get("image_filename"),
+        **guide_from_item(d_item),
     )
 
 
-def find_category(slug: str) -> Category | None:
-    item = get_dynamodb_item("CATEGORY", slug)
+def find_category(slug: str, *, consistent_read: bool = False) -> Category | None:
+    item = get_dynamodb_item("CATEGORY", slug, consistent_read=consistent_read)
     return category_from_dynamodb(slug, item) if item else None
 
 
@@ -2448,68 +2458,86 @@ def get_category(slug: str) -> Category:
     return category
 
 
-def get_categories() -> list[Category]:
-    items = query_dynamodb_table(key_condition_expr=Key("pk").eq("CATEGORY")).get("Items", [])
-    return sorted(
-        (category_from_dynamodb(item["sk"], item) for item in items),
-        key=lambda category: category.name.lower(),
-    )
+def get_categories(query: CategoryQueryDTO | None = None) -> list[Category]:
+    query = query or CategoryQueryDTO()
+    prefix = normalize("NFKC", query.prefix).casefold()
+    slug_prefix = "-".join(prefix.split())
+    condition = Key("pk").eq("CATEGORY")
+    categories = []
+    cursor = None
+    while True:
+        page = query_dynamodb_table(key_condition_expr=condition, exclusive_start_key=cursor)
+        for item in page.get("Items", []):
+            category = category_from_dynamodb(item["sk"], item)
+            if (not prefix or normalize("NFKC", category.name).casefold().startswith(prefix)
+                    or normalize("NFKC", category.slug).casefold().startswith(slug_prefix)):
+                categories.append(category)
+        cursor = page.get("LastEvaluatedKey")
+        if not cursor:
+            break
+    if query.type == CategorySortType.POPULAR:
+        return sorted(categories, key=lambda category: (-category.published_articles_count,
+                                                       category.name.casefold(), category.slug))
+    return sorted(categories, key=lambda category: (category.name.casefold(), category.slug))
 
 
-def get_popular_tags(query_dto: TagQueryDTO = None) -> list[Tag]:
+def get_popular_topics(query_dto: TopicQueryDTO = None) -> list[Topic]:
     if query_dto is None:
-        query_dto = TagQueryDTO()
+        query_dto = TopicQueryDTO()
 
     return query_dynamodb_items(
         query_dto=query_dto,
         index_name="TAGS_BY_TYPE_RATING",
         key_condition_expr=Key("tag_type_pk").eq("POST_TAG"),
-        map_fn=tag_from_dynamodb,
+        map_fn=topic_from_dynamodb,
     )
 
 
-def get_tags_by_prefix(query_dto: TagQueryDTO = None) -> list[Tag]:
+def get_topics_by_name(query_dto: TopicQueryDTO = None) -> list[Topic]:
     if query_dto is None:
-        query_dto = TagQueryDTO()
+        query_dto = TopicQueryDTO()
+    condition = Key("tag_type_pk").eq("POST_TAG")
+    if query_dto.prefix:
+        condition &= Key("tag_name_sk").begins_with(query_dto.prefix)
     return query_dynamodb_items(
         query_dto=query_dto,
         index_name="TAGS_BY_TYPE_NAME",
-        key_condition_expr=Key("tag_type_pk").eq("POST_TAG") & Key("tag_name_sk").begins_with(query_dto.prefix),
+        key_condition_expr=condition,
         scan_index_forward=True,
-        map_fn=tag_from_dynamodb,
+        map_fn=topic_from_dynamodb,
     )
 
 
-def get_latest_tags(query_dto: TagQueryDTO = None) -> list[Tag]:
+def get_latest_topics(query_dto: TopicQueryDTO = None) -> list[Topic]:
     if query_dto is None:
-        query_dto = TagQueryDTO(type=TagQueryType.LATEST)
+        query_dto = TopicQueryDTO(type=TopicQueryType.LATEST)
 
     return query_dynamodb_items(
         query_dto=query_dto,
         index_name="TAGS_BY_TYPE_CREATED_AT",
         key_condition_expr=Key("tag_type_pk").eq("POST_TAG"),
-        map_fn=tag_from_dynamodb,
+        map_fn=topic_from_dynamodb,
     )
 
 
-def get_tags(query_dto: TagQueryDTO = None) -> list[Tag]:
+def get_topics(query_dto: TopicQueryDTO = None) -> list[Topic]:
     if query_dto is None:
-        query_dto = TagQueryDTO()
-    if query_dto.prefix:
-        return get_tags_by_prefix(query_dto)
-    if query_dto.type == TagQueryType.POPULAR:
-        return get_popular_tags(query_dto)
-    return get_latest_tags(query_dto)
+        query_dto = TopicQueryDTO()
+    if query_dto.prefix or query_dto.type == TopicQueryType.ALPHABETICAL:
+        return get_topics_by_name(query_dto)
+    if query_dto.type == TopicQueryType.POPULAR:
+        return get_popular_topics(query_dto)
+    return get_latest_topics(query_dto)
 
 
-def find_tag_slug_item(slug: str) -> dict[str, Any] | None:
+def find_topic_slug_item(slug: str) -> dict[str, Any] | None:
     item = get_dynamodb_item(f"POST_TAG#{slug}", "META")
     if item:
         return item
     return get_dynamodb_item(f"POST_TAG_REDIRECT#{slug}", "META")
 
 
-def find_tag_by_slug_follow_redirects(slug: str) -> Tag | None:
+def find_topic_by_slug_follow_redirects(slug: str) -> Topic | None:
     visited = set()
     current_slug = slug
 
@@ -2519,7 +2547,7 @@ def find_tag_by_slug_follow_redirects(slug: str) -> Tag | None:
 
         visited.add(current_slug)
 
-        item = find_tag_slug_item(current_slug)
+        item = find_topic_slug_item(current_slug)
         if not item:
             return None
 
@@ -2528,21 +2556,21 @@ def find_tag_by_slug_follow_redirects(slug: str) -> Tag | None:
             current_slug = redirect_to
             continue
 
-        return tag_from_dynamodb(item)
+        return topic_from_dynamodb(item)
 
 
-def find_tag(slug: str) -> Tag | None:
-    return find_tag_by_slug_follow_redirects(slug)
+def find_topic(slug: str) -> Topic | None:
+    return find_topic_by_slug_follow_redirects(slug)
 
 
-def get_tag(slug: str, cur_user: User) -> Tag:
-    tag = find_tag_by_slug_follow_redirects(slug)
-    if tag is None:
-        raise TagNotFoundError(f"Tag '{slug}' not found")
-    verify_authorization(cur_user, Permission.READ_TAG, tag)
-    if tag.slug != slug:
-        raise TagByOldSlugRequestedError(slug, tag)
-    return tag
+def get_topic(slug: str, cur_user: User) -> Topic:
+    topic = find_topic_by_slug_follow_redirects(slug)
+    if topic is None:
+        raise TopicNotFoundError(f"Topic '{slug}' not found")
+    verify_authorization(cur_user, Permission.READ_TOPIC, topic)
+    if topic.slug != slug:
+        raise TopicByOldSlugRequestedError(slug, topic)
+    return topic
 
 
 def get_latest_users(query_dto: UserQueryDTO = None, cur_user: User = None) -> list[User]:

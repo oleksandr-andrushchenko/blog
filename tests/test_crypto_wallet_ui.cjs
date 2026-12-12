@@ -69,9 +69,13 @@ test("dynamic creator fields register explicit rules and discard removed or disa
   const support = Object.fromEntries(['name', 'url', 'text'].map(name => [name, {name}]))
   const wallet = Object.fromEntries(['currency', 'network', 'custom-network', 'address', 'instructions'].map(name => [name, {name}]))
   wallet['custom-network'].disabled = true
-  const row = fields => ({dataset: {linkId: 'test-wallet'}, querySelector(selector) {
+  const row = (fields, draft = false) => ({dataset: {linkId: 'test-wallet'},
+    hasAttribute: name => name === 'data-draft' && draft,
+    querySelectorAll: () => Object.values(fields).filter(field => !field.disabled),
+    querySelector(selector) {
     if (selector === '[data-wallet-network]') return fields.network
     if (selector === '[data-wallet-custom-network]') return fields['custom-network']
+    if (selector === '[data-wallet-currency]:checked') return null
     return fields[selector.match(/data-link-field="([^"]+)"/)[1]]
   }})
   let supportRows = [row(support)]
@@ -82,12 +86,14 @@ test("dynamic creator fields register explicit rules and discard removed or disa
     },
     linkRows: () => supportRows, cryptoRows: () => [row(wallet)], URL,
   }
-  const code = profile.slice(profile.indexOf('    const creatorValidationFields'),
+  const linkDetails = profile.slice(profile.indexOf('    const hasLinkDetails'),
+    profile.indexOf('    function appendLinkRow'))
+  const code = linkDetails + profile.slice(profile.indexOf('    const creatorValidationFields'),
     profile.indexOf("    cryptoContainer.addEventListener('change', syncCreatorValidation)"))
   runInNewContext(code + '\nsyncCreatorValidation()', context)
   assert.equal(registrations.size, 7)
   assert.equal(registrations.has(wallet['custom-network']), false)
-  const supportUrl = registrations.get(support.url).rules.find(rule => rule.validator).validator
+  const supportUrl = value => registrations.get(support.url).rules.every(rule => !rule.validator || rule.validator(value))
   assert.equal(supportUrl('https://example.com/support'), true)
   for (const url of ['http://example.com', 'https://name:secret@example.com', 'https://exa mple.com']) {
     assert.equal(supportUrl(url), false)
@@ -105,4 +111,12 @@ test("dynamic creator fields register explicit rules and discard removed or disa
   assert.equal(registrations.has(support.url), false)
   assert.equal(registrations.has(wallet.network), false)
   assert.deepEqual(Array.from(registrations.get(wallet['custom-network']).rules, rule => rule.rule), ['maxLength'])
+
+  for (const field of Object.values(support)) field.value = ''
+  supportRows = [row(support, true)]
+  runInNewContext('syncCreatorValidation()', context)
+  assert.equal(supportUrl(''), true)
+  support.name.value = 'Example'
+  assert.equal(supportUrl(''), false)
+  assert.equal(supportUrl('https://example.com/support'), true)
 })

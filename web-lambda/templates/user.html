@@ -151,8 +151,9 @@
             <div class="profile-grid-sizer position-absolute {{ {"def": 12, "md": 6, "lg": 4} | col_classes }}" aria-hidden="true"></div>
             {% if user.about %}
                 <section class="profile-block {{ {"def": 12, "md": 6, "lg": 4} | col_classes }} mb-4">
-                    <h2 class="h5 mb-3">About</h2>
-                    <div class="card-text">{{ user.about }}</div>
+                    <h2 class="h5 mb-0">About</h2>
+                    <p class="small text-secondary mb-3">Learn more about this author</p>
+                    <p class="mb-0">{{ user.about }}</p>
                 </section>
             {% endif %}
 
@@ -175,7 +176,7 @@
 
             {% if not banned_session %}
                 <div class="profile-block {{ {"def": 12, "md": 6, "lg": 4} | col_classes }}">
-                    {% include "fragments/user-tag-subscriptions.html" %}
+                    {% include "fragments/user-topic-subscriptions.html" %}
                 </div>
             {% endif %}
 

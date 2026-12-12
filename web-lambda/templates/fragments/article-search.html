@@ -13,7 +13,7 @@
                placeholder="Search articles by category or topic…" autocomplete="off"
                aria-describedby="home-search-help"
                data-categories="{{ search_categories.items | tojson | forceescape }}"
-               data-tags-url="{{ url('api-tags', absolute=True) }}">
+               data-topics-url="{{ url('api-topics', absolute=True) }}">
         <a href="{{ articles_url() }}" class="btn btn-dark d-flex align-items-center gap-2">
             <i class="bi bi-compass d-none d-sm-inline-block" aria-hidden="true"></i>
             <span class="d-sm-none">Browse</span>
@@ -108,7 +108,7 @@
         .slice(0, 4).map(item => suggestion(item, "Category", "category"))
       finder.whitelist = local
       if (local.length) finder.dropdown.show(query)
-      // Normalize only the typed prefix; preserve returned legacy/Unicode tag keys on selection.
+      // Normalize only the typed prefix; preserve returned legacy/Unicode topic keys on selection.
       const prefix = query.toLowerCase().replace(/\s+/g, "-")
       if (prefix.length > 40) {
         setStatus("Use a shorter search (up to 40 characters).")
@@ -119,17 +119,17 @@
       timer = setTimeout(async () => {
         finder.loading(true)
         try {
-          const url = new URL(input.dataset.tagsUrl, window.location.origin)
+          const url = new URL(input.dataset.topicsUrl, window.location.origin)
           url.searchParams.set("prefix", prefix)
           url.searchParams.set("limit", "4")
           url.searchParams.set("published_only", "true")
           const response = await fetch(url, {signal})
-          if (!response.ok) throw new Error(`Tag request failed: ${response.status}`)
+          if (!response.ok) throw new Error(`Topic request failed: ${response.status}`)
           const items = await response.json()
           if (signal.aborted) return
-          const tags = items.filter(item => Number(item.articles_count) > 0)
-            .slice(0, 4).map(item => suggestion(item, "Topic", "tags"))
-          finder.whitelist = [...local, ...tags]
+          const topics = items.filter(item => Number(item.articles_count) > 0)
+            .slice(0, 4).map(item => suggestion(item, "Topic", "topics"))
+          finder.whitelist = [...local, ...topics]
           if (finder.whitelist.length) finder.dropdown.show(query)
           else finder.dropdown.hide()
           setStatus(finder.whitelist.length ? "" : "No matching categories or topics.")
@@ -142,7 +142,7 @@
     })
     finder.on("add", event => {
       const item = event.detail.data
-      if (!["category", "tags"].includes(item.param)) return
+      if (!["category", "topics"].includes(item.param)) return
       clearTimeout(timer)
       controller?.abort()
       finder.loading(false)

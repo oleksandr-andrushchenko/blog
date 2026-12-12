@@ -188,28 +188,28 @@ custom domain, with no `/api` path prefix.
 - map app's endpoints to api gateway
 - delete public images func?
 - add users email/sms notifications (post published/liked/disliked, user followed/blocked etc.)
-- add meta info for tags and images (created_by, created_at)
+- add meta info for topics and images (created_by, created_at)
 - add aria attributes (+allow them in tinymce)
-- add footer tag for post/articles, put related articles (Like "Futher reading", based on tags)
+- add footer topic for post/articles, put related articles (Like "Futher reading", based on topics)
 - replace env secrets with secrets manager storage (CS becomes slower)
 - jpeg images have problems with dimensions determination (on uploads)
 - add image watermarks
 - add author to the footer
 - update logo in google auth
-- posts page: add popular tags to "filter by tags" block
+- posts page: add popular topics to "filter by topics" block
 - improve post comments
 - posts form: submit slugs URL version (instead of queries)
-- generate tag combos for post pages (article's tag combos for crawlers)
+- generate topic combos for post pages (article's topic combos for crawlers)
 - remove personal contact details
 - add user_name and user_slug attributes to articles, render user in article fragments, sync when user changed
 - tinymce: on image change - call api to drop the old image
 - content on article edit page is not editable
 - cover all the avaiable web/API endpoints with integrations tests
 - refactor article voting: vote from 0 to 5 (by star selection), user rating recalculated from article rating
-- tags aliases: for example: cache=caching, cdn=content-delivery-network, etc.
+- topics aliases: for example: cache=caching, cdn=content-delivery-network, etc.
 - article page: similar articles section shows no the all articles
 - article page: auto append/generate "More Articles to Read" paragraph
-- add tags_url function
+- add topics_url function
 - instead of having article slug uniqueness we should have user_id + article slug uniqueness
 - add categories and categories+ pages into sitemap
 
@@ -508,15 +508,15 @@ Provider references: [OAuth2](https://learn.microsoft.com/en-us/linkedin/shared/
 [OpenID Connect profile](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2),
 and [Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api).
 
-### Background services and indexed tag listings
+### Background services and indexed topic listings
 
 Profile identity propagation, replay-safe support click counting, and resumable
 account erasure run in the API-owned background worker. See
 [background work and account deletion](docs/background-work.md) for behavior,
 provider callback configuration, and deployment requirements.
 
-Published popular-tag pages have an ordered DynamoDB index with a guarded
-backfill and activation gate. Follow the [index rollout guide](docs/tag-listing-performance.md);
+Published popular-topic pages have an ordered DynamoDB index with a guarded
+backfill and activation gate. Follow the [index rollout guide](docs/topic-listing-performance.md);
 committing or deploying code alone does not activate indexed reads.
 
 ### Independent development worktrees
@@ -545,5 +545,5 @@ Threads, and LinkedIn providers. Buttons show connection and prior-share state.
 Unconfigured providers are omitted from article pages and creator promotions.
 The web Lambda receives only capability flags; publisher credentials remain
 API-owned. Profile connections still use the API's `configured` status.
-Tag listing filters submit on change. Profile activity uses scrollable HTML
+Topic listing filters submit on change. Profile activity uses scrollable HTML
 cells with accessible dates and counts instead of a scaled SVG.

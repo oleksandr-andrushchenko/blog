@@ -14,10 +14,10 @@ from test_utils import (
 HEADERS = {'Origin': WEB_TEST_BASE_URL}
 
 
-def start(client, action, pid=None, *, destination='/articles', tags=None):
+def start(client, action, pid=None, *, destination='/articles', topics=None):
     body = {'action': action, 'target': pid, 'return_url': destination}
-    if tags is not None:
-        body['tags'] = tags
+    if topics is not None:
+        body['topics'] = topics
     response = post(client, '/auth/actions', json=body, headers=HEADERS)
     assert response.status_code == 200, response.text
     assert 'no-store' in response.headers['Cache-Control']
@@ -101,15 +101,15 @@ def test_returning_user_desired_action_never_toggles_existing_state(library, act
 def test_subscription_is_completed_once_and_preserves_combined_topics(library):
     guest = get_guest_client()
     proof = {'sub': uuid.uuid4().hex, 'iss': 'auth-actions', 'email': uuid.uuid4().hex + '@example.com'}
-    params = start(guest, 'subscribe', tags=['portrait', 'lighting'])
+    params = start(guest, 'subscribe', topics=['portrait', 'lighting'])
     assert callback(guest, params, proof).status_code == 302
     result = complete(guest)
     assert result.status_code == 200, result.text
     assert result.json()['welcome'] is True
     complete(guest)
-    subscriptions = get(guest, '/tag-subscriptions').json()
+    subscriptions = get(guest, '/topic-subscriptions').json()
     assert len(subscriptions) == 1
-    assert subscriptions[0]['tags'] == ['lighting', 'portrait']
+    assert subscriptions[0]['topics'] == ['lighting', 'portrait']
 
 
 def test_browser_binding_and_callback_replay_rejected(library):
@@ -180,13 +180,13 @@ def test_plain_signup_also_receives_welcome_but_next_login_does_not(library):
 
 def test_cancelled_login_does_not_register_or_complete_an_action(library):
     guest = get_guest_client()
-    params = start(guest, 'bookmark', library[3][0], destination='/tags')
+    params = start(guest, 'bookmark', library[3][0], destination='/topics')
     binding = guest.cookies.get('login_browser')
     response = guest.get(WEB_TEST_BASE_URL + '/login-callback',
                          params={'state': params['state'][0], 'error': 'access_denied'},
                          headers={'Cookie': 'login_browser=' + binding}, allow_redirects=False, timeout=30)
     assert response.status_code == 302, response.text
-    assert response.headers['location'] == '/tags'
+    assert response.headers['location'] == '/topics'
     assert not response.cookies.get('token')
     assert complete(guest).status_code == 401
 
@@ -265,7 +265,7 @@ def test_welcome_is_account_owned_survives_abandoned_display_and_acknowledges_on
     # Closing before the modal opens must survive even deletion/expiry of the login record.
     dynamodb_table.delete_item(Key={'pk': 'USER#' + uid, 'sk': 'LOGIN_CONTINUATION'})
     returning = get_guest_client()
-    login = get(returning, '/login', params={'redirect_url': '/tags'}, allow_redirects=False)
+    login = get(returning, '/login', params={'redirect_url': '/topics'}, allow_redirects=False)
     assert callback(returning, parse_qs(urlsplit(login.headers['location']).query), proof).headers['location'] == '/auth/complete'
     assert complete(returning).json()['welcome'] is True
     before_seen = account()
@@ -313,7 +313,7 @@ def test_continuation_does_not_mutate_for_a_stale_active_user_after_ban(library,
     (reader, uid), _, _, ids = library
     profile = dynamodb_table.get_item(Key={'pk': 'USER#' + uid, 'sk': 'META'})['Item']
     stale_user = user_from_dynamodb(profile)
-    intent = {'action': action, 'target': ids[0]} if action != 'subscribe' else {'action': action, 'tags': ['guarded']}
+    intent = {'action': action, 'target': ids[0]} if action != 'subscribe' else {'action': action, 'topics': ['guarded']}
     dynamodb_table.put_item(Item={'pk': 'USER#' + uid, 'sk': 'LOGIN_CONTINUATION',
         'auth': digest('test-token'), 'expires_at': utc_now() + 60000,
         'return_url': '/articles', 'intent': intent})

@@ -18,7 +18,7 @@ function element(dataset = {}) {
 }
 
 function setup({completion = false, signedIn = true, welcomePending = false, reply} = {}) {
-  const listeners = {}, calls = [], locations = [], modals = []
+  const listeners = {}, calls = [], locations = [], modals = [], loading = []
   const elements = completion ? {
     'auth-completion': element({returnUrl: '/articles'}),
     'auth-action-message': element(), 'auth-action-retry': element(),
@@ -35,6 +35,10 @@ function setup({completion = false, signedIn = true, welcomePending = false, rep
         assign: url => locations.push(url), replace: url => locations.push(url)},
       bootstrap: {Modal: {getOrCreateInstance: modal => ({show: () => modals.push(modal)})}}},
     URL, AbortSignal,
+    $: link => ({
+      setButtonLoading: () => loading.push([link, true]),
+      clearButtonLoading: () => loading.push([link, false])
+    }),
     fetch: async (url, options) => {
       calls.push({url, options, body: JSON.parse(options.body)})
       return reply(url, options)
@@ -42,7 +46,7 @@ function setup({completion = false, signedIn = true, welcomePending = false, rep
   }
   runInNewContext(source, context)
   context.initializeAuthActions()
-  return {listeners, calls, elements, locations, modals}
+  return {listeners, calls, elements, locations, modals, loading}
 }
 
 const response = value => ({ok: true, json: async () => value})
@@ -59,6 +63,7 @@ test('guest click saves the exact action before navigating to login', async () =
   assert.deepEqual(page.calls[0].body, {action: 'like', target: 'article-one', return_url: '/articles/article-one'})
   assert.equal(page.calls[0].options.credentials, 'include')
   assert.deepEqual(page.locations, ['https://login.example.com/'])
+  assert.deepEqual(page.loading, [[link, true], [link, false]])
 })
 
 test('welcome remains hidden until the pending mutation has finished', async () => {
@@ -80,10 +85,10 @@ test('welcome remains hidden until the pending mutation has finished', async () 
 })
 
 test('returning sign-in continues directly without a welcome popup', async () => {
-  const page = setup({completion: true, reply: () => response({redirect_url: '/tags', welcome: false})})
+  const page = setup({completion: true, reply: () => response({redirect_url: '/topics', welcome: false})})
   await settle()
   assert.equal(page.modals.length, 0)
-  assert.deepEqual(page.locations, ['/tags'])
+  assert.deepEqual(page.locations, ['/topics'])
 })
 
 test('failed action stays retryable and welcome follows an explicit skip', async () => {

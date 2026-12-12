@@ -2,14 +2,15 @@
 {% set layout_assets = {"validation": true} %}
 
 
-{% set title = ("Edit " ~ tag.name) | trim %}
+{% set title = ("Edit " ~ topic.name) | trim %}
 {% set meta_robots = "noindex, nofollow" %}
 {% set meta_title = page_metadata.title %}
 {% set meta_desc = page_metadata.description %}
-{% set meta_canonical_url = url("edit-tag", slug=tag.slug, absolute=True) %}
+{% set meta_canonical_url = url("edit-topic", slug=topic.slug, absolute=True) %}
 
 {% block breadcrumbs %}
-    {% with breadcrumbs = {"Home": url("index"), "Topics": url("tags"), tag.name: articles_url(tags=[tag.slug]), "Edit": None} %}
+    {% with breadcrumbs = [("Home", url("index")), ("Topics", url("topics")),
+        (topic.name, url("topic", slug=topic.slug)), ("Edit", None)] %}
         {% include "fragments/breadcrumbs.html" %}
     {% endwith %}
 {% endblock %}
@@ -17,7 +18,8 @@
 {% block content %}
     <h1>{{ title }}</h1>
     <p class="small text-secondary">{{ page_metadata.subtitle }}</p>
-    {% with entry=tag, max_name_length=40, update_url=url("update-tag", slug=tag.slug, absolute=True) %}
+    {% with entry=topic, cover_icon="tags", max_name_length=40, update_url=url("update-topic", slug=topic.slug, absolute=True),
+            view_url=url("topic", slug=topic.slug) %}
         {% include "fragments/catalog-editor.html" %}
     {% endwith %}
 {% endblock %}

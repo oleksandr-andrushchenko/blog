@@ -21,12 +21,48 @@ from validation import normalize_slug
 os.chdir(previous_cwd)
 
 
+def test_article_html_sanitizer_keeps_allowed_elements_and_drops_unsafe_markup():
+    html = '<h2 id="overview">Overview</h2><p onclick="bad()">Example <strong>text</strong></p><script>bad()</script>'
+
+    assert shared_utils.sanitize_forbidden_html(html) == (
+        '<h2 id="overview">Overview</h2><p>Example <strong>text</strong></p>'
+    )
+
+
+def test_homepage_popular_preview_refills_after_excluding_latest_articles(monkeypatch):
+    latest = [SimpleNamespace(id="new"), SimpleNamespace(id="also-new")]
+    cursor = shared_utils.encode_offset({"pk": "POST#new", "sk": "META", "post_status_pk": "POST#published",
+                                         "rating_sk": 123})
+    candidates = [SimpleNamespace(id="popular"), SimpleNamespace(id="new", offset=cursor)]
+    calls = []
+
+    def get_more(query):
+        calls.append((query.limit, query.offset, query.type))
+        return [SimpleNamespace(id="next-popular", offset=None)]
+
+    monkeypatch.setattr(web_utils, "get_popular_articles", get_more)
+    result = web_utils.get_distinct_popular_articles(latest, candidates, 2)
+    assert [article.id for article in result] == ["popular", "next-popular"]
+    assert calls == [(2, cursor, "popular")]
+
+
+def test_catalog_preview_excludes_private_stale_and_duplicate_articles(monkeypatch):
+    def article(article_id, status="published", topics=("sample",)):
+        return SimpleNamespace(id=article_id, category="data", topics=topics, status=status, offset=None)
+
+    candidates = [article("duplicate"), article("private", status="unpublished"),
+                  article("stale", topics=("other",)), article("public")]
+    monkeypatch.setattr(web_utils, "get_articles", lambda query: candidates)
+    preview = web_utils.get_catalog_article_preview(ArticleQueryDTO(topics=["sample"]), [article("duplicate")])
+    assert [entry.id for entry in preview] == ["public"]
+
+
 def test_article_category_uses_valid_slug():
     content = "x" * 5_000
     article_dto = ArticleDTO(
         title="Example",
         content=content,
-        tags=["example"],
+        topics=["example"],
         category="distributed-systems",
     )
     assert article_dto.category == "distributed-systems"
@@ -42,37 +78,37 @@ def test_article_category_uses_valid_slug():
 @pytest.mark.parametrize("title", ["...", "___--", "😀😀", "Bad\x00title", "Bad\ud800title", "Bad\ufffdtitle"])
 def test_article_titles_reject_empty_slugs_and_invalid_text(title):
     with pytest.raises(ValueError):
-        ArticleDTO(title=title, content="x" * 5000, tags=["valid"], category="distributed-systems")
+        ArticleDTO(title=title, content="x" * 5000, topics=["valid"], category="distributed-systems")
     with pytest.raises(ValueError):
         UpdateArticleDTO(title=title)
 
 
-def test_new_slugs_normalize_separators_and_preserve_unicode_and_legacy_tag_keys():
+def test_new_slugs_normalize_separators_and_preserve_unicode_and_legacy_topic_keys():
     dto = ArticleDTO(title="  Café___-- Привіт --  ", content="x" * 5000,
-                     tags=["  Cloud___--Design  ", "Café"], category="distributed-systems")
+                     topics=["  Cloud___--Design  ", "Café"], category="distributed-systems")
     assert normalize_slug(dto.title) == "café-привіт"
-    assert dto.tags == ["cloud-design", "café"]
-    assert shared_utils.sanitize_tags(["legacy__tag--", "Привіт"]) == ["legacy__tag--", "привіт"]
-    assert shared_utils.tag_subscription_key(["legacy__tag--"]) == "legacy__tag--"
+    assert dto.topics == ["cloud-design", "café"]
+    assert shared_utils.sanitize_topics(["legacy__topic--", "Привіт"]) == ["legacy__topic--", "привіт"]
+    assert shared_utils.topic_subscription_key(["legacy__topic--"]) == "legacy__topic--"
 
 
-@pytest.mark.parametrize("tag", ["bad\x00tag", "bad\ufffdtag", "bad\ud800tag"])
-def test_new_article_tags_reject_invalid_text(tag):
+@pytest.mark.parametrize("topic", ["bad\x00tag", "bad\ufffdtag", "bad\ud800tag"])
+def test_new_article_topics_reject_invalid_text(topic):
     with pytest.raises(ValueError):
-        UpdateArticleDTO(tags=[tag])
+        UpdateArticleDTO(topics=[topic])
 
 
-def article(article_id, tags, rating, offset=None):
+def article(article_id, topics, rating, offset=None):
     return SimpleNamespace(
         id=article_id,
-        tags=tags,
+        topics=topics,
         rating=rating,
         status="published",
         offset=offset,
     )
 
 
-def test_popular_articles_by_tags_continues_past_page_without_matches(monkeypatch):
+def test_popular_articles_by_topics_continues_past_page_without_matches(monkeypatch):
     pages = {
         None: [article("global-1", ["databases"], 30, "next-page")],
         "next-page": [article("aws-1", ["aws"], 20)],
@@ -85,13 +121,13 @@ def test_popular_articles_by_tags_continues_past_page_without_matches(monkeypatc
 
     monkeypatch.setattr(shared_utils, "get_popular_articles", get_popular_articles)
 
-    result = shared_utils.get_popular_articles_by_tags(ArticleQueryDTO(tags=["aws"], limit=10), or_mode=True)
+    result = shared_utils.get_popular_articles_by_topics(ArticleQueryDTO(topics=["aws"], limit=10), or_mode=True)
 
     assert [item.id for item in result] == ["aws-1"]
     assert offsets == [None, "next-page"]
 
 
-def test_popular_articles_by_tags_uses_last_match_as_pagination_cursor(monkeypatch):
+def test_popular_articles_by_topics_uses_last_match_as_pagination_cursor(monkeypatch):
     page = [
         article("global-1", ["databases"], 30),
         article("aws-1", ["aws"], 20),
@@ -100,7 +136,7 @@ def test_popular_articles_by_tags_uses_last_match_as_pagination_cursor(monkeypat
     ]
     monkeypatch.setattr(shared_utils, "get_popular_articles", lambda query, cur_user: page)
 
-    result = shared_utils.get_popular_articles_by_tags(ArticleQueryDTO(tags=["aws"], limit=2), or_mode=True)
+    result = shared_utils.get_popular_articles_by_topics(ArticleQueryDTO(topics=["aws"], limit=2), or_mode=True)
 
     assert [item.id for item in result] == ["aws-1", "aws-2"]
     assert shared_utils.decode_offset(result[-1].offset) == {
@@ -111,7 +147,7 @@ def test_popular_articles_by_tags_uses_last_match_as_pagination_cursor(monkeypat
     }
 
 
-def test_popular_tag_filter_clears_consumed_page_cursors(monkeypatch):
+def test_popular_topic_filter_clears_consumed_page_cursors(monkeypatch):
     pages = {
         None: [article("aws-1", ["aws"], 30, "next-page")],
         "next-page": [article("unrelated", ["databases"], 20, "last-page")],
@@ -124,7 +160,7 @@ def test_popular_tag_filter_clears_consumed_page_cursors(monkeypatch):
         return pages[query.offset]
 
     monkeypatch.setattr(shared_utils, "get_popular_articles", fetch)
-    result = shared_utils.get_popular_articles_by_tags(ArticleQueryDTO(tags=["aws"], limit=2), or_mode=True)
+    result = shared_utils.get_popular_articles_by_topics(ArticleQueryDTO(topics=["aws"], limit=2), or_mode=True)
 
     assert [value.id for value in result] == ["aws-1"]
     assert result[-1].offset is None
@@ -167,7 +203,7 @@ def test_homepage_comments_skip_nonpublic_articles_and_fill_sparse_pages(monkeyp
     assert lookups == ["draft", "rejected", "deleted", "public"]
 
 
-def test_related_articles_query_each_tag_and_batch_load_candidates(monkeypatch):
+def test_related_articles_query_each_topic_and_batch_load_candidates(monkeypatch):
     current = article("current", ["aws", "python"], 40)
     candidates = [
         article("related-1", ["aws"], 30),
@@ -176,18 +212,18 @@ def test_related_articles_query_each_tag_and_batch_load_candidates(monkeypatch):
     captured_queries = []
     captured_batch_ids = []
 
-    def get_article_ids_by_tag(tag, limit, offset=None):
-        captured_queries.append((tag, limit))
+    def get_article_ids_by_topic(topic, limit, offset=None):
+        captured_queries.append((topic, limit))
         return {
             "aws": ["current", "related-1", "related-2"],
             "python": ["current", "related-2"],
-        }[tag], None
+        }[topic], None
 
     def get_articles_by_ids(article_ids):
         captured_batch_ids.extend(article_ids)
         return [candidate for candidate in candidates if candidate.id in article_ids]
 
-    monkeypatch.setattr(related_articles, "_get_article_ids_by_tag", get_article_ids_by_tag)
+    monkeypatch.setattr(related_articles, "_get_article_ids_by_topic", get_article_ids_by_topic)
     monkeypatch.setattr(related_articles, "_get_articles_by_ids", get_articles_by_ids)
 
     result = asyncio.run(related_articles.get_related_articles(current, limit=2))
@@ -239,7 +275,7 @@ def test_related_batch_read_does_not_advance_past_unprocessed_keys(monkeypatch):
         related_articles._get_articles_by_ids(["pending"])
 
 
-def test_related_pagination_keeps_candidates_and_deduplicates_later_tag_pages(monkeypatch):
+def test_related_pagination_keeps_candidates_and_deduplicates_later_topic_pages(monkeypatch):
     current = article('source', ['a', 'b'], 0)
     items = {
         'source': current, 'a1': article('a1', ['a'], 10), 'a2': article('a2', ['a'], 20),
@@ -252,14 +288,14 @@ def test_related_pagination_keeps_candidates_and_deduplicates_later_tag_pages(mo
                'b': ['shared', 'b1', 'b2', 'a1']}
     queries = []
 
-    def read_tag(tag, limit, offset=None):
-        queries.append(tag)
+    def read_topic(topic, limit, offset=None):
+        queries.append(topic)
         start = int(offset['sk'].split('#')[1]) if offset else 0
-        end = min(start + limit, len(streams[tag]))
-        next_key = {'pk': f'POST_TAG_COMBO#{tag}', 'sk': f'POST#{end}#cursor'} if end < len(streams[tag]) else None
-        return streams[tag][start:end], next_key
+        end = min(start + limit, len(streams[topic]))
+        next_key = {'pk': f'POST_TAG_COMBO#{topic}', 'sk': f'POST#{end}#cursor'} if end < len(streams[topic]) else None
+        return streams[topic][start:end], next_key
 
-    monkeypatch.setattr(related_articles, '_get_article_ids_by_tag', read_tag)
+    monkeypatch.setattr(related_articles, '_get_article_ids_by_topic', read_topic)
     monkeypatch.setattr(related_articles, '_get_articles_by_ids', lambda ids: [items[key] for key in ids])
     seen, offset = [], None
     for _ in range(5):
@@ -270,7 +306,7 @@ def test_related_pagination_keeps_candidates_and_deduplicates_later_tag_pages(mo
         if offset is None:
             break
         state = shared_utils.decode_offset(offset)
-        assert set(state) == {'article_id', 'tags', 'positions', 'pending'}
+        assert set(state) == {'article_id', 'topics', 'positions', 'pending'}
         assert len(state['pending']) <= 6
     assert offset is None
     assert len(seen) == len(set(seen)) == 5
@@ -279,10 +315,10 @@ def test_related_pagination_keeps_candidates_and_deduplicates_later_tag_pages(mo
 
 
 @pytest.mark.parametrize('state', [
-    [], {'article_id': 'other', 'tags': ['a'], 'positions': {'a': None}, 'pending': []},
-    {'article_id': 'source', 'tags': ['a'], 'positions': {'a': {'pk': 'POST_TAG_COMBO#other', 'sk': 'POST#1#p'}},
+    [], {'article_id': 'other', 'topics': ['a'], 'positions': {'a': None}, 'pending': []},
+    {'article_id': 'source', 'topics': ['a'], 'positions': {'a': {'pk': 'POST_TAG_COMBO#other', 'sk': 'POST#1#p'}},
      'pending': []},
-    {'article_id': 'source', 'tags': ['a'], 'positions': {'a': None}, 'pending': [['bad']]},
+    {'article_id': 'source', 'topics': ['a'], 'positions': {'a': None}, 'pending': [['bad']]},
 ])
 def test_related_cursors_reject_other_scopes_and_invalid_state(state):
     import base64
@@ -292,20 +328,20 @@ def test_related_cursors_reject_other_scopes_and_invalid_state(state):
         asyncio.run(related_articles.get_related_articles(article('source', ['a'], 0), offset=offset))
 
 
-def test_popular_tag_partition_ranking_paginates_ties_and_skips_stale_members(monkeypatch):
+def test_popular_topic_partition_ranking_paginates_ties_and_skips_stale_members(monkeypatch):
     from boto3.dynamodb.conditions import ConditionExpressionBuilder
 
     matches = {item.id: item for item in [
         article("a", ["aws", "python"], 10), article("b", ["aws", "python"], 20),
         article("c", ["aws", "python"], 20), article("d", ["aws", "python"], 5),
-        article("hidden", ["aws", "python"], 100), article("wrong-tag", ["aws"], 999),
+        article("hidden", ["aws", "python"], 100), article("wrong-topic", ["aws"], 999),
     ]}
     matches["hidden"].status = "unpublished"
     calls = []
     batches = []
     pages = {
         None: {"Items": [], "LastEvaluatedKey": {"pk": "combo", "sk": "empty"}},
-        "empty": {"Items": [{"post_id": value} for value in ["a", "hidden", "missing", "wrong-tag"]],
+        "empty": {"Items": [{"post_id": value} for value in ["a", "hidden", "missing", "wrong-topic"]],
                   "LastEvaluatedKey": {"pk": "combo", "sk": "next"}},
         "next": {"Items": [{"post_id": value} for value in ["b", "c", "a", "d"]]},
     }
@@ -322,15 +358,15 @@ def test_popular_tag_partition_ranking_paginates_ties_and_skips_stale_members(mo
 
     table = SimpleNamespace(name="catalog", query=query,
                             meta=SimpleNamespace(client=SimpleNamespace(batch_get_item=batch)))
-    monkeypatch.setattr(shared_utils, "tag_listing_index_ready", lambda: False)
+    monkeypatch.setattr(shared_utils, "topic_listing_index_ready", lambda: False)
     monkeypatch.setattr(shared_utils, "get_dynamodb_table", lambda: table)
     monkeypatch.setattr(shared_utils, "article_from_dynamodb", lambda item: item)
     monkeypatch.setattr(shared_utils, "get_popular_articles", lambda *args: pytest.fail("Read the global popularity index"))
-    first = shared_utils.get_popular_articles_by_tags(ArticleListingQueryDTO(type="popular", tags=["python", "aws"], limit=2))
+    first = shared_utils.get_popular_articles_by_topics(ArticleListingQueryDTO(type="popular", topics=["python", "aws"], limit=2))
     assert [item.id for item in first] == ["c", "b"]
     assert first[0].offset is None
-    second = shared_utils.get_popular_articles_by_tags(ArticleListingQueryDTO(
-        type="popular", tags=["aws", "python"], limit=2, offset=first[-1].offset,
+    second = shared_utils.get_popular_articles_by_topics(ArticleListingQueryDTO(
+        type="popular", topics=["aws", "python"], limit=2, offset=first[-1].offset,
     ))
     assert [item.id for item in second] == ["a", "d"]
     assert all(item.offset is None for item in second)
@@ -345,7 +381,7 @@ def test_popular_tag_partition_ranking_paginates_ties_and_skips_stale_members(mo
 
 
 @pytest.mark.parametrize("recover", [True, False])
-def test_popular_tag_partition_retries_unprocessed_keys_without_partial_results(monkeypatch, recover):
+def test_popular_topic_partition_retries_unprocessed_keys_without_partial_results(monkeypatch, recover):
     calls = []
     keys = [{"pk": "POST#matched", "sk": "META"}]
     candidate = article("matched", ["aws"], 10)
@@ -360,23 +396,23 @@ def test_popular_tag_partition_retries_unprocessed_keys_without_partial_results(
         name="catalog", query=lambda **params: {"Items": [{"post_id": "matched"}]},
         meta=SimpleNamespace(client=SimpleNamespace(batch_get_item=batch)),
     )
-    monkeypatch.setattr(shared_utils, "tag_listing_index_ready", lambda: False)
+    monkeypatch.setattr(shared_utils, "topic_listing_index_ready", lambda: False)
     monkeypatch.setattr(shared_utils, "get_dynamodb_table", lambda: table)
     monkeypatch.setattr(shared_utils, "article_from_dynamodb", lambda item: item)
     if recover:
-        results = shared_utils.get_popular_articles_by_tags(ArticleListingQueryDTO(type="popular", tags=["aws"]))
+        results = shared_utils.get_popular_articles_by_topics(ArticleListingQueryDTO(type="popular", topics=["aws"]))
         assert [item.id for item in results] == ["matched"]
         assert len(calls) == 2
     else:
         with pytest.raises(RuntimeError, match="Unable to load all popular article candidates"):
-            shared_utils.get_popular_articles_by_tags(ArticleListingQueryDTO(type="popular", tags=["aws"]))
+            shared_utils.get_popular_articles_by_topics(ArticleListingQueryDTO(type="popular", topics=["aws"]))
         assert len(calls) == 3
     assert all(call["RequestItems"]["catalog"]["Keys"] == keys for call in calls)
 
 
-def test_sparse_popular_tag_query_loads_matching_metadata_only(monkeypatch):
+def test_sparse_popular_topic_query_loads_matching_metadata_only(monkeypatch):
     members = {f"item-{i}": article(f"item-{i}", ["rare"], 10_000 - i) for i in range(99, 10_000, 100)}
-    loaded = {"global": 0, "tag": 0}
+    loaded = {"global": 0, "topic": 0}
 
     def global_page(query, user):
         start = int(query.offset or 0)
@@ -390,19 +426,19 @@ def test_sparse_popular_tag_query_loads_matching_metadata_only(monkeypatch):
 
     def batch(**kwargs):
         keys = kwargs["RequestItems"]["catalog"]["Keys"]
-        loaded["tag"] += len(keys)
+        loaded["topic"] += len(keys)
         return {"Responses": {"catalog": [members[key["pk"].removeprefix("POST#")] for key in keys]}}
 
     table = SimpleNamespace(name="catalog", query=lambda **kwargs: {
         "Items": [{"post_id": key} for key in members],
     }, meta=SimpleNamespace(client=SimpleNamespace(batch_get_item=batch)))
     monkeypatch.setattr(shared_utils, "get_popular_articles", global_page)
-    monkeypatch.setattr(shared_utils, "tag_listing_index_ready", lambda: False)
+    monkeypatch.setattr(shared_utils, "topic_listing_index_ready", lambda: False)
     monkeypatch.setattr(shared_utils, "get_dynamodb_table", lambda: table)
     monkeypatch.setattr(shared_utils, "article_from_dynamodb", lambda value: value)
-    query = ArticleQueryDTO(type="popular", tags=["rare"], limit=40)
-    previous = shared_utils.get_popular_articles_by_tags(query, or_mode=True)
-    current = shared_utils.get_popular_articles_by_tags(query)
+    query = ArticleQueryDTO(type="popular", topics=["rare"], limit=40)
+    previous = shared_utils.get_popular_articles_by_topics(query, or_mode=True)
+    current = shared_utils.get_popular_articles_by_topics(query)
     assert [value.id for value in current] == [value.id for value in previous]
-    assert loaded == {"global": 4000, "tag": 100}
-    print(f"Sparse tag benchmark: {loaded['global']} global metadata records vs {loaded['tag']} matching records")
+    assert loaded == {"global": 4000, "topic": 100}
+    print(f"Sparse topic benchmark: {loaded['global']} global metadata records vs {loaded['topic']} matching records")

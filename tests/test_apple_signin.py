@@ -12,9 +12,9 @@ class CloudFormationLoader(yaml.SafeLoader):
     pass
 
 
-def intrinsic(loader, tag, node):
+def intrinsic(loader, topic, node):
     value = loader.construct_scalar(node) if isinstance(node, yaml.ScalarNode) else loader.construct_sequence(node)
-    return {tag: value}
+    return {topic: value}
 
 
 CloudFormationLoader.add_multi_constructor('!', intrinsic)

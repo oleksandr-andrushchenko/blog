@@ -1,0 +1,26 @@
+<section id="{{ section_id }}" class="mb-4" aria-labelledby="{{ section_id }}-heading">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-0">
+        <h2 id="{{ section_id }}-heading" class="h5 mb-0">{{ heading }}</h2>
+        {% if has_more %}
+            <a class="btn btn-light btn-sm" href="{{ articles_url(type=article_sort, **article_scope) }}">
+                <i class="bi bi-grid" aria-hidden="true"></i> View all {{ article_sort }} articles
+            </a>
+        {% endif %}
+    </div>
+    {% if articles %}
+        <p class="small text-secondary mb-3">
+            {% if article_sort == "popular" %}
+                Explore articles about {{ entity.name }} ranked by community feedback
+            {% else %}
+                Browse recent articles about {{ entity.name }}
+            {% endif %}
+        </p>
+        <div class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3" data-masonry-options='{"percentPosition": true}'>
+            {% with h_tag_size=3 %}
+                {% include "fragments/articles.html" %}
+            {% endwith %}
+        </div>
+    {% else %}
+        <p class="small text-secondary mb-0">No published articles in this collection yet</p>
+    {% endif %}
+</section>

@@ -510,7 +510,7 @@ def test_telegram_html_escapes_content_and_truncates_before_escaping(actor, stor
     url = 'https://catalog.example/article?ref=1&source=2'
     monkeypatch.setattr(service, 'find_category', lambda slug: SimpleNamespace(name='Art & <Design>'))
     monkeypatch.setattr(service, 'get_article_url', lambda *args, **kwargs: url)
-    description = 'Use <b>literal tags</b> & symbols 🌻. ' * 1000
+    description = 'Use <b>literal topics</b> & symbols 🌻. ' * 1000
     article = SimpleNamespace(id='example-article', owner_id=actor.id, status='published', category='art-illustration', title='A & B <img src="x">',
                              preview='<p>' + escape(description) + '</p>')
     service.share_article(article, actor, None)
@@ -523,7 +523,7 @@ def test_telegram_html_escapes_content_and_truncates_before_escaping(actor, stor
     assert not doc('img, script, design')
     assert doc('b').eq(0).text() == '📚 New article in Art & <Design>'
     assert doc('b').eq(1).text() == 'A & B <img src="x">'
-    assert 'Use <b>literal tags</b> & symbols 🌻.' in visible
+    assert 'Use <b>literal topics</b> & symbols 🌻.' in visible
     assert len(visible.encode('utf-16-le')) // 2 <= 4096
     assert len(text.encode('utf-16-le')) // 2 > 4096  # Escaped entities/markup do not consume visible text capacity.
     assert '…\n\nRead article 👇' in visible

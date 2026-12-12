@@ -1,3 +1,6 @@
 {% if count %}
-    <small class="text-secondary">{{ '{:,}'.format(count) }} article{% if count != 1 %}s{% endif %}</small>
+    <small class="text-secondary">
+        {% if count_icon is defined %}<i class="bi bi-{{ count_icon }} me-1" aria-hidden="true"></i>{% endif -%}
+        {{ '{:,}'.format(count) }} article{% if count != 1 %}s{% endif %}
+    </small>
 {% endif %}

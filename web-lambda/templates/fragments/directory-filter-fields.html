@@ -1,0 +1,27 @@
+{% macro directory_filter_fields(kind, grid_id, placeholder, prefix) %}
+    <button type="button" class="btn btn-light btn-sm collapsed"
+            data-bs-toggle="collapse" data-bs-target="#{{ kind }}-filter-fields"
+            aria-expanded="false" aria-controls="{{ kind }}-filter-fields">
+        <i class="bi bi-filter" aria-hidden="true"></i> Filters
+    </button>
+    <div id="{{ kind }}-filter-fields" class="filter-fields collapse">
+        <div class="filter-controls d-flex flex-wrap align-items-center gap-2">
+            <label for="{{ kind }}-prefix" class="small text-secondary bi bi-search"> Filter by prefix:</label>
+            <div class="position-relative d-inline-block">
+                <input name="prefix" type="search" id="{{ kind }}-prefix" class="form-control form-control-sm w-auto pe-5"
+                       aria-controls="{{ grid_id }}" aria-describedby="{{ kind }}-search-status"
+                       placeholder="{{ placeholder }}" value="{{ prefix or '' }}" autocomplete="off">
+                <div class="position-absolute top-50 end-0 translate-middle-y me-2 d-flex align-items-center">
+                    <span id="{{ kind }}-search-loading" class="spinner-border spinner-border-sm text-secondary d-none"
+                          aria-hidden="true"></span>
+                    <button type="button" id="{{ kind }}-search-clear"
+                            class="btn btn-link text-secondary p-0 border-0 lh-1 d-none" aria-label="Clear {{ kind }} search">
+                        <i class="bi bi-x-lg" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+            <span id="{{ kind }}-search-status" class="small text-danger visually-hidden" role="status"></span>
+            <noscript><button type="submit" class="btn btn-light btn-sm">Search</button></noscript>
+        </div>
+    </div>
+{% endmacro %}

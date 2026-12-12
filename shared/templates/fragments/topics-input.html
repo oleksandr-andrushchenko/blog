@@ -1,9 +1,9 @@
-<input id="tags-input"
-       name="tags"
+<input id="topics-input"
+       name="topics"
        type="text"
        class="form-control p-0 {{ class_name }}"
        placeholder="Topics"
-       value='{% if tag_items is defined and tag_items %}{{ tag_items | tojson | safe }}{% else %}{{ ",".join(value) if value else "" }}{% endif %}'
+       value='{% if topic_items is defined and topic_items %}{{ topic_items | tojson | safe }}{% else %}{{ ",".join(value) if value else "" }}{% endif %}'
        data-url="{{ url }}"
        {% if inject_hidden %}data-inject-hidden="true" {% endif %}
        {% if auto_submit %}data-auto-submit="true" {% endif %}

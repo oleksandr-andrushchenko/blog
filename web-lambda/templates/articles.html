@@ -3,19 +3,19 @@
 {% set categories = get_categories() %}
 
 
-{% set tag_labels = namespace(values=[]) %}
-{% for slug in article_query.tags %}
-    {% set name = article_query_tag_names[loop.index0] if article_query_tag_names is defined and loop.index0 < article_query_tag_names | length else slug %}
-    {% set tag_labels.values = tag_labels.values + [name if name != slug else slug | title] %}
+{% set topic_labels = namespace(values=[]) %}
+{% for slug in article_query.topics %}
+    {% set name = article_query_topic_names[loop.index0] if article_query_topic_names is defined and loop.index0 < article_query_topic_names | length else slug %}
+    {% set topic_labels.values = topic_labels.values + [name if name != slug else slug | title] %}
 {% endfor %}
-{% set tag_label = tag_labels.values | join(" + ") %}
+{% set topic_label = topic_labels.values | join(" + ") %}
 {% set category_label = category.name if category else (article_query.category | title if article_query.category else None) %}
-{% set subject_label = tag_label or category_label %}
+{% set subject_label = topic_label or category_label %}
 {% set title = page_metadata.heading %}
 {% set meta_robots = "noindex, follow" if article_query.offset or article_query.status != ArticleStatus.PUBLISHED or not articles else "index, follow" %}
 {% set subtitle = page_metadata.subtitle %}
 {% set meta_title = page_metadata.title %}
-{% set meta_canonical_url = articles_url(query=article_query, tags=article_query.tags|unique|sort, offset=None, absolute=True) %}
+{% set meta_canonical_url = articles_url(query=article_query, topics=article_query.topics|unique|sort, offset=None, absolute=True) %}
 {% set meta_desc = page_metadata.description %}
 {% set og_img_filename = category.image_filename if category else None %}
 {% set og_img_alt = category.name if category and category.image_filename else None %}
@@ -34,12 +34,12 @@
         "item": articles_url(type=article_query.type, category=category.slug, absolute=True)
     }] %}
 {% endif %}
-{% set tag_path = namespace(values=[]) %}
-{% for tag in article_query.tags %}
-    {% set tag_path.values = tag_path.values + [tag] %}
+{% set topic_path = namespace(values=[]) %}
+{% for topic in article_query.topics %}
+    {% set topic_path.values = topic_path.values + [topic] %}
     {% set listing_breadcrumbs.values = listing_breadcrumbs.values + [{
-        "name": tag_labels.values[loop.index0],
-        "item": articles_url(tags=tag_path.values, type=article_query.type, category=article_query.category, absolute=True)
+        "name": topic_labels.values[loop.index0],
+        "item": articles_url(topics=topic_path.values, type=article_query.type, category=article_query.category, absolute=True)
     }] %}
 {% endfor %}
 {% if article_query.status != ArticleQueryDTO.DEFAULT_STATUS %}
@@ -111,8 +111,8 @@
     {% if articles %}
         <section id="articles" class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3"
                  data-masonry-options='{"percentPosition": true }'>
-            {% with tags=article_query.tags %}
-                {% include "fragments/tag-subscription.html" %}
+            {% with topics=article_query.topics %}
+                {% include "fragments/topic-subscription.html" %}
             {% endwith %}
 
             {% with h_tag_size=2,
@@ -132,7 +132,7 @@
     {% else %}
         <div class="card card-body text-center">
             <h2 class="h5">No articles found</h2>
-            {% if article_query.tags or article_query.category %}
+            {% if article_query.topics or article_query.category %}
                 <p>Try a different topic or category, or clear the current filters.</p>
                 <a class="btn btn-outline-dark align-self-center" href="{{ articles_url() }}">Clear filters</a>
             {% else %}

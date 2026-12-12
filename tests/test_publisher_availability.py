@@ -127,7 +127,9 @@ def test_facebook_page_sharing_is_available_only_to_authorized_owners(render):
     user.permissions = ['regular']
     assert not page(facebook_page_publisher_enabled=True)('#facebook-share')
     user.permissions = ['root']
-    assert not page(facebook_page_publisher_enabled=False)('#facebook-share')
+    unavailable = page(facebook_page_publisher_enabled=False)('#facebook-share')
+    assert unavailable.attr('disabled') is not None
+    assert unavailable.attr('data-share-url') is None
     share = page(facebook_page_publisher_enabled=True)('#facebook-share')
     assert share.attr('data-share-url').endswith('/articles/example/share/facebook-page')
     assert share.attr('data-connection-status-url').endswith('/integrations/facebook-page')

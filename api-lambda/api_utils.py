@@ -1,6 +1,7 @@
 from activity_service import add_activity_counter
 from dataclasses import asdict, replace
 from datetime import datetime, timezone
+from functools import lru_cache
 from html.parser import HTMLParser
 from urllib.parse import unquote, urlparse
 from uuid import uuid4
@@ -12,9 +13,10 @@ from app_config import (
 )
 from article_dtos import (
     ArticleCommentDTO, ArticleDTO, ArticleCommentImpressionAction, UpdateArticleCommentImpressionDTO, ArticleImpressionAction, UpdateArticleCommentDTO, UpdateArticleDTO,
-    UpdateArticleImpressionDTO, UpdateArticleStatusDTO, UpdateTagDTO,
+    UpdateArticleImpressionDTO, UpdateArticleStatusDTO, UpdateTopicDTO,
 )
 from basic_dtos import ContactMessageDTO, FileDTO, ImageFileDTO, UNSET
+from catalog_content import MIN_INDEXABLE_ARTICLES
 from category_dtos import UpdateCategoryDTO
 from email_service import send_email
 from moderation_email import deliver_local as deliver_local_moderation_email, queue_email as queue_moderation_email
@@ -25,19 +27,19 @@ from redirect_dtos import UpsertRedirectDTO
 from search_engine_submissions import notify_search_engines, submit_sitemap_to_search_engines
 from shared_utils import *
 from shared_utils import (
-    Article, Tag, User, find_article, find_article_by_slug_follow_redirects, find_user_by_username_follow_redirects,
+    Article, Topic, User, find_article, find_article_by_slug_follow_redirects, find_user_by_username_follow_redirects,
     Category, Permission, Redirect, UserStatus, add_dynamodb_update_transact,
     add_update_category_published_count_transact, get_articles, get_dynamodb_item,
-    get_categories, get_tags, logger, get_user, get_article, ArticleNotFoundError, ArticleComment,
+    get_categories, get_topics, logger, get_user, get_article, ArticleNotFoundError, ArticleComment,
     get_url, get_articles_url, get_article_url, get_article_comment_url, get_users_url, get_user_url,
     add_dynamodb_user_update_transact, add_dynamodb_put_transact, add_dynamodb_delete_transact, utc_now,
     DynamoDBTransactionError,
     get_static_url, get_latest_articles, get_latest_users, verify_authorization,
 )
 from query_dtos import (
-    ArticleQueryDTO, ArticleQueryType, ArticleStatus, TagQueryDTO, UserQueryDTO, UserQueryType,
+    ArticleQueryDTO, ArticleQueryType, ArticleStatus, TopicQueryDTO, UserQueryDTO, UserQueryType,
 )
-from tag_subscription_dtos import TagSubscriptionDTO
+from topic_subscription_dtos import TopicSubscriptionDTO
 from user_dtos import (
     BAN_DURATIONS_MS, UpdateUserDTO, UpdateUserImpressionDTO, UpdateUserStatusDTO,
     UserImpressionAction,
@@ -352,23 +354,27 @@ def generate_sitemap(user: User, req) -> tuple[int, str]:
         return datetime.fromtimestamp(float(ts_ms) / 1000, tz=timezone.utc).date().isoformat()
 
     def entries():
-        for route in ("index", "tags", "categories", "contacts", "policy", "rules", "terms", "earn"):
+        for route in ("index", "topics", "categories", "contacts", "policy", "rules", "terms", "earn"):
             yield get_url(req, route, True), None
         for type_ in ArticleQueryType:
-            yield get_articles_url(req, type=type_, tags=[], absolute=True), None
+            yield get_articles_url(req, type=type_, topics=[], absolute=True), None
         offset = None
-        while tags := get_tags(TagQueryDTO(limit=1000, offset=offset)):
-            for tag in tags:
-                if tag.articles_count > 0:
+        while topics := get_topics(TopicQueryDTO(limit=1000, offset=offset)):
+            for topic in topics:
+                if topic.articles_count >= MIN_INDEXABLE_ARTICLES:
+                    yield get_url(req, "topic", True, slug=topic.slug), None
+                if topic.articles_count > 0:
                     for type_ in ArticleQueryType:
-                        yield get_articles_url(req, type=type_, tags=[tag.slug], absolute=True), None
-            offset = tags[-1].offset
+                        yield get_articles_url(req, type=type_, topics=[topic.slug], absolute=True), None
+            offset = topics[-1].offset
             if not offset:
                 break
         for category in get_categories():
+            if category.published_articles_count >= MIN_INDEXABLE_ARTICLES:
+                yield get_url(req, "category", True, slug=category.slug), None
             if category.published_articles_count > 0:
                 for type_ in ArticleQueryType:
-                    yield get_articles_url(req, type=type_, tags=[], category=category.slug, absolute=True), None
+                    yield get_articles_url(req, type=type_, topics=[], category=category.slug, absolute=True), None
         offset = None
         while articles := get_latest_articles(ArticleQueryDTO(status=ArticleStatus.PUBLISHED, limit=1000, offset=offset)):
             for article in articles:
@@ -393,14 +399,14 @@ def generate_sitemap(user: User, req) -> tuple[int, str]:
     return count, sitemap_url
 
 
-def create_tag_subscription(dto: TagSubscriptionDTO, user: User, *, req=None, completion_writes=()) -> TagSubscription:
-    tag_subscription_id, now, key = str(uuid.uuid4()), utc_now(), tag_subscription_key(dto.tags)
+def create_topic_subscription(dto: TopicSubscriptionDTO, user: User, *, req=None, completion_writes=()) -> TopicSubscription:
+    topic_subscription_id, now, key = str(uuid.uuid4()), utc_now(), topic_subscription_key(dto.topics)
     transacts = list(completion_writes)
-    add_dynamodb_put_transact(transacts, (f"USER#{user.id}", f"ARTICLE_TAG_SUBSCRIPTION#{tag_subscription_id}"),
-                              {"article_tag_subscription_id": tag_subscription_id, "user_id": user.id,
-                               "tags": dto.tags, "article_tag_subscription_key": key, "created_at": now})
+    add_dynamodb_put_transact(transacts, (f"USER#{user.id}", f"ARTICLE_TAG_SUBSCRIPTION#{topic_subscription_id}"),
+                              {"article_tag_subscription_id": topic_subscription_id, "user_id": user.id,
+                               "topics": dto.topics, "article_tag_subscription_key": key, "created_at": now})
     add_dynamodb_put_transact(transacts, (f"ARTICLE_TAG_SUBSCRIBERS#{key}", f"USER#{user.id}"),
-                              {"user_id": user.id, "article_tag_subscription_id": tag_subscription_id,
+                              {"user_id": user.id, "article_tag_subscription_id": topic_subscription_id,
                                "article_tag_subscription_key": key, "created_at": now}, new_pk_only=True)
     add_dynamodb_user_update_transact(transacts, user, deltas={"article_tag_subscriptions_count": 1})
     if completion_writes:
@@ -413,24 +419,24 @@ def create_tag_subscription(dto: TagSubscriptionDTO, user: User, *, req=None, co
         dynamodb_transact_write(transacts)
     except DynamoDBTransactionError as exc:
         if exc.is_conditional():
-            raise SlugDuplicationError("Tag subscription already exists", "tags")
+            raise SlugDuplicationError("Topic subscription already exists", "topics")
         raise
-    context = get_articles_url(req, tags=dto.tags, absolute=True) if req is not None else {
-        "tag_subscription_id": tag_subscription_id, "user_id": user.id,
+    context = get_articles_url(req, topics=dto.topics, absolute=True) if req is not None else {
+        "topic_subscription_id": topic_subscription_id, "user_id": user.id,
     }
-    logger.info("New tag subscription created", extra={"context": context})
-    return TagSubscription(tag_subscription_id, user.id, dto.tags, now)
+    logger.info("New topic subscription created", extra={"context": context})
+    return TopicSubscription(topic_subscription_id, user.id, dto.topics, now)
 
 
-def delete_tag_subscription(tag_subscription_id: str, user: User) -> TagSubscription:
-    item = get_dynamodb_item(f"USER#{user.id}", f"ARTICLE_TAG_SUBSCRIPTION#{tag_subscription_id}")
+def delete_topic_subscription(topic_subscription_id: str, user: User) -> TopicSubscription:
+    item = get_dynamodb_item(f"USER#{user.id}", f"ARTICLE_TAG_SUBSCRIPTION#{topic_subscription_id}")
     if not item:
-        raise UserNotFoundError("Tag subscription not found")
-    subscription = tag_subscription_from_dynamodb(item)
+        raise UserNotFoundError("Topic subscription not found")
+    subscription = topic_subscription_from_dynamodb(item)
     key = item.get("tag_subscription_key") or item["article_tag_subscription_key"]
     transacts = []
     add_dynamodb_delete_transact(
-        transacts, (f"USER#{user.id}", f"ARTICLE_TAG_SUBSCRIPTION#{tag_subscription_id}")
+        transacts, (f"USER#{user.id}", f"ARTICLE_TAG_SUBSCRIPTION#{topic_subscription_id}")
     )
     add_dynamodb_delete_transact(
         transacts, (f"ARTICLE_TAG_SUBSCRIBERS#{key}", f"USER#{user.id}")
@@ -442,14 +448,14 @@ def delete_tag_subscription(tag_subscription_id: str, user: User) -> TagSubscrip
     return subscription
 
 
-def update_tag(tag: Tag, update_tag_dto: UpdateTagDTO, cur_user: User,
+def update_topic(topic: Topic, update_topic_dto: UpdateTopicDTO, cur_user: User,
                req) -> None:
-    verify_authorization(cur_user, Permission.UPDATE_TAG, tag)
+    verify_authorization(cur_user, Permission.UPDATE_TOPIC, topic)
 
     if cur_user.status == UserStatus.BANNED:
         raise UserBannedError()
 
-    changes = update_tag_dto.get_changes(tag)
+    changes = update_topic_dto.get_changes(topic)
     if not changes:
         return
 
@@ -463,21 +469,22 @@ def update_tag(tag: Tag, update_tag_dto: UpdateTagDTO, cur_user: User,
     if not changes:
         return
 
-    old_image = tag.image_filename
+    old_image = topic.image_filename
     transacts = []
-    add_dynamodb_tag_update_transact(transacts, tag, changes)
+    add_dynamodb_topic_update_transact(transacts, topic, changes)
     dynamodb_transact_write(transacts)
 
     for field, value in changes.items():
-        if hasattr(tag, field):
-            setattr(tag, field, value)
+        if hasattr(topic, field):
+            setattr(topic, field, value)
 
     if old_image and image_action in {"delete", "replace"}:
         drop_public_file(old_image)
 
 
 def update_category(category: Category, dto: UpdateCategoryDTO, cur_user: User, *,
-                    preserve_previous_image: bool = False) -> None:
+                    preserve_previous_image: bool = False,
+                    expected_image: str | None | object = UNSET) -> None:
     verify_authorization(cur_user, Permission.UPDATE_CATEGORY)
     if cur_user.status == UserStatus.BANNED:
         raise UserBannedError()
@@ -492,18 +499,30 @@ def update_category(category: Category, dto: UpdateCategoryDTO, cur_user: User, 
         return
 
     old_image = category.image_filename
-    now = utc_now()
-    existing = get_dynamodb_item("CATEGORY", category.slug)
-    changes = {
-        "category_slug": category.slug,
-        "name": category.name,
-        "description": category.description,
-        "created_at": (existing or {}).get("created_at", now),
-        **({"published_articles_count": category.published_articles_count} if not existing else {}),
-        **changes,
-    }
+    if expected_image is UNSET:
+        now = utc_now()
+        existing = get_dynamodb_item("CATEGORY", category.slug)
+        changes = {
+            "category_slug": category.slug,
+            "name": category.name,
+            "description": category.description,
+            "created_at": (existing or {}).get("created_at", now),
+            **({"published_articles_count": category.published_articles_count} if not existing else {}),
+            **changes,
+        }
     transacts = []
     add_dynamodb_update_transact(transacts, ("CATEGORY", category.slug), changes)
+    if expected_image is not UNSET:
+        update = transacts[0]["Update"]
+        update["ExpressionAttributeNames"]["#old_image"] = "image_filename"
+        if expected_image is None:
+            update["ConditionExpression"] = (
+                "attribute_exists(pk) AND (attribute_not_exists(#old_image) OR attribute_type(#old_image, :null_type))"
+            )
+            update["ExpressionAttributeValues"][":null_type"] = "NULL"
+        else:
+            update["ConditionExpression"] = "attribute_exists(pk) AND #old_image = :old_image"
+            update["ExpressionAttributeValues"][":old_image"] = expected_image
     dynamodb_transact_write(transacts)
     for key, value in changes.items():
         if hasattr(category, key):
@@ -627,7 +646,7 @@ def create_article(article_dto: ArticleDTO, cur_user: User) -> Article:
     validate_article_content_links(content)
     preview = find_preview(content)
     image_filename = find_static_image_filename(content)
-    tags = sanitize_tags(article_dto.tags)
+    topics = sanitize_topics(article_dto.topics)
     slug = normalize_slug(title)
 
     transacts = []
@@ -643,7 +662,7 @@ def create_article(article_dto: ArticleDTO, cur_user: User) -> Article:
         "content": content,
         "category": category,
         "category_name": category_record.name,
-        "tags": tags,
+        "topics": topics,
         "rating_sk": compute_rating_sk(0, now),
         "status": status,
         "created_at": now,
@@ -664,6 +683,7 @@ def create_article(article_dto: ArticleDTO, cur_user: User) -> Article:
     if cur_user.username:
         article_item["user_slug"] = cur_user.username
     add_dynamodb_put_transact(transacts, (f"POST#{article_id}", "META"), article_item, new_pk_only=True)
+    stored_article = transacts[-1]["Put"]["Item"]
 
     add_activity_counter(transacts, cur_user.id, "article.created", now)
     add_dynamodb_user_update_transact(transacts, cur_user, deltas={
@@ -679,7 +699,7 @@ def create_article(article_dto: ArticleDTO, cur_user: User) -> Article:
             raise SlugDuplicationError(field="title")
         raise
 
-    return article_from_dynamodb(article_item)
+    return article_from_dynamodb(stored_article)
 
 
 def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_user: User, req) -> None:
@@ -703,8 +723,8 @@ def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_u
     if "content" in changes:
         changes["content"] = sanitize_forbidden_html(changes["content"])
     validate_article_content_links(changes.get("content", article.content))
-    if "tags" in changes:
-        changes["tags"] = sanitize_tags(changes["tags"])
+    if "topics" in changes:
+        changes["topics"] = sanitize_topics(changes["topics"])
     old_status = article.status
     published_already = old_status == ArticleStatus.PUBLISHED
     now = utc_now()
@@ -743,19 +763,19 @@ def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_u
     if published_already and category_changed:
         changes["status"] = ArticleStatus.UNPUBLISHED
 
-    old_tags = list(article.tags)
-    tags_changed = False
-    if "tags" in changes:
-        changes["tags"] = sanitize_tags(changes["tags"])
-        tags_changed = sorted(changes["tags"]) != sorted(old_tags)
-        if published_already and tags_changed:
+    old_topics = list(article.topics)
+    topics_changed = False
+    if "topics" in changes:
+        changes["topics"] = sanitize_topics(changes["topics"])
+        topics_changed = sorted(changes["topics"]) != sorted(old_topics)
+        if published_already and topics_changed:
             changes["status"] = ArticleStatus.UNPUBLISHED
 
     if published_already and changes.get("status") == ArticleStatus.UNPUBLISHED:
-        add_decrease_tags_rating_transact(transacts, old_tags, now)
-        add_delete_tag_combos_transact(transacts, article)
-    elif tags_changed:
-        add_delete_tag_combos_transact(transacts, article)
+        add_decrease_topics_rating_transact(transacts, old_topics, now)
+        add_delete_topic_combos_transact(transacts, article)
+    elif topics_changed:
+        add_delete_topic_combos_transact(transacts, article)
 
     article_owner = get_user(article.owner_id)
     if article.user_name != article_owner.name:
@@ -1168,12 +1188,12 @@ def update_article_status(article: Article, update_article_status_dto: UpdateArt
         if article_owner:
             changes["user_slug"] = article_owner.username
 
-        add_increase_tags_rating_transact(transacts, article.tags, now)
-        add_put_tag_combos_transact(transacts, article)
+        add_increase_topics_rating_transact(transacts, article.topics, now)
+        add_put_topic_combos_transact(transacts, article)
         add_update_category_published_count_transact(transacts, article.category, 1, now)
     elif crossed_published_boundary:
-        add_decrease_tags_rating_transact(transacts, article.tags, now)
-        add_delete_tag_combos_transact(transacts, article)
+        add_decrease_topics_rating_transact(transacts, article.topics, now)
+        add_delete_topic_combos_transact(transacts, article)
         add_update_category_published_count_transact(transacts, article.category, -1, now)
 
     changes["post_status_pk"] = f"POST#{status}"
@@ -1521,10 +1541,10 @@ def handle_article_published_event(event: ArticlePublishedEvent) -> None:
     from itertools import combinations
 
     article = event.article
-    matching_subscription_tags = {}
+    matching_subscription_topics = {}
 
-    for size in range(1, len(article.tags) + 1):
-        for combo in combinations(sorted(article.tags), size):
+    for size in range(1, len(article.topics) + 1):
+        for combo in combinations(sorted(article.topics), size):
             subscription_key = "ARTICLE_TAG_SUBSCRIBERS#" + "#".join(combo)
             exclusive_start_key = None
             while True:
@@ -1533,40 +1553,40 @@ def handle_article_published_event(event: ArticlePublishedEvent) -> None:
                     exclusive_start_key=exclusive_start_key,
                 )
                 for item in response.get("Items", []):
-                    matching_subscription_tags.setdefault(item["user_id"], set()).add(combo)
+                    matching_subscription_topics.setdefault(item["user_id"], set()).add(combo)
                 exclusive_start_key = response.get("LastEvaluatedKey")
                 if not exclusive_start_key:
                     break
 
-    if not matching_subscription_tags:
+    if not matching_subscription_topics:
         return
 
     base_url = get_web_base_url().rstrip('/')
     article_url = f"{base_url}/articles/{article.id}"
     subject = f"New article matching your interests: {article.title}"
 
-    for user_id, subscriptions in matching_subscription_tags.items():
+    for user_id, subscriptions in matching_subscription_topics.items():
 
         if user_id == article.user_id:
             continue
         user = find_user(user_id)
-        if not user or user.status != UserStatus.ACTIVE or not user.notify_tag_articles:
+        if not user or user.status != UserStatus.ACTIVE or not user.notify_topic_articles:
             continue
 
-        tag_links = [
+        topic_links = [
             {
-                "name": " + ".join(subscription_tags),
-                "url": f"{base_url}/articles?{urlencode([('type', 'latest'), ('status', 'published')] + [('tags', tag) for tag in subscription_tags])}",
+                "name": " + ".join(subscription_topics),
+                "url": f"{base_url}/articles?{urlencode([('type', 'latest'), ('status', 'published')] + [('topics', topic) for topic in subscription_topics])}",
             }
-            for subscription_tags in sorted(subscriptions)
+            for subscription_topics in sorted(subscriptions)
         ]
-        subscribed_tags_text = ", ".join(link["name"] for link in tag_links)
+        subscribed_topics_text = ", ".join(link["name"] for link in topic_links)
         text_body = (
                 f"Hello {user.name or 'there'},\n\n"
                 "A new article matching your interests was published:\n\n"
                 f"{article.title}\n"
-                f"Subscribed interests: {subscribed_tags_text}\n"
-                + "\n".join(f"{tag['name']}: {tag['url']}" for tag in tag_links)
+                f"Subscribed interests: {subscribed_topics_text}\n"
+                + "\n".join(f"{topic['name']}: {topic['url']}" for topic in topic_links)
                 + f"\n\nRead it here: {article_url}\n\n"
                   f"Best regards,\n{get_config().get('site_name', 'The team')}\n"
         )
@@ -1574,12 +1594,12 @@ def handle_article_published_event(event: ArticlePublishedEvent) -> None:
             "recipient_name": user.name or "there",
             "article_title": article.title,
             "article_url": article_url,
-            "tag_links": tag_links,
+            "topic_links": topic_links,
         })
         try:
             from site_notification_service import create_site_notification
             delivery = create_site_notification(
-                user, 'notify_tag_articles', subject,
+                user, 'notify_topic_articles', subject,
                 f'A new article matching your interests was published: {article.title}', article_url,
                 event_id=f'article-published:{article.id}:{article.published_at or article.updated_at or article.created_at}',
             )

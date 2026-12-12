@@ -1,0 +1,99 @@
+{% from "fragments/directory-filter-fields.html" import directory_filter_fields %}
+<form id="category-filters" class="mb-4" method="get" aria-label="Filter categories"
+      action="{{ url('categories') }}" data-url="{{ url('categories-fragment', absolute=True) }}">
+    {% if category_sort == "popular" %}
+        <input type="hidden" name="type" value="popular">
+    {% endif %}
+    <div class="filter-toolbar d-flex flex-wrap align-items-center gap-2 gap-md-3">
+        {{ directory_filter_fields("category", "categories", "Categories", category_prefix) }}
+        <div id="category-sort"{% if category_prefix %} class="d-none"{% endif %}>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <small class="text-secondary bi bi-sort-down d-none d-sm-inline"> Show:</small>
+                <div class="btn-group btn-group-sm" role="group" aria-label="Sort categories">
+                    {% for sort, label, icon, active_class in [
+                        ("alphabetical", "Alphabetical", "sort-alpha-down", "btn-secondary"),
+                        ("popular", "Popular first", "star", "btn-primary")
+                    ] %}
+                        <a href="{{ url('categories', type=sort if sort == 'popular' else none) }}"
+                           class="btn {{ active_class ~ ' active' if category_sort == sort else 'btn-light' }}"
+                           {% if category_sort == sort %}aria-current="true"{% endif %}>
+                            <i class="bi bi-{{ icon }}" aria-hidden="true"></i> {{ label }}
+                        </a>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+    </div>
+</form>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const form = document.getElementById("category-filters")
+  const input = form.elements.prefix
+  const grid = document.getElementById("categories")
+  const empty = document.getElementById("category-empty")
+  const status = document.getElementById("category-search-status")
+  const sort = document.getElementById("category-sort")
+  const spinner = document.getElementById("category-search-loading")
+  const clear = document.getElementById("category-search-clear")
+  let timer, request, version = 0
+
+  function setLoading(active) {
+    spinner.classList.toggle("d-none", !active)
+    clear.classList.toggle("d-none", active || !input.value)
+    if (active) grid.setAttribute("aria-busy", "true")
+    else grid.removeAttribute("aria-busy")
+  }
+
+  async function load(current) {
+    const prefix = input.value.slice(0, 80).trim()
+    const url = new URL(form.dataset.url)
+    const type = form.elements.namedItem("type")?.value
+    if (type) url.searchParams.set("type", type)
+    if (prefix) url.searchParams.set("prefix", prefix)
+    const controller = new AbortController()
+    request = controller
+    const timeout = setTimeout(() => controller.abort(), 15000)
+    try {
+      const response = await fetch(url, {credentials: "include", signal: controller.signal})
+      if (!response.ok) throw new Error("Category search failed")
+      const html = await response.text()
+      if (current !== version) return
+      grid.innerHTML = html
+      sort.classList.toggle("d-none", !!prefix)
+      empty.textContent = prefix ? "No categories match this prefix." : "No categories available yet."
+      empty.classList.toggle("d-none", !!grid.children.length)
+      status.textContent = grid.children.length ? "Categories updated" : empty.textContent
+    } catch (_) {
+      if (current !== version) return
+      status.classList.remove("visually-hidden")
+      status.textContent = "Unable to load categories. Search again to retry."
+    } finally {
+      clearTimeout(timeout)
+      if (current === version) setLoading(false)
+    }
+  }
+
+  function search(delay) {
+    clearTimeout(timer)
+    request?.abort()
+    const current = ++version
+    setLoading(true)
+    status.classList.add("visually-hidden")
+    status.textContent = "Loading categories…"
+    timer = setTimeout(() => load(current), delay)
+  }
+
+  input.addEventListener("input", event => { if (!event.isComposing) search(250) })
+  input.addEventListener("compositionend", () => search(250))
+  clear.classList.toggle("d-none", !input.value)
+  clear.addEventListener("click", () => {
+    input.value = ""
+    input.focus()
+    search(0)
+  })
+  form.addEventListener("submit", event => {
+    event.preventDefault()
+    search(0)
+  })
+})
+</script>

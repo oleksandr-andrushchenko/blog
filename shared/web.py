@@ -14,6 +14,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Match, Route
+from topic_compat import TOPIC_STORAGE_NAMES
 
 
 class TrailingSlashMiddleware(BaseHTTPMiddleware):
@@ -59,7 +60,11 @@ def parse_dto(dto_type, data):
         raise RequestValidationError({"body": "Expected a JSON object"})
     try:
         allowed = {field.name for field in fields(dto_type) if field.init}
-        return dto_type(**{k: v for k, v in data.items() if k in allowed})
+        fields_from_request = {k: v for k, v in data.items() if k in allowed}
+        for canonical, legacy in TOPIC_STORAGE_NAMES.items():
+            if canonical in allowed and canonical not in fields_from_request and legacy in data:
+                fields_from_request[canonical] = data[legacy]
+        return dto_type(**fields_from_request)
     except (TypeError, ValueError) as exc:
         message = str(exc)
         field = message.split(" ", 1)[0] if message else "request"

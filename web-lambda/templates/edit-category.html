@@ -7,7 +7,8 @@
 {% set meta_robots = "noindex, nofollow" %}
 
 {% block breadcrumbs %}
-    {% with breadcrumbs = {"Home": url("index"), "Categories": url("categories"), category.name: articles_url(category=category.slug), "Edit": None} %}
+    {% with breadcrumbs = [("Home", url("index")), ("Categories", url("categories")),
+        (category.name, url("category", slug=category.slug)), ("Edit", None)] %}
         {% include "fragments/breadcrumbs.html" %}
     {% endwith %}
 {% endblock %}
@@ -15,7 +16,8 @@
 {% block content %}
     <h1>{{ title }}</h1>
     <p class="small text-secondary">{{ page_metadata.subtitle }}</p>
-    {% with entry=category, max_name_length=80, update_url=url("update-category", slug=category.slug, absolute=True) %}
+    {% with entry=category, cover_icon="collection", max_name_length=80, update_url=url("update-category", slug=category.slug, absolute=True),
+            view_url=url("category", slug=category.slug) %}
         {% include "fragments/catalog-editor.html" %}
     {% endwith %}
 {% endblock %}

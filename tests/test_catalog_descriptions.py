@@ -12,18 +12,19 @@ ROOT = Path(os.environ.get('PROJECT_ROOT', Path(__file__).resolve().parents[1]))
 for folder in ('shared', 'api-lambda', 'web-lambda', 'scripts'):
     sys.path.insert(0, str(ROOT / folder))
 
-from article_dtos import UpdateTagDTO
+from article_dtos import UpdateTopicDTO
+import shared_utils
 from category_dtos import UpdateCategoryDTO
 from enrich_catalog_descriptions import apply_record, proposal
-from shared_utils import tag_from_dynamodb, category_from_dynamodb, get_dynamodb_table
-from page_metadata import get_articles_page_metadata, get_tags_page_metadata, description_summary
-from query_dtos import ArticleQueryDTO, TagQueryDTO
+from shared_utils import topic_from_dynamodb, category_from_dynamodb, get_dynamodb_table
+from page_metadata import get_articles_page_metadata, get_topics_page_metadata, description_summary
+from query_dtos import ArticleQueryDTO, CategoryQueryDTO, TopicQueryDTO
 
 COPY = {'description': 'Understand data placement and consistency across replicas',
         'meta_description': 'Explore database replication, recovery, and consistency trade-offs.'}
 
 
-@pytest.mark.parametrize('dto', [UpdateTagDTO, UpdateCategoryDTO])
+@pytest.mark.parametrize('dto', [UpdateTopicDTO, UpdateCategoryDTO])
 @pytest.mark.parametrize('field', ['description', 'meta_description'])
 @pytest.mark.parametrize('value', [None, '<script>bad</script>', 'bad\x00text', 'x' * 1001])
 def test_catalog_copy_rejects_invalid_values(dto, field, value):
@@ -31,7 +32,7 @@ def test_catalog_copy_rejects_invalid_values(dto, field, value):
         dto(**{field: value})
 
 
-@pytest.mark.parametrize('dto', [UpdateTagDTO, UpdateCategoryDTO])
+@pytest.mark.parametrize('dto', [UpdateTopicDTO, UpdateCategoryDTO])
 def test_catalog_copy_can_be_cleared_or_omitted(dto):
     assert dto(description='', meta_description='').get_changes() == {'description': '', 'meta_description': ''}
     assert dto().get_changes() == {}
@@ -40,17 +41,57 @@ def test_catalog_copy_can_be_cleared_or_omitted(dto):
 
 
 def test_saved_copy_round_trips_and_old_records_remain_compatible():
-    tag = tag_from_dynamodb({'tag_name_sk': 'replication', 'rating_sk': 1, **COPY})
+    topic = topic_from_dynamodb({'tag_name_sk': 'replication', 'rating_sk': 1, **COPY})
     category = category_from_dynamodb('data', {'name': 'Data', **COPY})
-    assert tag.description == category.description == COPY['description']
-    assert tag.meta_description == category.meta_description == COPY['meta_description']
-    assert tag_from_dynamodb({'tag_name_sk': 'old', 'rating_sk': 1}).meta_description == ''
+    assert topic.description == category.description == COPY['description']
+    assert topic.meta_description == category.meta_description == COPY['meta_description']
+    assert topic_from_dynamodb({'tag_name_sk': 'old', 'rating_sk': 1}).meta_description == ''
     assert category_from_dynamodb('old', {'name': 'Old'}).meta_description == ''
 
 
+def test_category_filters_preserve_prefix_matching_and_sort_by_published_count(monkeypatch):
+    rows = [
+        {"sk": "api-security", "name": "Security", "published_articles_count": 4},
+        {"sk": "api-design", "name": "API Design", "published_articles_count": 1},
+        {"sk": "cloud-systems", "name": "Cloud Systems", "published_articles_count": 8},
+        {"sk": "api-infrastructure", "name": "API Infrastructure", "published_articles_count": 4},
+    ]
+    monkeypatch.setattr(shared_utils, "query_dynamodb_table", lambda **kwargs: {"Items": rows})
+    alphabetical = shared_utils.get_categories(CategoryQueryDTO(prefix=" API "))
+    popular = shared_utils.get_categories(CategoryQueryDTO(type="popular", prefix="API"))
+    assert [category.slug for category in alphabetical] == ["api-design", "api-infrastructure", "api-security"]
+    assert [category.slug for category in popular] == ["api-infrastructure", "api-security", "api-design"]
+
+
+@pytest.mark.parametrize('dto', [UpdateTopicDTO, UpdateCategoryDTO])
+@pytest.mark.parametrize(('field', 'value'), [
+    ('meta_title', 'Title\nSecond line'),
+    ('long_description', '<b>Markup</b>'),
+    ('official_url', 'https://user:pass@example.com'),
+    ('resources', [{'title': 'Unsafe', 'url': 'javascript:alert(1)'}]),
+    ('faq', [{'question': 'Partial', 'answer': ''}]),
+])
+def test_guide_fields_reject_invalid_values(dto, field, value):
+    with pytest.raises(ValueError, match=field):
+        dto(**{field: value})
+
+
+def test_reviewed_guide_compares_authored_values_before_applying():
+    item = {'pk': 'CATEGORY', 'sk': 'data', 'name': 'Data', 'meta_title': 'Original title'}
+    record = proposal('category', item, guides=True, refresh=True)
+    record['changes'] = {'meta_title': 'Updated title', 'faq': [{'question': 'Why?', 'answer': 'For testing.'}]}
+    table = Mock()
+    table.get_item.return_value = {'Item': {**item, 'meta_title': 'Changed while reviewing'}}
+    assert apply_record(table, record, apply=True) == 'changed_since_review'
+    table.update_item.assert_not_called()
+    table.get_item.return_value = {'Item': item}
+    assert apply_record(table, record, apply=True) == 'applied'
+    assert 'meta_title' in table.update_item.call_args.kwargs['ExpressionAttributeNames'].values()
+
+
 def test_collection_uses_visible_description_and_separate_search_summary():
-    tag = tag_from_dynamodb({'tag_name_sk': 'replication', 'rating_sk': 1, **COPY})
-    result = get_articles_page_metadata({'article_query': ArticleQueryDTO(tags=[tag.slug]), 'tag': tag})
+    topic = topic_from_dynamodb({'tag_name_sk': 'replication', 'rating_sk': 1, **COPY})
+    result = get_articles_page_metadata({'article_query': ArticleQueryDTO(topics=[topic.slug]), 'topic': topic})
     assert result['subtitle'] == COPY['description']
     assert result['description'] == COPY['meta_description']
     assert result['heading'] == 'Replication Articles'
@@ -58,22 +99,22 @@ def test_collection_uses_visible_description_and_separate_search_summary():
     result = get_articles_page_metadata({'article_query': ArticleQueryDTO(category='data'), 'category': category})
     assert result['subtitle'] == COPY['description']
     assert result['description'] == COPY['meta_description']
-    intersection = get_articles_page_metadata({'article_query': ArticleQueryDTO(category='data', tags=['replication']),
-                                              'category': category, 'tag': tag})
+    intersection = get_articles_page_metadata({'article_query': ArticleQueryDTO(category='data', topics=['replication']),
+                                              'category': category, 'topic': topic})
     assert intersection['description'] != COPY['meta_description']
     assert 'Replication' in intersection['description'] and 'Data' in intersection['description']
 
 
 def test_recent_topic_copy_and_complete_sentence_summary():
-    result = get_tags_page_metadata(TagQueryDTO())
-    assert result['heading'] == 'Recently Added Topics'
+    result = get_topics_page_metadata(TopicQueryDTO())
+    assert result['heading'] == 'Topics'
     assert result['subtitle'] != result['heading']
     sentence = 'An explanation ' + 'with context ' * 25 + 'and its conclusion.'
     assert description_summary(sentence, 'Extra detail.') == sentence
     assert description_summary('<p>First.</p><p>Second.</p>') == 'First. Second.'
 
 
-@pytest.mark.parametrize('kind', ['category', 'tag'])
+@pytest.mark.parametrize('kind', ['category', 'topic'])
 def test_backfill_dry_run_apply_resume_and_concurrency_against_isolated_dynamodb(kind):
     table = get_dynamodb_table()
     key = {'pk': 'CATEGORY', 'sk': 'catalog-copy-test'} if kind == 'category' else {'pk': 'POST_TAG#catalog-copy-test', 'sk': 'META'}
@@ -163,16 +204,16 @@ def test_search_title_counts_use_known_totals_only(count, expected):
 
 def test_catalog_counts_never_leak_to_intersections_or_private_status():
     category = category_from_dynamodb('data', {'name': 'Data', 'published_articles_count': 200, **COPY})
-    tag = tag_from_dynamodb({'tag_name_sk': 'replication', 'rating_sk': 1, 'posts_count': 100, **COPY})
+    topic = topic_from_dynamodb({'tag_name_sk': 'replication', 'rating_sk': 1, 'posts_count': 100, **COPY})
     for query, expected in [(ArticleQueryDTO(category='data'), '200+ '),
-                            (ArticleQueryDTO(tags=['replication']), '100+ '),
-                            (ArticleQueryDTO(category='data', tags=['replication']), ''),
+                            (ArticleQueryDTO(topics=['replication']), '100+ '),
+                            (ArticleQueryDTO(category='data', topics=['replication']), ''),
                             (ArticleQueryDTO(category='data', status='unpublished'), '')]:
         result = get_articles_page_metadata({'article_query': query, 'category': category if query.category else None,
-                                             'tag': tag if query.tags else None})
+                                             'topic': topic if query.topics else None})
         assert result['title'].startswith(expected or result['heading'])
         assert not result['heading'][0].isdigit()
-        if query.category and query.tags:
+        if query.category and query.topics:
             assert result['description'] != COPY['meta_description']
         else:
             assert result['description'] == COPY['meta_description']
@@ -181,7 +222,7 @@ def test_catalog_counts_never_leak_to_intersections_or_private_status():
 def test_topic_search_and_profile_search_titles():
     from page_metadata import page_metadata_for
     from types import SimpleNamespace
-    search = get_tags_page_metadata(TagQueryDTO(prefix='api'))
+    search = get_topics_page_metadata(TopicQueryDTO(prefix='api'))
     assert search['heading'] == 'Search Topics'
     assert search['title'].startswith('Search System Design Topics')
     user = SimpleNamespace(name='A Writer', username='writer', published_articles_count=200, headline='Engineer', about='')

@@ -1,11 +1,12 @@
 from dataclasses import dataclass
 
-from basic_dtos import BaseDTO, UNSET
+from basic_dtos import UNSET
+from catalog_content import UpdateCatalogGuideDTO
 from validation import validate_catalog_text, validate_catalog_description
 
 
 @dataclass(slots=True)
-class UpdateCategoryDTO(BaseDTO):
+class UpdateCategoryDTO(UpdateCatalogGuideDTO):
     name: str | object = UNSET
     slug: str | object = UNSET
     description: str | object = UNSET
@@ -14,6 +15,7 @@ class UpdateCategoryDTO(BaseDTO):
     image_filename: str | None | object = UNSET
 
     def __post_init__(self):
+        self.validate_guide()
         if self.name is not UNSET:
             if self.name is None:
                 raise ValueError("name must contain between 2 and 80 characters")

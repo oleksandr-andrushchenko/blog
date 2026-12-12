@@ -11,10 +11,14 @@
 {% set meta_canonical_url = article_canonical_url %}
 {% set og_url = meta_canonical_url %}
 {% set og_img_filename = article.image_filename %}
+{% if not article.image_filename and category and category.image_filename %}
+    {% set og_img_filename = category.image_filename %}
+    {% set og_img_alt = "Category cover for " ~ category.name %}
+{% endif %}
 {% set article_og_author = author_canonical_url %}
 {% set article_og_published_time = article.published_at | iso_utc if article.published_at else None %}
 {% set article_og_modified_time = article.updated_at | iso_utc if article.updated_at and article.published_at and article.updated_at >= article.published_at else None %}
-{% set article_og_tags = article.tags %}
+{% set article_og_topics = article.topics %}
 {% block meta_schema %}
     {% set article_body = html_to_text(article.content) %}
     {% set article_image_url = static_url(article.image_filename, absolute=True) if article.image_filename else None %}
@@ -134,8 +138,9 @@
                 {{ render_article_content(article.content) | safe }}
             </article>
 
-            <section class="article-comments mb-4">
-                <h3 class="h5 mb-2 ">Comments ({{ article.comments_count }})</h3>
+            <section class="article-comments mb-4" aria-labelledby="article-comments-heading">
+                <h2 id="article-comments-heading" class="h5 mb-0">Comments{% if article.comments_count %} &mdash; {{ '{:,}'.format(article.comments_count) }}{% endif %}</h2>
+                <p class="small text-secondary mb-3">Ask a question, share your experience, or discuss the article</p>
 
                 <div class="d-flex flex-column gap-4">
                     {% if not banned_session %}
@@ -171,37 +176,39 @@
 
         <div class="{{ {"def": 12, "lg": 4} | col_classes }}">
             <aside class="sticky-lg-top" style="top:1rem">
+                {% if not banned_session %}
+                    {% include "fragments/article-sharing.html" %}
+                {% endif %}
+
                 <section class="mb-4">
-                    <h2 class="h5 mb-2 ">
-                        Author
-                    </h2>
+                    <h2 class="h5 mb-0">Author</h2>
+                    <p class="small text-secondary mb-3">Visit the author's profile for their background and other work</p>
                     {% with user=author, h_tag_size=3 %}
                         {% include "fragments/user.html" %}
                     {% endwith %}
+                    {% with integration_links=creator_integration_links(author, "articles_pages") %}
+                        {% include "fragments/creator-integrations.html" %}
+                    {% endwith %}
                 </section>
 
-                {% with integration_links=creator_integration_links(author, "articles_pages") %}{% include "fragments/creator-integrations.html" %}{% endwith %}
-                {% with user=author %}
-                    {% with support_article=true %}{% include "fragments/creator-support-links.html" %}{% endwith %}
+                {% with user=author, support_article=true %}
+                    {% include "fragments/creator-support-links.html" %}
                 {% endwith %}
 
-                {% if cur_user and cur_user.id == article.owner_id %}
-                    <div class="mb-4">
-                        {% if not banned_session %}
-                {% include "fragments/article-sharing.html" %}
-            {% endif %}
-                    </div>
-                {% endif %}
+                {% include "fragments/follow-site.html" %}
             </aside>
         </div>
     </div>
 
     {% if author_articles %}
         <section class="mb-4" id="author-article-section">
-            <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2">
-                <h2 class="h5">More articles from this author</h2>
-                <a href="{{ user_url(author) }}#my-articles" class="small">View all</a>
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-0">
+                <h2 class="h5 mb-0">More articles from this author</h2>
+                <a href="{{ user_url(author) }}#my-articles" class="btn btn-light btn-sm">
+                    <i class="bi bi-grid" aria-hidden="true"></i> View all
+                </a>
             </div>
+            <p class="small text-secondary mb-3">Visit {{ author.name }}’s profile for the full article archive</p>
             <div id="author-articles" class="{{ {"def": 1, "sm": 2, "lg": 3, "xl": 4} | row_classes }} g-2"
                  data-masonry-options='{"percentPosition": true}'>
                 {% with articles=author_articles %}{% include "fragments/articles.html" %}{% endwith %}
@@ -211,9 +218,8 @@
 
     {% if related_articles %}
         <section class="mb-4">
-            <h2 class="h5 mb-2 ">
-                Related articles
-            </h2>
+            <h2 class="h5 mb-0">Related articles</h2>
+            <p class="small text-secondary mb-3">Explore articles that share a topic with this one</p>
             <div id="related-articles" class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3 mb-2"
                  data-masonry-options='{"percentPosition": true }'>
                 {% with articles=related_articles,

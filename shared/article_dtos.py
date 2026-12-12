@@ -5,6 +5,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from basic_dtos import BaseDTO, UNSET
+from catalog_content import UpdateCatalogGuideDTO
 from support_links import validate_support_providers
 from query_dtos import ArticleStatus
 from validation import (normalize_slug, validate_catalog_text, validate_category_slug,
@@ -50,12 +51,12 @@ def _validate_generation(value):
     return result
 
 
-def _validate_tags(values):
+def _validate_topics(values):
     result = list(dict.fromkeys(normalize_slug(validate_catalog_text(value)) for value in (values or [])))
     if not 1 <= len(result) <= 3:
-        raise ValueError("tags must contain between 1 and 3 items")
+        raise ValueError("topics must contain between 1 and 3 items")
     if any(not 2 <= len(value) <= 40 for value in result):
-        raise ValueError("each tag must contain between 2 and 40 characters")
+        raise ValueError("each topic must contain between 2 and 40 characters")
     return result
 
 
@@ -90,7 +91,7 @@ def _validate_comment_text(value):
 class ArticleDTO(BaseDTO):
     title: str
     content: str
-    tags: list[str]
+    topics: list[str]
     category: str
     support_wallets: list[str] | None = None
     support_providers: list[str] | None = None
@@ -106,7 +107,7 @@ class ArticleDTO(BaseDTO):
             self.support_providers = validate_support_providers(self.support_providers)
         _validate_title(self.title)
         _validate_content(self.content)
-        self.tags = _validate_tags(self.tags)
+        self.topics = _validate_topics(self.topics)
         self.category = _validate_category(self.category)
 
 
@@ -114,7 +115,7 @@ class ArticleDTO(BaseDTO):
 class UpdateArticleDTO(BaseDTO):
     title: str | None | object = UNSET
     content: str | None | object = UNSET
-    tags: list[str] | None | object = UNSET
+    topics: list[str] | None | object = UNSET
     category: str | None | object = UNSET
     support_wallets: list[str] | None | object = UNSET
     support_providers: list[str] | None | object = UNSET
@@ -138,8 +139,8 @@ class UpdateArticleDTO(BaseDTO):
             if self.content is None:
                 raise ValueError("content must contain between 5000 and 100,000 characters")
             _validate_content(self.content)
-        if self.tags is not UNSET:
-            self.tags = _validate_tags(self.tags)
+        if self.topics is not UNSET:
+            self.topics = _validate_topics(self.topics)
         if self.category is not UNSET:
             if self.category is None:
                 raise ValueError("category is required")
@@ -147,7 +148,7 @@ class UpdateArticleDTO(BaseDTO):
 
 
 @dataclass(slots=True)
-class UpdateTagDTO(BaseDTO):
+class UpdateTopicDTO(UpdateCatalogGuideDTO):
     description: str | object = UNSET
     meta_description: str | object = UNSET
     name: str | object = UNSET
@@ -156,6 +157,7 @@ class UpdateTagDTO(BaseDTO):
     image_filename: str | None | object = UNSET
 
     def __post_init__(self):
+        self.validate_guide()
         if self.name is not UNSET:
             if self.name is None:
                 raise ValueError("name must contain between 2 and 40 characters")
@@ -163,7 +165,7 @@ class UpdateTagDTO(BaseDTO):
             if not 2 <= len(self.name) <= 40:
                 raise ValueError("name must contain between 2 and 40 characters")
         if self.slug is not UNSET:
-            raise ValueError("tag slug is immutable")
+            raise ValueError("topic slug is immutable")
         for field_name in ('description', 'meta_description'):
             value = getattr(self, field_name)
             if value is not UNSET:

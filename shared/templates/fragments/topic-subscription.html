@@ -1,11 +1,11 @@
-{% if tags %}
+{% if topics %}
     <div class="col">
-        <section class="card shadow-sm text-bg-warning tag-subscription-block"
-                 data-tag-subscription-id="{{ tag_subscription.id if tag_subscription else '' }}">
+        <section class="card shadow-sm text-bg-warning topic-subscription-block"
+                 data-topic-subscription-id="{{ topic_subscription.id if topic_subscription else '' }}">
 
-            {% if tag and tag.image_filename %}
-                {% with filename=tag.image_filename,
-                        alt=title,
+            {% if topic and topic.image_filename %}
+                {% with filename=topic.image_filename,
+                        alt=title | default(topic.name),
                         img_class="card-img-top img-fluid",
                         img_sizes={"1200px": "760px", "992px": "480px", "default": "100vw"} %}
                     {% include "fragments/image.html" %}
@@ -15,7 +15,7 @@
             <div class="card-body">
                 <h2 class="h4 card-title">
                     <i class="bi bi-bell"></i>
-                    Interested in {{ tags | join(' and ') }} articles?
+                    Interested in {{ subscription_name | default(topic.name if topic else topics | join(' and ')) }} articles?
                 </h2>
 
                 <p class="card-text">
@@ -23,21 +23,21 @@
                 </p>
 
                 {% if cur_user %}
-                    {% if tag_subscription %}
-                        <button class="btn btn-dark btn-tag-subscription" type="button"
-                                data-tag-subscription-id="{{ tag_subscription.id }}">
+                    {% if topic_subscription %}
+                        <button class="btn btn-dark btn-topic-subscription" type="button"
+                                data-topic-subscription-id="{{ topic_subscription.id }}">
                             <i class="bi bi-bell"></i>
                             Subscribed
                         </button>
                     {% else %}
-                        <button class="btn btn-dark btn-tag-subscription" type="button"
-                                data-tags='{{ tags | tojson }}'>
+                        <button class="btn btn-dark btn-topic-subscription" type="button"
+                                data-topics='{{ topics | tojson }}'>
                             <i class="bi bi-bell"></i>
                             Subscribe
                         </button>
                     {% endif %}
                 {% else %}
-                    <a class="btn btn-dark" data-auth-action="subscribe" data-auth-tags='{{ tags | tojson }}'
+                    <a class="btn btn-dark" data-auth-action="subscribe" data-auth-topics='{{ topics | tojson }}'
                        href="{{ url('login', redirect_url=request.url.path ~ ("?" ~ request.url.query if request.url.query else "")) }}"
                        rel="nofollow">
                         <i class="bi bi-box-arrow-in-right"></i>

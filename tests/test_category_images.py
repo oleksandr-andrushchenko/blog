@@ -24,11 +24,11 @@ def assignments(tmp_path, monkeypatch):
     (tmp_path / filename).write_bytes((project_root / "static" / filename).read_bytes())
     path = tmp_path / "assignments.json"
     path.write_text(json.dumps({"other": filename}))
-    category = SimpleNamespace(image_filename=None)
+    category = SimpleNamespace(slug="other", image_filename=None)
     monkeypatch.setattr(command, "STATIC_ROOT", tmp_path)
     monkeypatch.setattr(command, "is_prod", lambda: False)
     monkeypatch.setattr(command, "get_static_files_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(command, "get_user", Mock(return_value=object()))
+    monkeypatch.setattr(command, "get_user", Mock(return_value=SimpleNamespace(id="owner", status="active")))
     monkeypatch.setattr(command, "verify_authorization", Mock())
     monkeypatch.setattr(command, "get_category", Mock(return_value=category))
     return path, category, filename
@@ -103,3 +103,50 @@ def test_public_image_upload_is_idempotent_and_refuses_different_bytes(monkeypat
     client.get_object.side_effect = ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
     command.ensure_public_image(image)
     save.assert_called_once_with(image, filename=image.filename)
+
+
+def test_reviewed_plan_resumes_after_upload_and_preserves_old_cover(assignments, monkeypatch):
+    path, category, _ = assignments
+    category.image_filename = "previous.webp"
+    old_cover = path.parent / category.image_filename
+    old_cover.write_bytes(b"old image")
+    monkeypatch.setattr(command, "find_category", Mock(return_value=category))
+    plan_path = path.parent / "plan.json"
+
+    def save_reference(current, dto, user, *, preserve_previous_image, expected_image):
+        assert current.image_filename == expected_image == "previous.webp"
+        assert preserve_previous_image
+        current.image_filename = dto.image_filename
+
+    update = Mock(side_effect=RuntimeError("interrupted"))
+    monkeypatch.setattr(command, "update_category", update)
+    assert command.write_plan(path, plan_path, "owner") == 0
+    review = json.loads(plan_path.read_text())["items"][0]
+    target = path.parent / review["filename"]
+    assert not target.exists()
+    assert command.run_plan(plan_path, "owner") == 0
+    update.assert_not_called()
+    assert not target.exists()
+
+    assert command.run_plan(plan_path, "owner", apply=True) == 1
+    assert target.is_file() and category.image_filename == "previous.webp"
+    update.side_effect = save_reference
+    assert command.run_plan(plan_path, "owner", apply=True) == 0
+    assert command.run_plan(plan_path, "owner", apply=True) == 0
+    assert update.call_count == 2
+    assert category.image_filename == review["filename"]
+    assert old_cover.read_bytes() == b"old image"
+
+
+def test_reviewed_plan_rejects_a_cover_changed_since_review(assignments, monkeypatch):
+    path, category, _ = assignments
+    monkeypatch.setattr(command, "find_category", Mock(return_value=category))
+    plan = path.parent / "plan.json"
+    assert command.write_plan(path, plan, "owner") == 0
+    category.image_filename = "replacement.webp"
+    upload, update = Mock(), Mock()
+    monkeypatch.setattr(command, "ensure_reviewed_image", upload)
+    monkeypatch.setattr(command, "update_category", update)
+    assert command.run_plan(plan, "owner", apply=True) == 1
+    upload.assert_not_called()
+    update.assert_not_called()

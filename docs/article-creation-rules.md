@@ -116,7 +116,7 @@ Do not interpret source-prompt instructions such as “output only HTML” as co
   nonrepetitive guidance. Mistakes explain impact and a concrete correction; checklist items start with a bold action.
   End with a short Conclusion and a practical Key Takeaway. An optional `h3#more-articles` (More Articles to Read)
   belongs only when genuinely useful further reading remains; verified unused links alone do not justify it.
-  Keep title, one existing category, and exactly three focused tags outside the body.
+  Keep title, one existing category, and exactly three focused topics outside the body.
 - Before saving, verify heading/ToC correspondence, nesting, unique verified links, supported HTML, escaped code,
   image availability, relevant metadata, and the originality/search-overlap checks below.
   Revise through the existing article service, preserve its owner and draft
@@ -172,13 +172,13 @@ maintenance, authorization, and publishing rules remain in `AGENTS.md`; see also
 - Creation uses `ArticleDTO` and `create_article`; the API exposes `POST /articles`. Edits use `UpdateArticleDTO`
   and `update_article`, exposed through `PATCH /articles/{id}`. See `shared/article_dtos.py` and
   `api-lambda/api_utils.py` from the repository root for the current validation and service behavior.
-- Required creation fields are `title`, `content`, `category`, and `tags`. Keep metadata outside the HTML.
-  The DTO currently accepts content of 5,000–100,000 characters and one to three normalized tags; editorial rules
-  require exactly three focused tags. Validate through the DTO rather than bypassing its constraints.
+- Required creation fields are `title`, `content`, `category`, and `topics`. Keep metadata outside the HTML.
+  The DTO currently accepts content of 5,000–100,000 characters and one to three normalized topics; editorial rules
+  require exactly three focused topics. Validate through the DTO rather than bypassing its constraints.
 - Article creation verifies the author's permission and account status, validates the category and article links,
   sanitizes HTML, derives preview and cover metadata, and writes the article with its activity and counters.
   New articles are unpublished. Preserve these application invariants.
-- New slugs normalize Unicode and repeated separators and must contain letters or digits. Preserve legacy tag and
+- New slugs normalize Unicode and repeated separators and must contain letters or digits. Preserve legacy topic and
   subscription keys during lookups; do not apply new slug normalization to existing keys implicitly.
 - Before revising an existing article, read and back up its current content. Preserve its owner and draft status,
   guard against overwriting concurrent edits, and compare readback with sanitized expected HTML after saving.
@@ -241,7 +241,7 @@ Article creation (`POST /articles`) and edits (`PATCH /articles/{id}`) accept tw
 }
 ```
 
-This example illustrates the metadata fields; creating an article also requires its title, content, category, and tags.
+This example illustrates the metadata fields; creating an article also requires its title, content, category, and topics.
 These are author-supplied provenance claims, not automatically verified provider data.
 
 `source.url` is required when supplying `source`. It must be a full HTTP(S) URL, at most 2,048 characters,
@@ -1927,9 +1927,9 @@ or plain-text placeholders.
 
 ---
 
-#### 23. Categories and Tags
+#### 23. Categories and Topics
 
-When a category or tags are requested, follow these rules.
+When a category or topics are requested, follow these rules.
 
 ##### Category
 
@@ -1945,9 +1945,9 @@ Select the most relevant category based on the article's primary subject rather 
 
 If the API cannot be reached, do not present an unverified category as confirmed.
 
-##### Tags
+##### Topics
 
-Provide exactly three tags.
+Provide exactly three topics.
 
 Choose them using this priority:
 
@@ -1962,11 +1962,11 @@ Examples:
 - Kafka Consumer Groups, Apache Kafka, Consumer Scaling.
 - Transactional Outbox, Reliable Messaging, Event-Driven Architecture.
 
-Avoid overly broad tags such as "System Design" when more specific tags are available.
+Avoid overly broad topics such as "System Design" when more specific topics are available.
 
-When only tags are requested, return the three tags without explanation.
+When only topics are requested, return the three topics without explanation.
 
-When an article and its metadata are requested together, keep category and tags outside the copy-ready HTML block so
+When an article and its metadata are requested together, keep category and topics outside the copy-ready HTML block so
 metadata is not accidentally inserted into the article body.
 
 ---

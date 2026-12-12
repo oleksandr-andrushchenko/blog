@@ -1,43 +1,50 @@
+<ul class="nav nav-tabs" id="user-profile-tabs" role="tablist" aria-label="Profile sections">
+    <li class="nav-item" role="presentation">
+        <button class="nav-link active" id="personal-info-tab" data-bs-toggle="tab"
+                data-bs-target="#personal-info" type="button" role="tab" aria-controls="personal-info"
+                aria-selected="true">
+            <i class="bi bi-person me-1" aria-hidden="true"></i>Personal info
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" id="links-tab" data-bs-toggle="tab"
+                data-bs-target="#links" type="button" role="tab" aria-controls="links"
+                aria-selected="false" tabindex="-1">
+            <i class="bi bi-link-45deg me-1" aria-hidden="true"></i>Links
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" id="earn-tab" data-bs-toggle="tab"
+                data-bs-target="#earn" type="button" role="tab" aria-controls="earn"
+                aria-selected="false" tabindex="-1">
+            <i class="bi bi-currency-dollar me-1" aria-hidden="true"></i>Earn
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" id="notifications-tab" data-bs-toggle="tab"
+                data-bs-target="#notifications" type="button" role="tab" aria-controls="notifications"
+                aria-selected="false" tabindex="-1">
+            <i class="bi bi-bell me-1" aria-hidden="true"></i>Notifications
+        </button>
+    </li>
+    {% if user and cur_user and user.id == cur_user.id %}
+        <li class="nav-item d-none" id="integrations-tab-item" role="presentation">
+            <button class="nav-link" id="integrations-tab" data-bs-toggle="tab"
+                    data-bs-target="#integrations" type="button" role="tab" aria-controls="integrations"
+                    aria-selected="false" tabindex="-1">
+                <i class="bi bi-plug me-1" aria-hidden="true"></i>Integrations
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link text-danger" id="delete-account-tab" data-bs-toggle="tab"
+                    data-bs-target="#delete-account" type="button" role="tab" aria-controls="delete-account"
+                    aria-selected="false" tabindex="-1">
+                <i class="bi bi-trash3 me-1" aria-hidden="true"></i>Delete account
+            </button>
+        </li>
+    {% endif %}
+</ul>
 <form class="d-flex flex-column gap-2" id="user-form" novalidate>
-    <ul class="nav nav-tabs" id="user-profile-tabs" role="tablist" aria-label="Profile sections">
-        <li class="nav-item" role="presentation">
-            <button class="nav-link active" id="personal-info-tab" data-bs-toggle="tab"
-                    data-bs-target="#personal-info" type="button" role="tab" aria-controls="personal-info"
-                    aria-selected="true">
-                <i class="bi bi-person me-1" aria-hidden="true"></i>Personal info
-            </button>
-        </li>
-        <li class="nav-item" role="presentation">
-            <button class="nav-link" id="links-tab" data-bs-toggle="tab"
-                    data-bs-target="#links" type="button" role="tab" aria-controls="links"
-                    aria-selected="false" tabindex="-1">
-                <i class="bi bi-link-45deg me-1" aria-hidden="true"></i>Links
-            </button>
-        </li>
-        <li class="nav-item" role="presentation">
-            <button class="nav-link" id="earn-tab" data-bs-toggle="tab"
-                    data-bs-target="#earn" type="button" role="tab" aria-controls="earn"
-                    aria-selected="false" tabindex="-1">
-                <i class="bi bi-currency-dollar me-1" aria-hidden="true"></i>Earn
-            </button>
-        </li>
-        <li class="nav-item" role="presentation">
-            <button class="nav-link" id="notifications-tab" data-bs-toggle="tab"
-                    data-bs-target="#notifications" type="button" role="tab" aria-controls="notifications"
-                    aria-selected="false" tabindex="-1">
-                <i class="bi bi-bell me-1" aria-hidden="true"></i>Notifications
-            </button>
-        </li>
-        {% if user and cur_user and user.id == cur_user.id %}
-            <li class="nav-item d-none" id="integrations-tab-item" role="presentation">
-                <button class="nav-link" id="integrations-tab" data-bs-toggle="tab"
-                        data-bs-target="#integrations" type="button" role="tab" aria-controls="integrations"
-                        aria-selected="false" tabindex="-1">
-                    <i class="bi bi-plug me-1" aria-hidden="true"></i>Integrations
-                </button>
-            </li>
-        {% endif %}
-    </ul>
     <div class="tab-content" id="user-profile-sections">
         <div class="tab-pane active py-3" id="personal-info" role="tabpanel"
              aria-labelledby="personal-info-tab" tabindex="0">
@@ -181,7 +188,7 @@
                 ('notify_article_status', 'Status changes to my articles'),
                 ('notify_user_impressions', 'New follows and blocks on my profile'),
                 ('notify_article_impressions', 'New likes and dislikes on my articles'),
-                ('notify_tag_articles', 'New articles matching my interests'),
+                ('notify_topic_articles', 'New articles matching my interests'),
                 ('notify_article_comments', 'New comments on my articles'),
                 ('notify_comment_impressions', 'New reactions to my comments'),
                 ('notify_article_shares', 'Shares and social-share clicks on my articles'),
@@ -211,6 +218,13 @@
         <p class="form-text mb-0">Profile changes are saved together. Integration connections are saved separately.</p>
     </div>
 </form>
+{% if user and cur_user and user.id == cur_user.id %}
+    <div class="tab-content">
+        <div class="tab-pane py-3" id="delete-account" role="tabpanel" aria-labelledby="delete-account-tab" tabindex="0">
+            {% include "fragments/delete-account.html" %}
+        </div>
+    </div>
+{% endif %}
 
 <script>
   document.addEventListener("DOMContentLoaded", () => {
@@ -218,10 +232,12 @@
     const tabs = document.getElementById("user-profile-tabs")
     const tabButtons = Array.from(tabs.querySelectorAll('[data-bs-toggle="tab"]'))
     const selectTabFromHash = () => {
-      const tab = tabButtons.find(button => button.dataset.bsTarget === window.location.hash)
+      const target = window.location.hash === "#delete-account-heading" ? "#delete-account" : window.location.hash
+      const tab = tabButtons.find(button => button.dataset.bsTarget === target)
       if (tab && !tab.closest("li").classList.contains("d-none")) bootstrap.Tab.getOrCreateInstance(tab).show()
     }
     tabs.addEventListener("shown.bs.tab", event => {
+      form.classList.toggle("d-none", event.target.dataset.bsTarget === "#delete-account")
       const currentUrl = new URL(window.location.href)
       currentUrl.hash = event.target.dataset.bsTarget
       history.replaceState(history.state, "", currentUrl)
@@ -304,19 +320,37 @@
 
     const cryptoContainer = document.getElementById('crypto-links')
     const cryptoRows = () => [...cryptoContainer.querySelectorAll('[data-crypto-link]')]
-    cryptoRows().forEach(initializeWalletRow)
-    document.getElementById('add-crypto-link').addEventListener('click', () => {
-      const row = document.getElementById('crypto-link-template').content.firstElementChild.cloneNode(true)
+    const addCrypto = document.getElementById('add-crypto-link')
+    const hasLinkDetails = row => !row.hasAttribute('data-draft') ||
+      [...row.querySelectorAll('[data-link-field]:not(:disabled)')].some(input => input.value.trim()) ||
+      Boolean(row.querySelector('[data-wallet-currency]:checked'))
+
+    function appendLinkRow(container, templateId) {
+      const row = document.getElementById(templateId).content.firstElementChild.cloneNode(true)
       const id = crypto.randomUUID()
       row.dataset.linkId = id
+      row.setAttribute('data-draft', '')
       row.querySelectorAll('[id], [for], [name], [aria-labelledby]').forEach(element => {
-        if (element.id) element.id = element.id.replaceAll('new-link', id)
-        if (element.htmlFor) element.htmlFor = element.htmlFor.replaceAll('new-link', id)
-        if (element.name) element.name = element.name.replaceAll('new-link', id)
-        if (element.hasAttribute('aria-labelledby')) element.setAttribute('aria-labelledby', element.getAttribute('aria-labelledby').replaceAll('new-link', id))
+        for (const attribute of ['id', 'for', 'name', 'aria-labelledby']) {
+          if (element.hasAttribute(attribute)) {
+            element.setAttribute(attribute, element.getAttribute(attribute).replaceAll('new-link', id))
+          }
+        }
       })
-      cryptoContainer.append(row)
+      container.append(row)
+      return row
+    }
+
+    function appendWalletRow() {
+      const row = appendLinkRow(cryptoContainer, 'crypto-link-template')
       initializeWalletRow(row)
+      return row
+    }
+
+    cryptoRows().forEach(initializeWalletRow)
+    if (!cryptoRows().length) appendWalletRow()
+    addCrypto.addEventListener('click', () => {
+      const row = appendWalletRow()
       syncCreatorValidation()
       row.querySelector('[data-wallet-currency]').focus()
     })
@@ -324,6 +358,7 @@
       if (event.target.closest('[data-remove-crypto]')) {
         event.target.closest('[data-crypto-link]').remove()
         syncCreatorValidation()
+        addCrypto.focus()
       }
     })
     const linkKinds = ["support"]
@@ -331,15 +366,10 @@
     for (const kind of linkKinds) {
       const container = document.getElementById(`${kind}-links`)
       const addButton = document.getElementById(`add-${kind}-link`)
+      const templateId = `${kind}-link-template`
+      if (!linkRows(kind).length) appendLinkRow(container, templateId)
       addButton.addEventListener("click", () => {
-        const row = document.getElementById(`${kind}-link-template`).content.firstElementChild.cloneNode(true)
-        const id = crypto.randomUUID()
-        row.dataset.linkId = id
-        row.querySelectorAll("[id], [for]").forEach(element => {
-          if (element.id) element.id = element.id.replace("new-link", id)
-          if (element.htmlFor) element.htmlFor = element.htmlFor.replace("new-link", id)
-        })
-        container.append(row)
+        const row = appendLinkRow(container, templateId)
         syncCreatorValidation()
         row.querySelector("input").focus()
       })
@@ -373,7 +403,7 @@
         const username = form.elements.username
         if (data.username === (username.defaultValue.trim() || null)) delete data.username
         for (const kind of linkKinds) {
-          data[`${kind}_links`] = linkRows(kind).map(row => ({
+          data[`${kind}_links`] = linkRows(kind).filter(hasLinkDetails).map(row => ({
             id: row.dataset.linkId,
             default_all_articles: row.querySelector('[data-link-option="default_all_articles"]').checked,
             show_on_user_page: row.querySelector('[data-link-option="show_on_user_page"]').checked,
@@ -382,7 +412,7 @@
               .map(input => [input.dataset.linkField, input.value.trim()]))
           }))
         }
-        data.crypto_wallets = cryptoRows().map(row => ({
+        data.crypto_wallets = cryptoRows().filter(hasLinkDetails).map(row => ({
           id: row.dataset.linkId,
           show_on_user_page: row.querySelector('[data-link-option="show_on_user_page"]').checked,
           default_all_articles: row.querySelector('[data-link-option="default_all_articles"]').checked,
@@ -436,7 +466,7 @@
             rule: "custom",
             validator: (value) => {
               const _username_blacklist = [
-                "api", "articles", "articles-fragment", "contacts", "categories", "tags", "users", "users-fragment", "login",
+                "api", "articles", "articles-fragment", "contacts", "categories", "topics", "users", "users-fragment", "login",
                 "login-callback", "logout", "logout-callback", "me", "privacy-policy", "rules",
                 "terms-of-service", "earn-with-us", "popular", "utils"
               ]
@@ -491,6 +521,10 @@
     })
 
     const creatorValidationFields = new Set()
+    const requiredLinkField = (row, errorMessage) => ({
+      validator: value => !hasLinkDetails(row) || Boolean(value.trim()),
+      errorMessage
+    })
     function syncCreatorValidation() {
       if (!profileValidator) return
       for (const field of creatorValidationFields) profileValidator.removeField(field)
@@ -502,11 +536,12 @@
       }
       for (const row of linkRows('support')) {
         register(row.querySelector('[data-link-field="name"]'), [
-          {rule: 'required'}, {rule: 'maxLength', value: 100}
+          requiredLinkField(row, 'Enter a link name.'), {rule: 'maxLength', value: 100}
         ])
         register(row.querySelector('[data-link-field="url"]'), [
-          {rule: 'required'}, {rule: 'maxLength', value: 2048},
+          requiredLinkField(row, 'Enter a support URL.'), {rule: 'maxLength', value: 2048},
           {validator: value => {
+            if (!hasLinkDetails(row)) return true
             try {
               const url = new URL(value)
               return url.protocol === 'https:' && Boolean(url.hostname) && !url.username && !url.password && !/\s/.test(value)
@@ -517,15 +552,15 @@
       }
       for (const row of cryptoRows()) {
         register(row.querySelector('[data-link-field="currency"]'), [
-          {rule: 'required', errorMessage: 'Choose a currency or enter a custom currency.'},
+          requiredLinkField(row, 'Choose a currency or enter a custom currency.'),
           {rule: 'maxLength', value: 50}
         ], {errorsContainer: '#crypto-' + row.dataset.linkId + '-currency-errors'})
         const network = row.querySelector('[data-wallet-network]')
-        register(network, [{rule: 'required'}, {rule: 'maxLength', value: 100}])
+        register(network, [requiredLinkField(row, 'Choose a network.'), {rule: 'maxLength', value: 100}])
         register(row.querySelector('[data-wallet-custom-network]'), [{rule: 'maxLength', value: 100}])
         register(row.querySelector('[data-link-field="address"]'), [
-          {rule: 'required'}, {rule: 'maxLength', value: 512},
-          {rule: 'customRegexp', value: /^\S+$/, errorMessage: 'Wallet addresses cannot contain whitespace.'}
+          requiredLinkField(row, 'Enter a wallet address.'), {rule: 'maxLength', value: 512},
+          {rule: 'customRegexp', value: /^\S*$/, errorMessage: 'Wallet addresses cannot contain whitespace.'}
         ])
         register(row.querySelector('[data-link-field="instructions"]'), [{rule: 'maxLength', value: 500}])
       }

@@ -17,7 +17,7 @@ GENERATION = {"model": "test-model", "version": "test-snapshot", "reasoning_effo
 
 
 def test_metadata_creation_and_patch_omission_and_clear_contract():
-    dto = ArticleDTO(title="Original article", content="x" * 5000, category="other", tags=["example"],
+    dto = ArticleDTO(title="Original article", content="x" * 5000, category="other", topics=["example"],
                      source={**SOURCE, "url": " " + SOURCE["url"] + " "}, generation=GENERATION)
     assert dto.source == SOURCE and dto.generation == GENERATION
     assert UpdateArticleDTO(content="y" * 5000).get_changes() == {"content": "y" * 5000}
@@ -55,7 +55,7 @@ def test_metadata_creation_and_patch_omission_and_clear_contract():
 ])
 def test_invalid_metadata_is_rejected_on_create_and_update(field, value):
     with pytest.raises(ValueError):
-        ArticleDTO(title="Original article", content="x" * 5000, category="other", tags=["example"],
+        ArticleDTO(title="Original article", content="x" * 5000, category="other", topics=["example"],
                    **{field: value})
     with pytest.raises(ValueError):
         UpdateArticleDTO(**{field: value})

@@ -23,6 +23,7 @@ def templates():
     env.globals.update(
         ArticleStatus=ArticleStatus,
         articles_url=lambda **filters: '/articles?' + urlencode(filters, doseq=True),
+        url=lambda name, slug: ('/categories/' if name == 'category' else '/topics/') + slug,
         article_url=lambda article: '/articles/' + article.id,
         user_url=lambda user: '/users/' + user.id,
         static_url=lambda filename: '/static/' + filename,
@@ -31,20 +32,20 @@ def templates():
 
 
 @pytest.mark.parametrize('extended', [False, True])
-def test_metadata_preserves_category_case_and_limits_only_compact_tags(templates, extended):
+def test_metadata_preserves_category_case_and_limits_only_compact_topics(templates, extended):
     creator = SimpleNamespace(id='author', name='A Creator')
     category = SimpleNamespace(slug='api-design', name='API Design')
     article = SimpleNamespace(id='example', category=category.slug, category_name=category.name,
-        tags=['API', 'Python', 'system-design'],
+        topics=['API', 'Python', 'system-design'],
         created_at=1000, published_at=2000, updated_at=3000, status='published',
         likes_count=2000, dislikes_count=1, reports_count=0, comments_count=0, get_user=lambda: creator)
     context = dict(article=article, article_user=creator, author=creator, extended=extended)
     html = ''.join(templates.get_template('fragments/' + name + '.html').render(**context)
                    for name in ('article-badges', 'article-meta'))
     doc = pq(html)
-    assert doc('a[href="/articles?category=api-design"]').text() == 'API Design'
-    assert doc('a[href="/articles?tags=API"]').text() == 'API'
-    assert bool(doc('a[href="/articles?tags=Python"]')) is extended
+    assert doc('a[href="/categories/api-design"]').text() == 'API Design'
+    assert doc('a[href="/topics/API"]').text() == 'API'
+    assert bool(doc('a[href="/topics/Python"]')) is extended
     assert bool(doc('a[title="View all 3 topics"]:contains("+2")')) is not extended
     assert doc('a[href="/users/author"]').text() == creator.name
     assert ('Published on' in doc.text()) is extended
@@ -58,10 +59,10 @@ def test_card_badge_uses_saved_name_and_escapes_it_without_catalog_reads(templat
         raise AssertionError('Card rendering must not query categories')
 
     templates.globals['get_categories'] = unexpected_lookup
-    article = SimpleNamespace(id='example', category='api-design', category_name='API <Design> & "guide"', tags=[])
+    article = SimpleNamespace(id='example', category='api-design', category_name='API <Design> & "guide"', topics=[])
     template = templates.get_template('fragments/article-badges.html')
     doc = pq(template.render(article=article, category=SimpleNamespace(slug='api-design', name='New name')))
-    badge = doc('a[href="/articles?category=api-design"]')
+    badge = doc('a[href="/categories/api-design"]')
     assert badge.text() == article.category_name
     assert not badge('design')
     assert badge.attr('title') == 'Browse articles in ' + article.category_name
@@ -74,7 +75,7 @@ def test_card_badge_uses_saved_name_and_escapes_it_without_catalog_reads(templat
     ({'categories': [SimpleNamespace(slug='api-design', name='API Design')]}, 'API Design'),
 ])
 def test_legacy_card_badges_fall_back_without_fetching_categories(templates, context, expected):
-    article = SimpleNamespace(id='legacy', category='api-design', tags=[])
+    article = SimpleNamespace(id='legacy', category='api-design', topics=[])
     doc = pq(templates.get_template('fragments/article-badges.html').render(article=article, **context))
     assert doc('a').text() == expected
 

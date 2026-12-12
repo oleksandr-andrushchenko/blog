@@ -6,9 +6,9 @@ from login_flow import consume_continuation, get_continuation, return_url
 from article_dtos import UpdateArticleImpressionDTO
 from query_dtos import UserStatus
 from shared_utils import (
-    DynamoDBTransactionError, dynamodb_transact_write, get_dynamodb_item, get_article, tag_subscription_key,
+    DynamoDBTransactionError, dynamodb_transact_write, get_dynamodb_item, get_article, topic_subscription_key,
 )
-from tag_subscription_dtos import TagSubscriptionDTO
+from topic_subscription_dtos import TopicSubscriptionDTO
 from web import HTTPException
 
 
@@ -25,11 +25,11 @@ def validate_intent(body):
             raise HTTPException(422, 'Invalid article')
         return {'action': action, 'target': target}
     if action == 'subscribe':
-        tags = body.get('tags')
-        if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+        topics = body.get('topics', body.get('tags'))
+        if not isinstance(topics, list) or not all(isinstance(topic, str) for topic in topics):
             raise HTTPException(422, 'Supply topics')
         try:
-            return {'action': action, 'tags': TagSubscriptionDTO(tags).tags}
+            return {'action': action, 'topics': TopicSubscriptionDTO(topics).topics}
         except (TypeError, ValueError):
             raise HTTPException(422, 'Invalid topics') from None
     raise HTTPException(422, 'Unsupported sign-in action')
@@ -43,7 +43,7 @@ def require_action_request(request):
 
 
 def complete_action(user, request, body):
-    from api_utils import create_tag_subscription, update_article_impression
+    from api_utils import create_topic_subscription, update_article_impression
     from welcome_service import ready_welcome
 
     if not isinstance(body, dict) or type(body.get('skip', False)) is not bool:
@@ -72,12 +72,12 @@ def complete_action(user, request, body):
             update_article_impression(article, UpdateArticleImpressionDTO(action), user, request,
                                      ensure=True, completion_writes=completion)
         elif action == 'subscribe':
-            dto = TagSubscriptionDTO(intent['tags'])
-            if get_dynamodb_item('ARTICLE_TAG_SUBSCRIBERS#' + tag_subscription_key(dto.tags),
+            dto = TopicSubscriptionDTO(intent.get('topics', intent.get('tags')))
+            if get_dynamodb_item('ARTICLE_TAG_SUBSCRIBERS#' + topic_subscription_key(dto.topics),
                                  f'USER#{user.id}', consistent_read=True):
                 dynamodb_transact_write(writes)
             else:
-                create_tag_subscription(dto, user, req=request, completion_writes=completion)
+                create_topic_subscription(dto, user, req=request, completion_writes=completion)
         else:
             dynamodb_transact_write(writes)
     except DynamoDBTransactionError as error:

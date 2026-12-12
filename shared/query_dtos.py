@@ -20,6 +20,24 @@ def decode_query_offset(value: str) -> dict:
         raise ValueError("offset must be a valid pagination cursor") from exc
 
 
+class CategorySortType(StrEnum):
+    ALPHABETICAL = "alphabetical"
+    POPULAR = "popular"
+
+
+@dataclass(slots=True)
+class CategoryQueryDTO:
+    type: CategorySortType = CategorySortType.ALPHABETICAL
+    prefix: str = ""
+
+    def __post_init__(self):
+        try:
+            self.type = CategorySortType(self.type)
+        except ValueError as exc:
+            raise ValueError("type must be alphabetical or popular") from exc
+        self.prefix = self.prefix[:80].strip()
+
+
 @dataclass(slots=True)
 class BaseQueryDTO:
     DEFAULT_OFFSET = None
@@ -102,37 +120,45 @@ class UserQueryDTO(BaseQueryDTO):
         return BaseQueryDTO.has_params(self) or self.type != self.DEFAULT_TYPE or self.status != self.DEFAULT_STATUS
 
 
-class TagQueryType(StrEnum):
+class TopicQueryType(StrEnum):
+    ALPHABETICAL = "alphabetical"
     LATEST = "latest"
     POPULAR = "popular"
 
 
 @dataclass(slots=True)
-class TagQueryDTO(BaseQueryDTO):
-    DEFAULT_TYPE = TagQueryType.LATEST
+class TopicQueryDTO(BaseQueryDTO):
+    DEFAULT_TYPE = TopicQueryType.ALPHABETICAL
 
-    type: TagQueryType = DEFAULT_TYPE
+    type: TopicQueryType | None = None
     prefix: str | None = None
 
     def __post_init__(self):
         BaseQueryDTO.__post_init__(self)
-        self.type = TagQueryType(self.type)
+        cursor = decode_query_offset(self.offset) if self.offset is not None else {}
+        if self.type is None:
+            # Existing clients may send a newest-first cursor without a sort parameter.
+            self.type = TopicQueryType.LATEST if not self.prefix and "created_at" in cursor else self.DEFAULT_TYPE
+        else:
+            self.type = TopicQueryType(self.type)
         if self.prefix is not None:
             self.prefix = re.sub(r"\s+", "-", self.prefix.strip().lower())
         if self.prefix is not None and not 1 <= len(self.prefix) <= 40:
             raise ValueError("prefix must contain between 1 and 40 characters")
         if self.offset is not None:
-            cursor = decode_query_offset(self.offset)
-            sort_key = "tag_name_sk" if self.prefix else "rating_sk" if self.type == TagQueryType.POPULAR else "created_at"
+            sort_key = (
+                "tag_name_sk" if self.prefix or self.type == TopicQueryType.ALPHABETICAL
+                else "rating_sk" if self.type == TopicQueryType.POPULAR else "created_at"
+            )
             valid = (set(cursor) == {"pk", "sk", "tag_type_pk", sort_key}
                      and cursor["pk"].startswith("POST_TAG#") and cursor["sk"] == "META"
                      and cursor["tag_type_pk"] == "POST_TAG")
-            if self.prefix:
-                valid = valid and isinstance(cursor[sort_key], str) and cursor[sort_key].startswith(self.prefix)
+            if sort_key == "tag_name_sk":
+                valid = valid and isinstance(cursor[sort_key], str) and cursor[sort_key].startswith(self.prefix or "")
             else:
                 valid = valid and type(cursor[sort_key]) in (int, float)
             if not valid:
-                raise ValueError("offset does not match this tag listing or sort order")
+                raise ValueError("offset does not match this topic listing or sort order")
 
     def has_params(self):
         return BaseQueryDTO.has_params(self) or self.type != self.DEFAULT_TYPE or self.prefix is not None
@@ -154,21 +180,21 @@ class ArticleQueryDTO(BaseQueryDTO):
     DEFAULT_TYPE = ArticleQueryType.LATEST
     DEFAULT_STATUS = ArticleStatus.PUBLISHED
 
-    tags: list[str] = field(default_factory=list)
+    topics: list[str] = field(default_factory=list)
     category: str | None = None
     type: ArticleQueryType = ArticleQueryType.LATEST
     status: ArticleStatus = ArticleStatus.PUBLISHED
 
     def __post_init__(self):
         BaseQueryDTO.__post_init__(self)
-        self.tags = sorted({tag for tag in self.tags if tag})
+        self.topics = sorted({topic for topic in self.topics if topic})
         self.type = ArticleQueryType(self.type)
         self.status = ArticleStatus(self.status)
         if self.category is not None:
             self.category = validate_category_slug(self.category)
-        if self.offset and self.tags and self.status == ArticleStatus.PUBLISHED:
+        if self.offset and self.topics and self.status == ArticleStatus.PUBLISHED:
             cursor = decode_query_offset(self.offset)
-            partition = 'POST_TAG_COMBO#' + '#'.join(self.tags)
+            partition = 'POST_TAG_COMBO#' + '#'.join(self.topics)
             if cursor.get('pk') == partition:
                 expected = {'pk', 'sk', 'tag_rating_sk'} if self.type == ArticleQueryType.POPULAR else {'pk', 'sk'}
                 valid = set(cursor) == expected and cursor['sk'].startswith('POST#')
@@ -176,7 +202,7 @@ class ArticleQueryDTO(BaseQueryDTO):
                     import re
                     valid = valid and bool(re.fullmatch(r'[0-9]{39}#[^#]+', cursor.get('tag_rating_sk', '')))
                 if not valid:
-                    raise ValueError('offset does not match this tag listing or sort order')
+                    raise ValueError('offset does not match this topic listing or sort order')
                 return
         if self.offset and self.category:
             try:
@@ -201,9 +227,9 @@ class ArticleQueryDTO(BaseQueryDTO):
                          and cursor["post_user_status_pk"].startswith("POST#")
                          and cursor["post_user_status_pk"].endswith(f"#{self.status}")
                          and type(cursor["created_at"]) in (int, float))
-            elif self.tags and self.type == ArticleQueryType.LATEST:
+            elif self.topics and self.type == ArticleQueryType.LATEST:
                 valid = (set(cursor) == {"pk", "sk"}
-                         and cursor["pk"] == "POST_TAG_COMBO#" + "#".join(self.tags)
+                         and cursor["pk"] == "POST_TAG_COMBO#" + "#".join(self.topics)
                          and cursor["sk"].startswith("POST#"))
             else:
                 sort_key = "rating_sk" if self.type == ArticleQueryType.POPULAR else "created_at"
@@ -216,7 +242,7 @@ class ArticleQueryDTO(BaseQueryDTO):
 
     def has_params(self):
         return BaseQueryDTO.has_params(self) or bool(
-            self.tags) or self.category is not None or self.type != self.DEFAULT_TYPE or self.status != self.DEFAULT_STATUS
+            self.topics) or self.category is not None or self.type != self.DEFAULT_TYPE or self.status != self.DEFAULT_STATUS
 
 
 @dataclass(slots=True)
@@ -225,7 +251,7 @@ class ArticleListingQueryDTO(ArticleQueryDTO):
 
     def __post_init__(self):
         ArticleQueryDTO.__post_init__(self)
-        if self.offset and self.tags and decode_query_offset(self.offset).get('pk') == 'POST_TAG_COMBO#' + '#'.join(self.tags):
+        if self.offset and self.topics and decode_query_offset(self.offset).get('pk') == 'POST_TAG_COMBO#' + '#'.join(self.topics):
             return
         if not self.offset or self.category:
             return
@@ -233,9 +259,9 @@ class ArticleListingQueryDTO(ArticleQueryDTO):
             cursor = json.loads(base64.urlsafe_b64decode(self.offset).decode())
         except (ValueError, UnicodeError) as exc:
             raise ValueError("offset must be a valid pagination cursor") from exc
-        if self.tags and self.type == ArticleQueryType.LATEST:
+        if self.topics and self.type == ArticleQueryType.LATEST:
             valid = (isinstance(cursor, dict) and set(cursor) == {"pk", "sk"}
-                     and cursor.get("pk") == "POST_TAG_COMBO#" + "#".join(self.tags)
+                     and cursor.get("pk") == "POST_TAG_COMBO#" + "#".join(self.topics)
                      and isinstance(cursor.get("sk"), str) and cursor["sk"].startswith("POST#"))
         else:
             sort_key = "rating_sk" if self.type == ArticleQueryType.POPULAR else "created_at"

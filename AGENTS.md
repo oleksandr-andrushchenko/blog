@@ -88,13 +88,13 @@
 - Lambda-specific orchestration, page composition, and presentation-oriented query helpers must remain in the owning Lambda.
 - Shared HTML fragments used by both Lambdas belong in `shared/templates/fragments`; keep initial page renders and
   fragments returned by API endpoints consistent.
-- Related-article discovery is shared by the initial web page and the API's paginated fragment. Keep source/tag-scoped
+- Related-article discovery is shared by the initial web page and the API's paginated fragment. Keep source/topic-scoped
   cursors and public-access filtering consistent; never advance past unprocessed batch-read keys.
-- Published tag listings use the ordered `TAG_COMBOS_BY_RATING` index only after guarded backfill activation.
-  Normal popular-tag pages read a page plus lookahead; category intersections use bounded relation batches.
-  Maintain relation ordering transactionally on votes, publication, tag/category edits, and erasure cleanup.
+- Published topic listings use the ordered `TAG_COMBOS_BY_RATING` index only after guarded backfill activation.
+  Normal popular-topic pages read a page plus lookahead; category intersections use bounded relation batches.
+  Maintain relation ordering transactionally on votes, publication, topic/category edits, and erasure cleanup.
   Preserve legacy cursors, deterministic rating/ID ordering, and complete batch reads. Unactivated and OR queries
-  retain their existing paths. See `docs/tag-listing-performance.md` for rollout.
+  retain their existing paths. See `docs/topic-listing-performance.md` for rollout.
 - The web Lambda owns page rendering; resource mutations, uploads, and resource API responses belong to the API Lambda.
   Browser scripts should call the configured API URL directly rather than adding web routes that proxy API requests.
 - Homepage comment previews must verify current article publication status and use the current article title and URL;
@@ -102,9 +102,12 @@
   to fill the feed.
 - Keep authentication cookies and supporting token logic compatible between the web and API Lambdas.
 - New article slugs normalize Unicode and repeated separators and must contain letters or digits. Preserve legacy
-  tag and subscription keys during lookups; do not apply new slug normalization to existing keys implicitly.
+  topic and subscription keys during lookups; do not apply new slug normalization to existing keys implicitly.
 - Keep the web Lambda dependency footprint minimal to reduce bundle size and cold-start time. Add API-only or
   heavyweight dependencies there only when page rendering or authentication requires them.
+- The HTTP Lambda adapter reuses request workers across warm invocations. Offload blocking request work through
+  `thread_utils.to_thread` to retain request context and drain each invocation's work before returning. DynamoDB
+  sessions, resources, and tables are thread-local. Obtain them in the thread that executes the operation.
 - Register application environment settings centrally in `shared/app_config.py` and read them through its accessors or
   `get_config()`. Keep direct environment reads in central configuration or explicit process-bootstrap code.
 - Template request state belongs in `template_request` (a `ContextVar`), never in cached Jinja environment globals.
@@ -127,10 +130,13 @@
 - Local fixtures use six tracked UUID-named files under `static` (four WebP images and two MP4 clips),
   listed in `tests/test_dummy_fixtures.py`. Keep fixture references within this set and preserve dimensions
   in image filenames so the existing article cover extractor recognizes them. Static builds exclude UUID assets.
-- The default social image is `sysdespro_1200x630.png`; keep `site_img_filename`
+- The default social image is `branding_1200x630.png`; keep `site_img_filename`
   aligned in local site configuration and `tests/site-config.json`. Its blue Hex Network
   mark, with one root and three leaf nodes, is also used by the tracked favicon and manifest assets.
-  The navbar uses the configurable `site_logo_filename` (default `favicon.svg`) instead of a Bootstrap icon.
+  The navbar uses the configurable `site_logo_filename` (default `logo-header.svg`).
+  Export the same social cover from the original artwork at 1731×909 and 3840×2016.
+  Keep the 1024×1024 social avatar and the 192×192, 512×512, and 1024×1024 manifest icons in
+  `static` with the existing favicon and Apple touch icon files.
 
 - Store layouts and page templates in the owning Lambda's templates root; store reusable partial HTML templates in
   `fragments`.
@@ -147,6 +153,8 @@
 - Optional `fonts.body` and `fonts.headings` site settings load Google Fonts after Bootstrap. Empty settings retain
   Bootstrap defaults and make no font requests; keep typography out of hardcoded styles.
 - Do not underline non-link headings. Apply link decoration to anchors rather than heading containers.
+- Follow public section H2s with a short, muted paragraph when the section needs an introduction. Place it
+  immediately below the heading or its action row, and use `mb-0` on both the heading and action row.
 - Define article listing breadcrumbs once in the template and reuse them for navigation and structured metadata.
   Preserve configured display-name casing. Collection pagination uses buttons and API fragments, never crawlable
   next-page anchors. Exclude pagination offsets from canonical and social URLs, and validate incoming cursors before
@@ -164,13 +172,20 @@
 - Keep `static/scripts.js` limited to JavaScript reused across pages. Put page-specific scripts in their owning template
   and initialize them after dependencies are available, using `DOMContentLoaded` for dependencies loaded with `defer`.
 - Homepage article autocomplete lives in `web-lambda/templates/fragments/article-search.html`.
-  Reuse the existing category context and published-only tag API; preserve returned legacy/Unicode tag
+  Reuse the existing category context and published-only topic API; preserve returned legacy/Unicode topic
   keys when navigating. Finder behavior is covered by `tests/test_home_search_ui.cjs`.
 - Listing filter toolbars use the shared `filter-toolbar`, `filter-fields`, and `filter-controls`
   classes with borderless, unpadded containers and the same responsive collapse behavior.
 - Topic directory prefix search lives in `web-lambda/templates/fragments/topic-search.html` and uses the
-  API tag fragment directly. Keep normalized prefixes, stale-request guards, and pagination replacement consistent.
+  API topic fragment directly. Keep normalized prefixes, stale-request guards, and pagination replacement consistent.
+  The directory defaults to alphabetical order. Existing newest-first URLs and cursors remain valid.
   Prefix search is covered by `tests/test_topic_search_ui.cjs`.
+- Category directory prefix search uses the shared category cards and a private, no-store API fragment. Match
+  display names or slugs case-insensitively, and preserve the selected sort when clearing a prefix. Popularity
+  orders by published article count with alphabetical ties. Filtered directory pages use the unfiltered canonical URL.
+- The homepage's ranked preview excludes the articles in the initial latest preview and fills remaining slots from
+  ranking pages. It keeps the latest listing cursor independent. Article social metadata falls back from its own
+  cover to its category cover, then the site image.
 - Article listing category controls load the category catalog for their options. Omit an empty
   category on form serialization; it is not a valid slug. Filter behavior is covered by `tests/test_article_filters_ui.cjs`.
 - Initialize Masonry through `data-masonry-options` rather than its `data-masonry` auto-initialization; keep initial and
@@ -199,10 +214,10 @@
   `DynamoDbTableName` output during explicit process bootstrap before application access. Do not guess the table name
   or persist a local override of authoritative production settings.
 - Assign reviewed category illustrations with `python scripts/set_category_images.py PATH_TO_REVIEWED_ASSIGNMENTS.json
-  --user-id USER_ID` through that service. Review the default dry-run output before adding `--apply`; production requires
-  `STATIC_S3_BUCKET`. The command preserves other assigned images, skips completed assignments, and verifies existing
-  public bytes before reusing a filename. Supply a reviewed manifest mapping category slugs to available image files;
-  no default assignments are bundled.
+  --user-id USER_ID` through that service. Review the default dry-run output before adding `--apply`. Export reviewed
+  replacements with `--write-plan` and preview with `--apply-plan` before authorizing writes. Plans bind the previous
+  cover, source hash, upload filename, and storage target. Preserve previous covers, verify public bytes, and guard
+  the reference update atomically. Production resolves the deployed SiteBucket if no bucket is configured.
 - Reuse application services and persistence helpers so imports preserve validation, counters, side effects, and domain
   invariants. Search for an existing operation before adding direct DynamoDB, S3, or filesystem writes; reserve direct
   writes for explicitly scoped migrations, repairs, or metadata that existing services cannot express.
@@ -269,7 +284,7 @@
 ## Activity logging
 
 - Put canonical resource URLs in `logger.info`'s `extra={"context": ...}` when the request is available.
-  Comments link to their rendered anchor; categories and tag subscriptions link to matching article collections.
+  Comments link to their rendered anchor; categories and topic subscriptions link to matching article collections.
   Pass requests explicitly rather than relying on template context. Request-free callers retain identifier context;
   do not invent public links for resources without a public page or move success logs before persistence.
 
@@ -279,7 +294,7 @@
   status changes and reaction emails only for newly created reactions; skip self reactions and inactive recipients.
 - Request-free scripts resolve notification links through canonical route metadata and configured base URLs.
 - Send account emails after successful persistence through the API's `email_service`; delivery failures must not fail
-  the committed action. Tag subscription emails honor `notify_tag_articles`. Development emails are saved as `.eml`.
+  the committed action. Topic subscription emails honor `notify_topic_articles`. Development emails are saved as `.eml`.
 
 
 ## Sharing and creator support
@@ -299,6 +314,11 @@
   private originals bucket. Preserve animated files.
 - Sitemap generation returns 202 and runs in `sitemap_handler.handler`. Its worker shares the API artifact; refreshing
   that worker after API bundle changes requires an explicitly authorized infrastructure update.
+- Google sitemap submission uses the Search Console Domain property configured by
+  `GOOGLE_SEARCH_CONSOLE_SITE_URL` in production because the sitemap is served on the static subdomain.
+  A successful OAuth token exchange does not establish property access. For a submission 403,
+  check `sites.get` with the worker's service account. A property owner must grant the service account
+  Full access if Google reports `siteUnverifiedUser`. Check `sitemaps.get` after submission to confirm registration.
 
 
 ## Engagement statistics and feedback
@@ -450,7 +470,7 @@
 ## Article metadata and dropdown controls
 
 - Cards and article pages reuse shared `article-meta.html` for author/date/statistics and `article-badges.html`
-  for category/tags; compact cards show one tag plus an overflow count. User metadata lives in shared
+  for category/topics; compact cards show one topic plus an overflow count. User metadata lives in shared
   `user-meta.html`; page controls live in owning web fragments. Article `category` remains the slug;
   `category_name` snapshots its display name on creation/category change using the existing validation lookup.
   Card/list fragments must not query categories. Legacy cards use context already available or the slug;
@@ -544,8 +564,11 @@
   external transports must be mocked. The test network has no public egress, and the shared audit log makes
   even caught outbound attempts fail the suite.
 
-- Public labels call article tags “Topics.” Keep existing `/tags` URLs, route names, field names,
-  stored keys, and saved user-provided names compatible; this is presentation terminology.
+- Use Topics in application types, links, endpoints, route names, and request fields. Canonical routes use
+  `/topics` and `/topic-subscriptions`. Legacy paths redirect with 308. Older requests and cursors remain
+  readable, and the storage boundary preserves existing DynamoDB field names and keys.
+  Build an article returned directly after creation from its serialized DynamoDB item so publication guards
+  compare the same topic list that was written.
 
 
 ## Catalog descriptions and page metadata
@@ -555,9 +578,16 @@
   fragments with `Cache-Control: private, no-store`. Category and topic editors share a web-owned
   form. Register cover validation only for replacement and submit empty copy as empty strings.
 
-- Topics retain legacy tag routes and persistence keys. Topics and categories have separate optional
+- Topics retain compatibility with legacy URLs and keep their existing persistence keys. Topics and categories have separate optional
   plain-text `description` and `meta_description` fields (at most 1,000 characters); old records default
   to empty fields. Visible descriptions belong below collection H1s, while search summaries feed metadata.
+- Category and topic detail pages live at `/categories/{slug}` and `/topics/{slug}`. Directory cards and article
+  badges link to the details. Filtered article archives keep their own routes and canonicals. Detail pages
+  and their sitemap entries share the three-published-article threshold. Related entities come from bounded,
+  currently published article previews.
+- Detail guides store optional search titles, long descriptions, use cases, engineering tips, FAQ entries,
+  resource links, and official websites. Keep editable guides plain text, validate HTTP(S) URLs, and use
+  `--guides` to include the optional fields in reviewed catalog metadata plans.
 - Web-owned page metadata composes existing article previews and profile headline/about values; do not
   add duplicate stored description fields to articles/users. Do not use a single-entity search summary
   for a topic/category intersection.
@@ -567,6 +597,8 @@
 
 - Local dummy fixtures seed both catalog copy fields through category/topic services. Keep all fixture
   topics and categories covered so SEO previews exercise visible and search descriptions independently.
+- The Distributed Systems category and Event-Driven topic fixtures exercise every optional guide field,
+  cover images from the tracked fixture set, and the published-article threshold for indexing.
 - Preserve complete metadata summaries in the layout; do not reintroduce a hard character truncation.
   Search-title count prefixes may use known public entity totals above 15, never page sizes, intersection
   totals inferred from one filter, or published totals on private-status views.

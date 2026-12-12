@@ -1,0 +1,5 @@
+{% for category in categories %}
+    {% with category_image_loading="eager" if loop.index <= 2 else "lazy" %}
+        {% include "fragments/category.html" %}
+    {% endwith %}
+{% endfor %}

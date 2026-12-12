@@ -13,10 +13,12 @@
 <p>You can permanently delete your account and all its articles, comments, and associated uploads from your profile settings. This works with every sign-in method.</p>
 {% if banned_session %}
     {% with user=cur_user %}
-        {% include "fragments/delete-account.html" %}
+        <div class="mt-4">
+            {% include "fragments/delete-account.html" %}
+        </div>
     {% endwith %}
 {% elif cur_user %}
-<a class="btn btn-danger" href="{{ url('edit-user', user_id=cur_user.id) }}#delete-account-heading"><i class="bi bi-trash3 me-1" aria-hidden="true"></i>Go to account settings</a>
+<a class="btn btn-danger" href="{{ url('edit-user', user_id=cur_user.id) }}#delete-account"><i class="bi bi-trash3 me-1" aria-hidden="true"></i>Go to account settings</a>
 {% else %}
 <a class="btn btn-dark" href="{{ url('login') }}"><i class="bi bi-box-arrow-in-right me-1" aria-hidden="true"></i>Sign in to delete your account</a>
 {% endif %}

@@ -131,9 +131,9 @@ test("article form constraints allow content above 10000 characters and agree wi
   assert.equal(app.requests[0].data.content, content)
 })
 
-test("tag serialization still sends an array when the validation library is unavailable", async () => {
-  const app = setup({fields: [{name: 'tags', value: '[{"value":" systems "},{"value":"design"}]'}],
-    options: {rules: {tags: [{rule: 'tags', minCnt: 1, maxCnt: 3, minLen: 2, maxLen: 40}]}}})
+test("topic serialization still sends an array when the validation library is unavailable", async () => {
+  const app = setup({fields: [{name: 'topics', value: '[{"value":" systems "},{"value":"design"}]'}],
+    options: {rules: {topics: [{rule: 'topics', minCnt: 1, maxCnt: 3, minLen: 2, maxLen: 40}]}}})
   await app.submit()
-  assert.deepEqual(app.requests[0].data.tags, ['systems', 'design'])
+  assert.deepEqual(app.requests[0].data.topics, ['systems', 'design'])
 })

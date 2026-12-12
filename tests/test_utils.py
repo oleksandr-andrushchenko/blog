@@ -102,12 +102,14 @@ def recreate_dynamodb_table():
 
 
 def _api_path(path: str) -> str:
+    for old, canonical in (("/tag-subscriptions", "/topic-subscriptions"),
+                           ("/tags-fragment", "/topics-fragment"), ("/tags", "/topics")):
+        if path == old or path.startswith(old + "/"):
+            return canonical + path[len(old):]
     if path.startswith("/posts"):
         return "/articles" + path[len("/posts"): ]
     if path.startswith("/post-"):
         return "/article-" + path[len("/post-"): ]
-    if path.startswith("/post-tags"):
-        return "/tags" + path[len("/post-tags"): ]
     return path
 
 
@@ -115,7 +117,7 @@ def _is_api_request(method: str, url: str) -> bool:
     path = _api_path(urlsplit(url).path)
     if method == "GET" and urlsplit(url).path == "/posts-fragment":
         return False
-    if path in {"/articles-fragment", "/tags-fragment", "/users-fragment"} or any(
+    if path in {"/articles-fragment", "/categories-fragment", "/topics-fragment", "/users-fragment"} or any(
             path.endswith(suffix) for suffix in ("/comments-fragment", "/articles-fragment", "/related-fragment")):
         return True
     if path.startswith('/integrations/project/') or '/share/project/' in path:
@@ -143,18 +145,18 @@ def _is_api_request(method: str, url: str) -> bool:
     if method == "GET" and re.fullmatch(r"/articles/[^/]+/share/telegram", path):
         return True
     if method == "GET":
-        return path in {"/tag-subscriptions", "/tags"}
+        return path in {"/topic-subscriptions", "/topics"}
     if method == "POST":
         return path in {
             "/public-file", "/article-images", "/articles", "/contacts/message",
-            "/tag-subscriptions",
+            "/topic-subscriptions",
             "/generate-sitemap", "/drop-cdn-cache", "/redirects",
         } or bool(re.fullmatch(r"/articles/[^/]+/(status|impression|comments?|share-click|report)", path)) or bool(
             re.fullmatch(r"/users/[^/]+/(status|impression|report)", path)
         ) or bool(re.fullmatch(r"/articles/[^/]+/comments/[^/]+/impression", path))
     if method == "PATCH":
-        return path.startswith(("/articles/", "/users/", "/tags/", "/categories/"))
-    return method == "DELETE" and path.startswith("/tag-subscriptions/")
+        return path.startswith(("/articles/", "/users/", "/topics/", "/categories/"))
+    return method == "DELETE" and path.startswith("/topic-subscriptions/")
 
 
 def _copy_auth_cookies_to_api(client: Session) -> None:

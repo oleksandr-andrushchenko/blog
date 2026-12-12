@@ -91,10 +91,10 @@ def test_large_erasure_removes_contributions_aliases_relations_and_repairs_count
     pid = uid + '-article'
     other_pid = other + '-article'
     category = uid + '-category'
-    tag = uid + '-tag'
+    topic = uid + '-topic'
     put('CATEGORY', category, published_articles_count=126)
-    put('POST_TAG#' + tag, rating_sk=1, posts_count=1)
-    article(put, uid, pid, category=category, tags=[tag],
+    put('POST_TAG#' + topic, rating_sk=1, posts_count=1)
+    article(put, uid, pid, category=category, tags=[topic],
            result_files=[{'filename': '11111111-1111-4111-8111-111111111111.png', 'format': 'image'}, {'filename': '22222222-2222-4222-8222-222222222222.png', 'format': 'image'}])
     article(put, other, other_pid, comments_count=1, likes_count=1,
            result_files=[{'filename': '22222222-2222-4222-8222-222222222222.png', 'format': 'image'}])
@@ -114,7 +114,7 @@ def test_large_erasure_removes_contributions_aliases_relations_and_repairs_count
     put('USER_SLUG#old-' + uid, user_id=uid)
     put('USER_REDIRECT#old-' + uid, username='old-' + uid, redirect_to=uid)
     put(f'POST_SLUG#historic-{uid}', post_id=pid)
-    put('POST_TAG_COMBO#' + tag, 'POST#1#' + pid, post_id=pid)
+    put('POST_TAG_COMBO#' + topic, 'POST#1#' + pid, post_id=pid)
     put('USER_ACTIVITY#' + other, 'ACTIVITY#example', actor_user_id=other, entity_owner_id=uid,
         entity_type='article', entity_id=pid)
     put('USER_ACTIVITY#' + other, 'ACTIVITY#comment', actor_user_id=other, entity_owner_id=other,
@@ -156,7 +156,7 @@ def test_large_erasure_removes_contributions_aliases_relations_and_repairs_count
     remaining = table.get_item(Key={'pk': 'POST#' + other_pid, 'sk': 'META'})['Item']
     assert remaining['likes_count'] == remaining['comments_count'] == 0
     assert table.get_item(Key={'pk': 'CATEGORY', 'sk': category})['Item']['published_articles_count'] == 0
-    assert table.get_item(Key={'pk': 'POST_TAG#' + tag, 'sk': 'META'})['Item']['posts_count'] == 0
+    assert table.get_item(Key={'pk': 'POST_TAG#' + topic, 'sk': 'META'})['Item']['posts_count'] == 0
     assert not (directory / 'public' / '11111111-1111-4111-8111-111111111111.png').exists()
     assert not (directory / 'originals' / '11111111-1111-4111-8111-111111111111.png').exists()
     assert (directory / 'public' / '22222222-2222-4222-8222-222222222222.png').exists()

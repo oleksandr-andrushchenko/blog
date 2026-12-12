@@ -2,7 +2,9 @@
 {% set title = "Categories" %}
 {% set meta_title = page_metadata.title %}
 {% set meta_desc = page_metadata.description %}
-{% set meta_robots = "index, follow" %}
+{% set category_prefix = category_query.prefix if category_query is defined else "" %}
+{% set category_sort = category_query.type if category_query is defined else "alphabetical" %}
+{% set meta_robots = "noindex, follow" if category_prefix else "index, follow" %}
 {% set meta_canonical_url = url("categories", absolute=True) %}
 
 {% block meta_schema %}
@@ -12,7 +14,7 @@
             "@type": "ListItem",
             "position": loop.index,
             "name": category.name,
-            "url": articles_url(category=category.slug, absolute=True)
+            "url": url("category", slug=category.slug, absolute=True)
         }] %}
     {% endfor %}
     {{- {
@@ -36,11 +38,9 @@
 {% block content %}
     <h1>{{ title }}</h1>
     <p class="small text-secondary">{{ page_metadata.subtitle }}</p>
-    <div class="{{ {"def": 1, "lg": 2, "xl": 3} | row_classes }} g-3" id="categories">
-        {% for category in categories %}
-            {% with category_image_loading="eager" if loop.index <= 2 else "lazy" %}
-                {% include "fragments/category.html" %}
-            {% endwith %}
-        {% endfor %}
+    {% include "fragments/category-filters.html" %}
+    <div class="{{ {"def": 1, "lg": 3} | row_classes }} g-3" id="categories">
+        {% include "fragments/categories.html" %}
     </div>
+    <p id="category-empty" {% if categories %}class="d-none"{% endif %}>{{ "No categories match this prefix." if category_prefix else "No categories available yet." }}</p>
 {% endblock %}

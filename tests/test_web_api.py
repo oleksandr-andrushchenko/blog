@@ -170,15 +170,15 @@ def get_article_href(article: dict, user: dict | None = None) -> str:
 def check_header(doc, user_alias: str | None):
     header_el = doc("header")
     brand = header_el('a.navbar-brand')
-    assert brand('img[src$="/favicon.svg"][alt=""][width="28"][height="28"]')
+    assert brand('img[src$="/logo-header.svg"][alt=""][width="28"][height="28"]')
     assert not brand('i.bi')
     assert header_el('a[href$="/"]')
     assert header_el('a[href$="/articles"]')
-    assert header_el('a[href$="/categories"]').parent().next()('a[href$="/tags"]').text() == "Topics"
+    assert header_el('a[href$="/categories"]').parent().next()('a[href$="/topics"]').text() == "Topics"
     assert not header_el('a[href$="/users"]')
     footer = doc("#site-footer")
     navigation = footer('nav[aria-label="Footer navigation"]')
-    for path, label in (("/tags", "Topics"), ("/users", "Community")):
+    for path, label in (("/topics", "Topics"), ("/users", "Community")):
         assert navigation(f'a[href$="{path}"]').text() == label
     legal = footer('nav[aria-label="Legal and privacy"]')
     assert [link.text() for link in legal("a").items()] == [
@@ -264,7 +264,7 @@ def check_user(doc, followers_count: int, following_count: int, follow_control: 
     check_user_status(doc, activate_control=activate_control, ban_control=ban_control)
 
 
-def check_articles(doc, articles_count: int, unpublished_control: bool, rejected_control: bool, tags_control: bool,
+def check_articles(doc, articles_count: int, unpublished_control: bool, rejected_control: bool, topics_control: bool,
                    popular_control: bool, article_aliases: list[str], css_id="articles"):
     main_el = doc("main")
     articles_el = main_el("#" + css_id)
@@ -291,16 +291,16 @@ def check_articles(doc, articles_count: int, unpublished_control: bool, rejected
         assert rejected_el
     else:
         assert not rejected_el
-    tags_el = form_el('#tags-input')
-    if tags_control:
-        assert tags_el.attr('placeholder') == 'Topics'
-    if tags_control:
-        assert tags_el
-        assert tags_el.attr("data-inject-hidden") == "true"
-        assert tags_el.attr("data-auto-submit") == "true"
+    topics_el = form_el('#topics-input')
+    if topics_control:
+        assert topics_el.attr('placeholder') == 'Topics'
+    if topics_control:
+        assert topics_el
+        assert topics_el.attr("data-inject-hidden") == "true"
+        assert topics_el.attr("data-auto-submit") == "true"
     else:
-        assert not tags_el
-    popular_el = form_el('a[href*="popular"].bi-star')
+        assert not topics_el
+    popular_el = form_el('[aria-label="Sort articles"] a[href*="popular"]')
     if popular_control:
         assert popular_el
     else:
@@ -346,9 +346,9 @@ def check_latest_article_comments(doc, comments_count: int, comment_texts: list[
 
 
 def check_index(doc):
-    check_articles(doc, articles_count=0, unpublished_control=False, rejected_control=False, tags_control=False,
+    check_articles(doc, articles_count=0, unpublished_control=False, rejected_control=False, topics_control=False,
                    popular_control=False, article_aliases=list(article_ids.keys()), css_id="articles")
-    check_articles(doc, articles_count=0, unpublished_control=False, rejected_control=False, tags_control=False,
+    check_articles(doc, articles_count=0, unpublished_control=False, rejected_control=False, topics_control=False,
                    popular_control=False, article_aliases=list(article_ids.keys()), css_id="popular-articles")
     check_latest_article_comments(doc, comments_count=0, comment_texts=[])
     check_users(doc, users_count=0, banned_control=False, popular_control=False, user_aliases=[], css_id="users")
@@ -431,7 +431,7 @@ def test_guest_user_get_user(guest_client, user_alias):
     check_header(doc, user_alias=None)
     check_user(doc, followers_count=0, following_count=0, follow_control=False, block_control=False, user_alias=None,
                activate_control=False, ban_control=False)
-    check_articles(doc, articles_count=0, unpublished_control=False, rejected_control=False, tags_control=False,
+    check_articles(doc, articles_count=0, unpublished_control=False, rejected_control=False, topics_control=False,
                    popular_control=False, article_aliases=list(article_ids.keys()), css_id="articles")
 
 
@@ -441,7 +441,7 @@ def test_regular_user_get_other_user(regular_user_client, user_alias):
     check_header(doc, user_alias="regular")
     check_user(doc, followers_count=0, following_count=0, follow_control=True, block_control=True, user_alias=None,
                activate_control=False, ban_control=False)
-    check_articles(doc, articles_count=0, unpublished_control=False, rejected_control=False, tags_control=False,
+    check_articles(doc, articles_count=0, unpublished_control=False, rejected_control=False, topics_control=False,
                    popular_control=False, article_aliases=list(article_ids.keys()), css_id="articles")
 
 
@@ -452,7 +452,7 @@ def test_regular_user_get_self_user(regular_user_client):
     check_user(doc, followers_count=0, following_count=0, follow_control=False, block_control=False,
                user_alias=user_alias, activate_control=False, ban_control=False)
     check_articles(doc, articles_count=0, unpublished_control=True, rejected_control=True, popular_control=False,
-                   tags_control=False, article_aliases=list(article_ids.keys()), css_id="articles")
+                   topics_control=False, article_aliases=list(article_ids.keys()), css_id="articles")
 
 
 def test_root_user_get_user(root_user_client):
@@ -462,7 +462,7 @@ def test_root_user_get_user(root_user_client):
     check_user(doc, followers_count=0, following_count=0, follow_control=True, block_control=True,
                user_alias=user_alias, activate_control=False, ban_control=True)
     check_articles(doc, articles_count=0, unpublished_control=True, rejected_control=True, popular_control=False,
-                   tags_control=False, article_aliases=list(article_ids.keys()), css_id="articles")
+                   topics_control=False, article_aliases=list(article_ids.keys()), css_id="articles")
 
 
 def test_guest_user_get_users(guest_client):
@@ -485,19 +485,19 @@ def test_root_user_get_users(root_user_client):
 
 def test_guest_user_get_articles(guest_client):
     doc = get_articles(guest_client)
-    check_articles(doc, articles_count=0, unpublished_control=False, rejected_control=False, tags_control=True,
+    check_articles(doc, articles_count=0, unpublished_control=False, rejected_control=False, topics_control=True,
                    popular_control=True, article_aliases=list(article_ids.keys()), css_id="articles")
 
 
 def test_regular_user_get_articles(regular_user_client):
     doc = get_articles(regular_user_client)
-    check_articles(doc, articles_count=0, unpublished_control=False, rejected_control=False, tags_control=True,
+    check_articles(doc, articles_count=0, unpublished_control=False, rejected_control=False, topics_control=True,
                    popular_control=True, article_aliases=list(article_ids.keys()), css_id="articles")
 
 
 def test_root_user_get_articles(root_user_client):
     doc = get_articles(root_user_client)
-    check_articles(doc, articles_count=0, unpublished_control=True, rejected_control=True, tags_control=True,
+    check_articles(doc, articles_count=0, unpublished_control=True, rejected_control=True, topics_control=True,
                    popular_control=True, article_aliases=list(article_ids.keys()), css_id="articles")
 
 
@@ -559,7 +559,7 @@ def test_regular_user_can_create_article_comment():
         "post_slug": "regular-comment-permission-test-article",
         "user_id": owner_id,
         "content": "Long form article content for integration testing. " * 120,
-        "tags": ["testing"],
+        "topics": ["testing"],
         "rating_sk": now,
         "status": "published",
         "created_at": now,
@@ -592,7 +592,7 @@ def test_index_shows_latest_article_comments(guest_client):
         "post_slug": "latest-comments-test-article",
         "user_id": user_id,
         "content": "Long form article content for integration testing. " * 120,
-        "tags": ["testing"],
+        "topics": ["testing"],
         "rating_sk": now,
         "status": "published",
         "created_at": now,
@@ -681,8 +681,12 @@ def test_legacy_article_page_urls_redirect_to_articles(guest_client, legacy_path
 @pytest.mark.parametrize(("method", "legacy_path", "article_path"), [
     ("get", "/posts-fragment", "/articles-fragment"),
     ("get", "/users/example-id/posts-fragment", "/users/example-id/articles-fragment"),
-    ("get", "/post-tags/example-tag/edit", "/tags/example-tag/edit"),
-    ("get", "/post-tags", "/tags"),
+    ("get", "/post-tags/example-topic/edit", "/topics/example-topic/edit"),
+    ("get", "/post-tags", "/topics"),
+    ("get", "/tags", "/topics"),
+    ("get", "/tags-fragment", "/topics-fragment"),
+    ("patch", "/tags/example-topic", "/topics/example-topic"),
+    ("post", "/tag-subscriptions", "/topic-subscriptions"),
 ])
 def test_legacy_article_endpoint_urls_preserve_method_and_redirect(
         guest_client, method, legacy_path, article_path):
@@ -703,8 +707,8 @@ def test_legacy_article_endpoint_urls_preserve_method_and_redirect(
     "/latest/users",
     "/articles-fragment",
     "/users-fragment",
-    "/tags",
-    "/tags",
+    "/topics",
+    "/topics",
     "/privacy-policy",
     "/rules",
     "/terms-of-service",
@@ -781,8 +785,8 @@ def test_public_pages_render_main_content(guest_client, path, heading, selector)
     "/latest/users?limit=invalid",
     "/popular/users?status=invalid",
     "/users-fragment?status=invalid",
-    "/tags?prefix=",
-    "/tags?type=invalid",
+    "/topics?prefix=",
+    "/topics?type=invalid",
 ])
 def test_public_query_endpoints_reject_invalid_parameters(guest_client, path):
     response = get(guest_client, path)
@@ -801,13 +805,13 @@ def test_unknown_user_listing_paths_return_not_found(guest_client, method, path)
     "/popular/rest/articles", "/rest/latest/articles",
     "/latest/users", "/popular/users",
 ])
-def test_supported_listing_paths_and_article_tags_remain_valid(guest_client, path):
+def test_supported_listing_paths_and_article_topics_remain_valid(guest_client, path):
     response = get(guest_client, path)
     assert response.status_code == 200, (path, response.status_code, response.text)
 
 
-def test_tags_fragment_endpoint_success(guest_client):
-    response = get(guest_client, "/tags-fragment?type=latest&limit=6")
+def test_topics_fragment_endpoint_success(guest_client):
+    response = get(guest_client, "/topics-fragment?type=latest&limit=6")
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
@@ -815,12 +819,13 @@ def test_tags_fragment_endpoint_success(guest_client):
     assert not pq(response.text)('a[aria-label^="Edit topic"]')
 
 
-@pytest.mark.parametrize(("tag_type", "expected_title", "canonical_suffix"), [
-    ("latest", "Recently Added Topics", "/tags"),
-    ("popular", "Popular Topics", "/tags?type=popular"),
+@pytest.mark.parametrize(("topic_type", "expected_title", "canonical_suffix"), [
+    ("alphabetical", "Topics", "/topics"),
+    ("latest", "Topics", "/topics?type=latest"),
+    ("popular", "Popular Topics", "/topics?type=popular"),
 ])
-def test_tags_page_type_is_in_metadata_and_heading(guest_client, tag_type, expected_title, canonical_suffix):
-    response = guest_client.get(f"{WEB_TEST_BASE_URL}/tags?type={tag_type}", timeout=30)
+def test_topics_page_type_is_in_metadata_and_heading(guest_client, topic_type, expected_title, canonical_suffix):
+    response = guest_client.get(f"{WEB_TEST_BASE_URL}/topics?type={topic_type}", timeout=30)
 
     assert response.status_code == 200
     doc = pq(response.text)
@@ -833,9 +838,9 @@ def test_tags_page_type_is_in_metadata_and_heading(guest_client, tag_type, expec
     assert doc('link[rel="canonical"]').attr("href").endswith(canonical_suffix)
 
 
-@pytest.mark.parametrize("tag_type", ["latest", "popular"])
-def test_tags_endpoint_supports_tag_types(guest_client, tag_type):
-    response = get(guest_client, f"/tags?type={tag_type}&limit=6")
+@pytest.mark.parametrize("topic_type", ["alphabetical", "latest", "popular"])
+def test_topics_endpoint_supports_topic_types(guest_client, topic_type):
+    response = get(guest_client, f"/topics?type={topic_type}&limit=6")
 
     assert response.status_code == 200
     assert response.headers["X-Robots-Tag"] == "noindex, nofollow"
@@ -901,16 +906,16 @@ def test_login_callback_validates_stored_return_destination(target, expected):
 
 
 def test_login_preserves_normal_return_destinations():
-    response = get(get_guest_client(), "/login", headers={"Referer": WEB_TEST_BASE_URL + "/tags"},
+    response = get(get_guest_client(), "/login", headers={"Referer": WEB_TEST_BASE_URL + "/topics"},
                    allow_redirects=False)
-    assert response.cookies["redirect_url"].strip('"') == WEB_TEST_BASE_URL + "/tags"
+    assert response.cookies["redirect_url"].strip('"') == WEB_TEST_BASE_URL + "/topics"
     response = get(get_guest_client(), "/login", params={"redirect_url": "/articles"},
                    allow_redirects=False)
     assert response.cookies["redirect_url"].strip('"') == "/articles"
     response = get(get_guest_client(), "/login", params={
-        "redirect_url": "/articles?tags=cache&offset=invalid&tags=queues&limit=2#comments",
+        "redirect_url": "/articles?topics=cache&offset=invalid&topics=queues&limit=2#comments",
     }, allow_redirects=False)
-    assert response.cookies["redirect_url"].strip('"') == "/articles?tags=cache&tags=queues&limit=2#comments"
+    assert response.cookies["redirect_url"].strip('"') == "/articles?topics=cache&topics=queues&limit=2#comments"
 
 
 def test_logout_callback_success_and_wrong_method_failure(guest_client):
@@ -935,16 +940,18 @@ def test_user_edit_update_and_fragment_endpoints_success_and_failure(root_user_c
     assert edit_success.status_code == 200
     edit_doc = pq(edit_success.text)
     form = edit_doc('#user-form')
-    assert [tab.text() for tab in form('[role="tab"]').items()] == [
-        'Personal info', 'Links', 'Earn', 'Notifications', 'Integrations',
+    assert [tab.text() for tab in edit_doc('#user-profile-tabs [role="tab"]').items()] == [
+        'Personal info', 'Links', 'Earn', 'Notifications', 'Integrations', 'Delete account',
     ]
+    assert edit_doc('#delete-account #delete-account-form')
+    assert not form('#delete-account-form')
     assert len(form('#notifications input[type="checkbox"]:checked')) == 9
     assert form('.tab-pane.active').attr('id') == 'personal-info'
     assert form('#personal-info [name="name"]') and form('#personal-info [name="avatar_action"]')
     assert form('#links [name="website"]') and form('#links [name="github_username"]')
     assert not form('[name="bmc_username"]')
     assert form('#earn #support-links')
-    assert form('#integrations-tab-item').has_class('d-none')
+    assert edit_doc('#integrations-tab-item').has_class('d-none')
     assert not form('[id$="-availability-error"]')
     assert 'Could not check available' not in edit_success.text
     assert form('#integrations #telegram-connect').text() == 'Connect Telegram'
@@ -1049,7 +1056,7 @@ def test_article_create_and_new_page_endpoints_success_and_failure(guest_client)
     create_success = post(root_client, "/articles", json={
         "title": "Functional endpoint coverage article",
         "content": ARTICLE_CONTENT,
-        "tags": ["functional-tag", "coverage-tag"],
+        "topics": ["functional-topic", "coverage-topic"],
         "category": "distributed-systems",
     })
     assert create_success.status_code == 200, create_success.text
@@ -1075,7 +1082,7 @@ def test_article_create_and_new_page_endpoints_success_and_failure(guest_client)
     invalid_links = post(root_client, "/articles", json={
         "title": "Article with invalid links",
         "content": invalid_links_content,
-        "tags": ["functional-tag"],
+        "topics": ["functional-topic"],
         "category": "distributed-systems",
     })
     assert invalid_links.status_code == 422
@@ -1086,7 +1093,7 @@ def test_article_create_and_new_page_endpoints_success_and_failure(guest_client)
     create_failure = post(root_client, "/articles", json={
         "title": "a",
         "content": ARTICLE_CONTENT,
-        "tags": ["functional-tag"],
+        "topics": ["functional-topic"],
         "category": "distributed-systems",
     })
     assert create_failure.status_code == 422
@@ -1153,13 +1160,13 @@ def test_article_read_edit_update_status_endpoints_success_and_failure(guest_cli
     dynamodb_table.update_item(
         Key={"pk": f"POST#{article_id}", "sk": "META"},
         UpdateExpression="SET image_filename = :filename",
-        ExpressionAttributeValues={":filename": "sysdespro_1200x630.png"},
+        ExpressionAttributeValues={":filename": "branding_1200x630.png"},
     )
     image_doc = pq(get(root_client, f"/articles/{article_id}").text)
     image_schema = json.loads(image_doc('script[type="application/ld+json"]').text())
-    assert image_schema["image"][0].endswith("/sysdespro_1200x630.png")
-    assert image_schema["thumbnailUrl"].endswith("/sysdespro_1200x630.png")
-    assert image_doc('meta[property="og:image"]').attr("content").endswith("/sysdespro_1200x630.png")
+    assert image_schema["image"][0].endswith("/branding_1200x630.png")
+    assert image_schema["thumbnailUrl"].endswith("/branding_1200x630.png")
+    assert image_doc('meta[property="og:image"]').attr("content").endswith("/branding_1200x630.png")
     dynamodb_table.update_item(
         Key={"pk": f"POST#{article_id}", "sk": "META"},
         UpdateExpression="REMOVE image_filename",
@@ -1200,14 +1207,14 @@ def test_article_read_edit_update_status_endpoints_success_and_failure(guest_cli
     update_success = patch(root_client, f"/articles/{article_id}", json={
         "title": "Updated functional endpoint coverage article",
         "content": ARTICLE_CONTENT,
-        "tags": ["functional-tag", "coverage-tag"],
+        "topics": ["functional-topic", "coverage-topic"],
     })
     assert update_success.status_code == 200, update_success.text
     functional_state["article_slug"] = "updated-functional-endpoint-coverage-article"
     update_failure = patch(root_client, f"/articles/{article_id}", json={
         "title": "a",
         "content": ARTICLE_CONTENT,
-        "tags": ["functional-tag"],
+        "topics": ["functional-topic"],
     })
     assert update_failure.status_code == 422
 
@@ -1226,9 +1233,9 @@ def test_article_read_edit_update_status_endpoints_success_and_failure(guest_cli
     published_doc = pq(get(guest_client, f"/articles/{article_id}").text)
     assert published_doc('meta[name="robots"]').attr("content") == "index, follow"
 
-    published_tag_page = get(guest_client, "/articles?type=latest&status=published&tags=functional-tag")
-    assert published_tag_page.status_code == 200
-    assert "Updated functional endpoint coverage article" in pq(published_tag_page.text)("#articles").text()
+    published_topic_page = get(guest_client, "/articles?type=latest&status=published&topics=functional-topic")
+    assert published_topic_page.status_code == 200
+    assert "Updated functional endpoint coverage article" in pq(published_topic_page.text)("#articles").text()
 
     published_admin_doc = pq(get(root_client, f"/articles/{article_id}").text)
     assert published_admin_doc('#article-status-form input[name="status"][value="unpublished"]')
@@ -1262,8 +1269,8 @@ def test_article_read_edit_update_status_endpoints_success_and_failure(guest_cli
     assert owner["unpublished_posts_count"] == before_owner["unpublished_posts_count"] + 1
     category = dynamodb_table.get_item(Key={"pk": "CATEGORY", "sk": "distributed-systems"})["Item"]
     assert category["published_articles_count"] == before_category["published_articles_count"] - 1
-    hidden_tag_page = get(guest_client, "/articles?tags=functional-tag")
-    assert "Updated functional endpoint coverage article" not in pq(hidden_tag_page.text)("#articles").text()
+    hidden_topic_page = get(guest_client, "/articles?topics=functional-topic")
+    assert "Updated functional endpoint coverage article" not in pq(hidden_topic_page.text)("#articles").text()
     for path in (f"/articles/{article_id}", f"/@root-functional/{functional_state['article_slug']}"):
         assert get(guest_client, path, allow_redirects=False).status_code == 404
     assert get(root_client, f"/articles/{article_id}").status_code == 200
@@ -1274,58 +1281,58 @@ def test_article_read_edit_update_status_endpoints_success_and_failure(guest_cli
     assert get_dynamodb_article(article_id)["published_at"] == before_article["published_at"]
     assert get(guest_client, f"/articles/{article_id}").status_code == 200
 
-    remove_tag_success = patch(root_client, f"/articles/{article_id}", json={
-        "tags": ["coverage-tag"],
+    remove_topic_success = patch(root_client, f"/articles/{article_id}", json={
+        "topics": ["coverage-topic"],
     })
-    assert remove_tag_success.status_code == 200, remove_tag_success.text
-    removed_tag_page = get(guest_client, "/articles?type=latest&status=published&tags=functional-tag")
-    assert removed_tag_page.status_code == 200
-    assert "Updated functional endpoint coverage article" not in pq(removed_tag_page.text)("#articles").text()
+    assert remove_topic_success.status_code == 200, remove_topic_success.text
+    removed_topic_page = get(guest_client, "/articles?type=latest&status=published&topics=functional-topic")
+    assert removed_topic_page.status_code == 200
+    assert "Updated functional endpoint coverage article" not in pq(removed_topic_page.text)("#articles").text()
 
     republish_success = post(root_client, f"/articles/{article_id}/status", json={"status": "published"})
     assert republish_success.status_code == 200, republish_success.text
-    current_tag_page = get(guest_client, "/articles?type=latest&status=published&tags=coverage-tag")
-    assert current_tag_page.status_code == 200
-    assert "Updated functional endpoint coverage article" in pq(current_tag_page.text)("#articles").text()
-    stale_tag_page = get(guest_client, "/articles?type=latest&status=published&tags=functional-tag")
-    assert stale_tag_page.status_code == 200
-    assert "Updated functional endpoint coverage article" not in pq(stale_tag_page.text)("#articles").text()
+    current_topic_page = get(guest_client, "/articles?type=latest&status=published&topics=coverage-topic")
+    assert current_topic_page.status_code == 200
+    assert "Updated functional endpoint coverage article" in pq(current_topic_page.text)("#articles").text()
+    stale_topic_page = get(guest_client, "/articles?type=latest&status=published&topics=functional-topic")
+    assert stale_topic_page.status_code == 200
+    assert "Updated functional endpoint coverage article" not in pq(stale_topic_page.text)("#articles").text()
 
-    restore_tags_success = patch(root_client, f"/articles/{article_id}", json={
-        "tags": ["functional-tag", "coverage-tag"],
+    restore_topics_success = patch(root_client, f"/articles/{article_id}", json={
+        "topics": ["functional-topic", "coverage-topic"],
     })
-    assert restore_tags_success.status_code == 200, restore_tags_success.text
+    assert restore_topics_success.status_code == 200, restore_topics_success.text
     restore_publish_success = post(root_client, f"/articles/{article_id}/status", json={"status": "published"})
     assert restore_publish_success.status_code == 200, restore_publish_success.text
 
-    rename_tag_success = patch(root_client, "/tags/coverage-tag", json={
-        "name": "Coverage Tag Updated",
+    rename_topic_success = patch(root_client, "/topics/coverage-topic", json={
+        "name": "Coverage Topic Updated",
         "image_action": "keep",
         "image_file": None,
     })
-    assert rename_tag_success.status_code == 200, rename_tag_success.text
-    renamed_old_tag_page = get(
+    assert rename_topic_success.status_code == 200, rename_topic_success.text
+    renamed_old_topic_page = get(
         guest_client,
-        "/articles?type=latest&status=published&tags=coverage-tag",
+        "/articles?type=latest&status=published&topics=coverage-topic",
         allow_redirects=False,
     )
-    assert renamed_old_tag_page.status_code == 200
-    assert "Updated functional endpoint coverage article" in pq(renamed_old_tag_page.text)("#articles").text()
-    immutable_tag_slug = patch(root_client, "/tags/coverage-tag", json={"slug": "coverage-tag-updated"})
-    assert immutable_tag_slug.status_code == 422
+    assert renamed_old_topic_page.status_code == 200
+    assert "Updated functional endpoint coverage article" in pq(renamed_old_topic_page.text)("#articles").text()
+    immutable_topic_slug = patch(root_client, "/topics/coverage-topic", json={"slug": "coverage-topic-updated"})
+    assert immutable_topic_slug.status_code == 422
 
     category_article_page = get(guest_client, "/articles?category=distributed-systems")
     assert category_article_page.status_code == 200
     assert "Updated functional endpoint coverage article" in pq(category_article_page.text)("#articles").text()
-    category_tag_article_page = get(
+    category_topic_article_page = get(
         guest_client,
-        "/articles?category=distributed-systems&tags=functional-tag",
+        "/articles?category=distributed-systems&topics=functional-topic",
     )
-    assert category_tag_article_page.status_code == 200
-    category_tag_doc = pq(category_tag_article_page.text)
-    expected_title = "Functional-Tag Articles in Distributed Systems"
-    assert expected_title in category_tag_doc("head title").text()
-    assert category_tag_doc("main h1").text() == expected_title
+    assert category_topic_article_page.status_code == 200
+    category_topic_doc = pq(category_topic_article_page.text)
+    expected_title = "Functional-Topic Articles in Distributed Systems"
+    assert expected_title in category_topic_doc("head title").text()
+    assert category_topic_doc("main h1").text() == expected_title
     category_item = dynamodb_table.get_item(
         Key={"pk": "CATEGORY", "sk": "distributed-systems"}
     )["Item"]
@@ -1355,7 +1362,7 @@ def test_categories_page_and_admin_update_endpoints(guest_client):
     schema = json.loads(doc('script[type="application/ld+json"]').text())
     assert schema["@type"] == "CollectionPage"
     assert len(doc("#categories .card")) > 1
-    assert doc('a[href="/articles?category=distributed-systems"]')
+    assert doc('a[href="/categories/distributed-systems"]')
     category_edit_path = "/categories/distributed-systems/edit"
     assert not doc(f'a[href="{category_edit_path}"]')
     assert pq(get(root_client, "/categories").text)(f'a[href="{category_edit_path}"]')
@@ -1371,6 +1378,13 @@ def test_categories_page_and_admin_update_endpoints(guest_client):
         "name": name,
         "description": description,
         "meta_description": "Search summary for distributed architecture and its trade-offs.",
+        "meta_title": "Distributed Architecture Guide",
+        "long_description": "Learn how services coordinate.\nCompare availability and consistency.",
+        "use_cases": "Coordinate systems across regions.",
+        "engineering_tips": "Measure failure recovery time.",
+        "faq": [{"question": "How do services coordinate?", "answer": "They exchange messages."}],
+        "resources": [{"title": "Architecture resource", "url": "https://example.com/architecture"}],
+        "official_url": "https://example.com/",
         "image_action": "keep",
     })
     assert update_success.status_code == 200, update_success.text
@@ -1382,27 +1396,70 @@ def test_categories_page_and_admin_update_endpoints(guest_client):
     assert collection('main h1 + p').text() == description
     assert collection('meta[name="description"]').attr('content') == "Search summary for distributed architecture and its trade-offs."
     assert collection('meta[property="og:description"]').attr('content') == collection('meta[name="description"]').attr('content')
+    category_entry = get(guest_client, "/categories/distributed-systems")
+    assert category_entry.status_code == 200, category_entry.text
+    category_entry = pq(category_entry.text)
+    assert category_entry("main h1").text() == name
+    assert category_entry("title").text().startswith("Distributed Architecture Guide |")
+    assert category_entry('meta[name="description"]').attr("content") == collection('meta[name="description"]').attr("content")
+    assert category_entry('meta[name="robots"]').attr("content") == "noindex, follow"
+    assert urlsplit(category_entry('link[rel="canonical"]').attr("href")).path == "/categories/distributed-systems"
+    assert "Measure failure recovery time." in category_entry("main").text()
+    assert category_entry('a[href="https://example.com/architecture"]').attr("rel") == "nofollow noopener noreferrer"
+    assert category_entry('a[href="/categories/distributed-systems#latest-articles"]')
+    assert not category_entry(f'a[href="{category_edit_path}"]')
+
+    filtered = get(guest_client, "/categories?prefix=DISTRIBUTED%20AR")
+    assert filtered.status_code == 200
+    filtered_doc = pq(filtered.text)
+    assert len(filtered_doc("#categories .card")) == 1
+    assert filtered_doc("#categories .card-title").text() == name
+    assert filtered_doc('meta[name="robots"]').attr("content") == "noindex, follow"
+    assert urlsplit(filtered_doc('link[rel="canonical"]').attr("href")).query == ""
+    fragment_url = urlsplit(filtered_doc("#category-filters").attr("data-url"))
+    assert fragment_url.netloc == urlsplit(os.environ["API_TEST_BASE_URL"]).netloc
+    for client, can_edit in [(root_client, True), (regular_client, False), (guest_client, False)]:
+        fragment = get(client, f"{fragment_url.path}?prefix=distributed-sy")
+        assert fragment.status_code == 200
+        assert fragment.headers["cache-control"] == "private, no-store"
+        assert pq(fragment.text)(".card-title").text() == name
+        assert bool(pq(fragment.text)(f'a[href="{category_edit_path}"]')) == can_edit
+    empty = get(guest_client, f"{fragment_url.path}?prefix=no-such-category")
+    assert empty.status_code == 200
+    assert not empty.text.strip()
+
     topic_description = "Understand service contracts and practical API trade-offs"
     topic_summary = "Articles about service contracts, compatibility, API decisions, versioning strategies, request validation, failure handling, operational visibility, and production trade-offs."
-    topic_update = patch(root_client, "/tags/functional-tag", json={"description": topic_description, "meta_description": topic_summary})
+    topic_update = patch(root_client, "/topics/functional-topic", json={
+        "description": topic_description, "meta_description": topic_summary, "meta_title": "Service Contracts Guide",
+        "faq": [{"question": "What is a service contract?", "answer": "An agreement about service behavior."}],
+    })
     assert topic_update.status_code == 200, topic_update.text
-    topic_collection = pq(get(guest_client, "/articles?tags=functional-tag").text)
+    topic_collection = pq(get(guest_client, "/articles?topics=functional-topic").text)
     assert topic_collection('main h1 + p').text() == topic_description
     assert topic_collection('meta[name="description"]').attr('content') == topic_summary
-    assert topic_description in get(root_client, "/tags/functional-tag/edit").text
-    directory_response = guest_client.get(f"{WEB_TEST_BASE_URL}/tags?prefix=functional-tag", timeout=30)
+    assert topic_description in get(root_client, "/topics/functional-topic/edit").text
+    topic_entry = get(guest_client, "/topics/functional-topic")
+    assert topic_entry.status_code == 200, topic_entry.text
+    topic_entry = pq(topic_entry.text)
+    assert topic_entry("title").text().startswith("Service Contracts Guide |")
+    assert topic_entry('meta[property="og:description"]').attr("content") == topic_summary
+    assert topic_entry("main h3").eq(0).text() == "What is a service contract?"
+    assert topic_entry('[data-auth-action="subscribe"]')
+    assert not topic_entry('a[href="/topics/functional-topic/edit"]')
+    directory_response = guest_client.get(f"{WEB_TEST_BASE_URL}/topics?prefix=functional-topic", timeout=30)
     assert directory_response.status_code == 200
     assert directory_response.headers['content-type'].startswith('text/html')
     topic_directory = pq(directory_response.text)
     assert topic_directory('main h1').text() == 'Search Topics'
-    assert topic_directory(".tag .card-text").text() == topic_description
-    topic_edit = 'a[href="/tags/functional-tag/edit"]'
+    assert topic_directory(".topic .card-text").text() == topic_description
+    topic_edit = 'a[href="/topics/functional-topic/edit"]'
     assert not topic_directory(topic_edit)
-    editor_directory = root_client.get(f"{WEB_TEST_BASE_URL}/tags?prefix=functional-tag", timeout=30)
+    editor_directory = root_client.get(f"{WEB_TEST_BASE_URL}/topics?prefix=functional-topic", timeout=30)
     assert editor_directory.status_code == 200
     assert pq(editor_directory.text)(topic_edit)
     for client, can_edit in [(root_client, True), (regular_client, False), (guest_client, False)]:
-        fragment = get(client, "/tags-fragment?prefix=functional-tag")
+        fragment = get(client, "/topics-fragment?prefix=functional-topic")
         assert fragment.status_code == 200
         assert fragment.headers["cache-control"] == "private, no-store"
         assert bool(pq(fragment.text)(topic_edit)) == can_edit
@@ -1617,29 +1674,29 @@ def test_contact_message_endpoint_success_and_validation_failure(guest_client):
     assert failure.status_code == 422
 
 
-def test_tag_edit_and_update_endpoints_success_and_failure():
+def test_topic_edit_and_update_endpoints_success_and_failure():
     root_client = get_logged_in_client(root_user)
     regular_client = get_logged_in_client(regular_user)
 
-    edit_success = get(root_client, "/tags/functional-tag/edit")
+    edit_success = get(root_client, "/topics/functional-topic/edit")
     assert edit_success.status_code == 200, edit_success.text
-    assert "Slug: functional-tag" in pq(edit_success.text).text()
-    edit_failure = get(regular_client, "/tags/functional-tag/edit")
+    assert "Slug: functional-topic" in pq(edit_success.text).text()
+    edit_failure = get(regular_client, "/topics/functional-topic/edit")
     assert edit_failure.status_code == 403
 
-    update_success = patch(root_client, "/tags/functional-tag", json={
-        "name": "Functional Tag Updated",
+    update_success = patch(root_client, "/topics/functional-topic", json={
+        "name": "Functional Topic Updated",
         "image_action": "keep",
         "image_file": None,
     })
     assert update_success.status_code == 200, update_success.text
-    update_failure = patch(root_client, "/tags/functional-tag", json={
+    update_failure = patch(root_client, "/topics/functional-topic", json={
         "name": "X",
         "image_action": "keep",
     })
     assert update_failure.status_code == 422
-    immutable_slug = patch(root_client, "/tags/functional-tag", json={
-        "slug": "functional-tag-updated",
+    immutable_slug = patch(root_client, "/topics/functional-topic", json={
+        "slug": "functional-topic-updated",
     })
     assert immutable_slug.status_code == 422
 
@@ -1683,14 +1740,14 @@ def test_admin_page_sitemap_and_cache_endpoints_success_and_failure(guest_client
     assert sitemap_success.json()["sitemap_url"] == f"{os.getenv('WEB_TEST_BASE_URL')}/sitemap.xml"
     for _ in range(100):
         sitemap = get(guest_client, "/sitemap.xml")
-        if sitemap.status_code == 200 and "/functional-tag/articles" in sitemap.text:
+        if sitemap.status_code == 200 and "/functional-topic/articles" in sitemap.text:
             break
         time.sleep(0.1)
     assert sitemap.status_code == 200
-    assert "/tags" in sitemap.text
-    assert "/functional-tag/articles" in sitemap.text
-    assert "/popular/functional-tag/articles" in sitemap.text
-    assert "/Functional Tag Updated/articles" not in sitemap.text
+    assert "/topics" in sitemap.text
+    assert "/functional-topic/articles" in sitemap.text
+    assert "/popular/functional-topic/articles" in sitemap.text
+    assert "/Functional Topic Updated/articles" not in sitemap.text
     sitemap_failure = post(regular_client, "/generate-sitemap", json={})
     assert sitemap_failure.status_code == 403
 
@@ -1698,35 +1755,35 @@ def test_admin_page_sitemap_and_cache_endpoints_success_and_failure(guest_client
     assert cache_success.status_code == 200, cache_success.text
     assert cache_success.json()["success"] is True
     assert cache_success.json()["items_count"] == 1
-    cache_paths = post(root_client, "/drop-cdn-cache", json={"paths": ["/articles", "/tags/*"]})
+    cache_paths = post(root_client, "/drop-cdn-cache", json={"paths": ["/articles", "/topics/*"]})
     assert cache_paths.status_code == 200, cache_paths.text
     assert cache_paths.json()["items_count"] == 2
     cache_failure = post(regular_client, "/drop-cdn-cache", json={})
     assert cache_failure.status_code == 403
 
 
-def test_tag_subscription_create_and_delete():
+def test_topic_subscription_create_and_delete():
     root_user_client = get_logged_in_client(root_user)
-    tags = ["lifecycle-tag", "lifecycle-combination"]
-    response = post(root_user_client, "/tag-subscriptions", json={"tags": tags})
+    topics = ["lifecycle-topic", "lifecycle-combination"]
+    response = post(root_user_client, "/topic-subscriptions", json={"topics": topics})
     assert response.status_code == 200, response.text
 
     fragment = pq(response.text)
-    subscription_id = fragment(".tag-subscription-block").attr("data-tag-subscription-id")
+    subscription_id = fragment(".topic-subscription-block").attr("data-topic-subscription-id")
     assert subscription_id
     assert "Subscribed" in response.text
 
-    subscriptions = get(root_user_client, "/tag-subscriptions")
+    subscriptions = get(root_user_client, "/topic-subscriptions")
     assert subscriptions.status_code == 200
-    assert any(item["id"] == subscription_id and item["tags"] == sorted(tags)
+    assert any(item["id"] == subscription_id and item["topics"] == sorted(topics)
                for item in subscriptions.json())
 
-    delete_response = delete(root_user_client, f"/tag-subscriptions/{subscription_id}")
+    delete_response = delete(root_user_client, f"/topic-subscriptions/{subscription_id}")
     assert delete_response.status_code == 200, delete_response.text
-    assert pq(delete_response.text)(".tag-subscription-block").attr("data-tag-subscription-id") == ""
+    assert pq(delete_response.text)(".topic-subscription-block").attr("data-topic-subscription-id") == ""
     assert "Subscribed" not in delete_response.text
 
-    subscriptions = get(root_user_client, "/tag-subscriptions")
+    subscriptions = get(root_user_client, "/topic-subscriptions")
     assert all(item["id"] != subscription_id for item in subscriptions.json())
 
 
@@ -1738,23 +1795,23 @@ def test_article_published_dispatch_matches_combinations_excludes_author_and_ren
     email_dir = Path("/app/.emails")
     existing_emails = set(email_dir.glob("*.eml"))
 
-    root_subscription = post(root_client, "/tag-subscriptions", json={
-        "tags": ["notification-tag3"],
+    root_subscription = post(root_client, "/topic-subscriptions", json={
+        "topics": ["notification-tag3"],
     })
     assert root_subscription.status_code == 200, root_subscription.text
-    author_subscription = post(author_client, "/tag-subscriptions", json={
-        "tags": ["notification-tag1"],
+    author_subscription = post(author_client, "/topic-subscriptions", json={
+        "topics": ["notification-tag1"],
     })
     assert author_subscription.status_code == 200, author_subscription.text
-    combination_subscription = post(combination_client, "/tag-subscriptions", json={
-        "tags": ["notification-tag2", "notification-tag3"],
+    combination_subscription = post(combination_client, "/topic-subscriptions", json={
+        "topics": ["notification-tag2", "notification-tag3"],
     })
     assert combination_subscription.status_code == 200, combination_subscription.text
 
     create_response = post(author_client, "/articles", json={
         "title": "Combination notification integration article",
         "content": ARTICLE_CONTENT,
-        "tags": ["notification-tag1", "notification-tag2", "notification-tag3"],
+        "topics": ["notification-tag1", "notification-tag2", "notification-tag3"],
         "category": "distributed-systems",
     })
     assert create_response.status_code == 200, create_response.text
@@ -1780,13 +1837,13 @@ def test_article_published_dispatch_matches_combinations_excludes_author_and_ren
     root_html = messages["root@example.com"].get_body("html").get_content()
     assert f"Hello {get_dynamodb_user_by_email('root@example.com')['name']}" in root_html
     assert "notification-tag3" in root_html
-    assert "tags=notification-tag3" in root_html
+    assert "topics=notification-tag3" in root_html
     assert "notification-tag2 + notification-tag3" not in root_html
     assert "Best regards" in root_html
 
     combination_html = messages["regular2@example.com"].get_body("html").get_content()
     assert "notification-tag2 + notification-tag3" in combination_html
-    assert "tags=notification-tag2&amp;tags=notification-tag3" in combination_html
+    assert "topics=notification-tag2&amp;topics=notification-tag3" in combination_html
     assert "Read article" in combination_html
 
 
@@ -1824,7 +1881,7 @@ def test_legacy_slug_urls_redirect_only_for_existing_entities(guest_client):
 
 @pytest.mark.parametrize("path", [
     "/articles", "/articles-fragment", "/latest/articles",
-    "/users", "/latest/users", "/users-fragment", "/tags",
+    "/users", "/latest/users", "/users-fragment", "/topics",
     "/@root-functional",
 ])
 def test_query_endpoints_ignore_undeclared_parameters(guest_client, path):
@@ -1834,7 +1891,7 @@ def test_query_endpoints_ignore_undeclared_parameters(guest_client, path):
 
 @pytest.mark.parametrize("path", [
     "/articles", "/articles-fragment", "/latest/articles",
-    "/users", "/latest/users", "/users-fragment", "/tags",
+    "/users", "/latest/users", "/users-fragment", "/topics",
     "/@root-functional",
 ])
 def test_query_endpoints_validate_declared_parameters_with_unknown_parameters(guest_client, path):
@@ -1842,7 +1899,7 @@ def test_query_endpoints_validate_declared_parameters_with_unknown_parameters(gu
     assert response.status_code == 422, (path, response.status_code, response.text)
 
 
-@pytest.mark.parametrize("path", ["/articles", "/users", "/tags", "/@root-functional"])
+@pytest.mark.parametrize("path", ["/articles", "/users", "/topics", "/@root-functional"])
 def test_collection_pagination_uses_api_buttons_without_cursor_links(guest_client, path):
     response = guest_client.get(f"{WEB_TEST_BASE_URL}{path}?limit=1", timeout=30)
     assert response.status_code == 200, response.text
@@ -1859,7 +1916,7 @@ def test_collection_pagination_uses_api_buttons_without_cursor_links(guest_clien
     query.update({"offset": [button.attr("data-offset")], "limit": ["1"]})
     fragment = get(guest_client, endpoint.path + "?" + urlencode(query, doseq=True))
     assert fragment.status_code == 200, fragment.text
-    assert pq(fragment.text)(".article, .user, .tag")
+    assert pq(fragment.text)(".article, .user, .topic")
     # Existing web pagination URLs redirect to the first page; only API fragments paginate.
     next_page = guest_client.get(
         f"{WEB_TEST_BASE_URL}{path}?" + urlencode({"limit": 1, "offset": button.attr("data-offset")}),
@@ -1877,13 +1934,13 @@ def test_collection_pagination_uses_api_buttons_without_cursor_links(guest_clien
 
 
 def test_search_and_empty_archives_are_not_indexable(guest_client):
-    response = guest_client.get(f"{WEB_TEST_BASE_URL}/tags?prefix=cache&limit=1", timeout=30)
+    response = guest_client.get(f"{WEB_TEST_BASE_URL}/topics?prefix=cache&limit=1", timeout=30)
     assert response.status_code == 200
     search = pq(response.text)
     assert search('meta[name="robots"]').attr("content") == "noindex, follow"
     assert parse_qs(urlsplit(search('link[rel="canonical"]').attr("href")).query) == {
         "prefix": ["cache"], "limit": ["1"]}
-    empty = pq(get(guest_client, "/seo-audit-nonexistent-tag/articles").text)
+    empty = pq(get(guest_client, "/seo-audit-nonexistent-topic/articles").text)
     assert empty('meta[name="robots"]').attr("content") == "noindex, follow"
     missing_category = get(guest_client, "/articles?category=seo-audit-nonexistent")
     assert missing_category.status_code == 200
@@ -1901,7 +1958,7 @@ def test_profile_id_redirect_preserves_query(guest_client):
     assert response.headers["Location"] == "/@root-functional?limit=1"
 
 
-def test_discovery_tag_suggestions_skip_empty_pages_and_keep_editor_tags(guest_client):
+def test_discovery_topic_suggestions_skip_empty_pages_and_keep_editor_topics(guest_client):
     slugs = ["zz-discovery-a", "zz-discovery-b", "zz-discovery-c"]
     keys = []
     try:
@@ -1911,17 +1968,17 @@ def test_discovery_tag_suggestions_skip_empty_pages_and_keep_editor_tags(guest_c
             dynamodb_table.put_item(Item=key | {
                 "name": slug, "tag_type_pk": "POST_TAG", "tag_name_sk": slug,
                 "created_at": 1, "rating_sk": 1, "posts_count": count})
-        response = get(guest_client, "/tags?prefix=zz-discovery&limit=1&published_only=true")
+        response = get(guest_client, "/topics?prefix=zz-discovery&limit=1&published_only=true")
         assert response.status_code == 200, response.text
-        assert [tag["slug"] for tag in response.json()] == [slugs[2]]
+        assert [topic["slug"] for topic in response.json()] == [slugs[2]]
         assert response.json()[0]["articles_count"] == 2
-        unfiltered = get(guest_client, "/tags?prefix=zz-discovery&limit=1")
+        unfiltered = get(guest_client, "/topics?prefix=zz-discovery&limit=1")
         assert unfiltered.status_code == 200, unfiltered.text
         assert unfiltered.json()[0]["slug"] == slugs[0]
         assert unfiltered.json()[0]["articles_count"] == 0
-        assert get(guest_client, "/tags?prefix=zz-discovery-missing&limit=1&published_only=true").json() == []
+        assert get(guest_client, "/topics?prefix=zz-discovery-missing&limit=1&published_only=true").json() == []
         listing = pq(get(guest_client, "/articles").text)
-        assert parse_qs(urlsplit(listing("#tags-input").attr("data-url")).query)["published_only"] == ["1"]
+        assert parse_qs(urlsplit(listing("#topics-input").attr("data-url")).query)["published_only"] == ["1"]
     finally:
         for key in keys:
             dynamodb_table.delete_item(Key=key)
@@ -1955,12 +2012,12 @@ def test_related_articles_autoload_pages_are_public_unique_and_source_scoped(gue
     client = get_logged_in_client(root_user)
     owner_id = get_logged_in_user_id(root_user)
     set_dynamodb_user_permissions(owner_id, ['root'])
-    tag = 'related-' + uuid.uuid4().hex[:8]
+    topic = 'related-' + uuid.uuid4().hex[:8]
 
-    def create(number, tags, published=True):
+    def create(number, topics, published=True):
         response = post(client, '/articles', json={
-            'title': f'Related {tag} {number}', 'content': 'Related pagination regression. ' * 200,
-            'category': 'distributed-systems', 'tags': tags,
+            'title': f'Related {topic} {number}', 'content': 'Related pagination regression. ' * 200,
+            'category': 'distributed-systems', 'topics': topics,
         })
         assert response.status_code == 200, response.text
         path = urlsplit(response.json()).path
@@ -1973,10 +2030,10 @@ def test_related_articles_autoload_pages_are_public_unique_and_source_scoped(gue
             assert response.status_code == 200, response.text
         return article_id, path
 
-    expected = {create(number, [tag, tag + '-second'])[1] for number in range(12)}
-    private_id, private_path = create('private', [tag, tag + '-second'], published=False)
-    _, unrelated_path = create('unrelated', [tag + '-unrelated'])
-    source_id, source_path = create('source', [tag, tag + '-second'])
+    expected = {create(number, [topic, topic + '-second'])[1] for number in range(12)}
+    private_id, private_path = create('private', [topic, topic + '-second'], published=False)
+    _, unrelated_path = create('unrelated', [topic + '-unrelated'])
+    source_id, source_path = create('source', [topic, topic + '-second'])
     page = get(guest_client, f'/articles/{source_id}')
     assert page.status_code == 200, page.text
     doc = pq(page.text)
@@ -2004,7 +2061,7 @@ def test_related_articles_autoload_pages_are_public_unique_and_source_scoped(gue
     for params in ({'offset': 'invalid'}, {'offset': first_offset, 'limit': 0}, {'limit': 1000}):
         invalid = get(guest_client, endpoint + '?' + urlencode(params))
         assert invalid.status_code == 422, invalid.text
-    other_id = create('other-source', [tag, tag + '-second'])[0]
+    other_id = create('other-source', [topic, topic + '-second'])[0]
     wrong_source = get(guest_client, f'/articles/{other_id}/related-fragment?' + urlencode({'offset': first_offset}))
     assert wrong_source.status_code == 422, wrong_source.text
     private = get(guest_client, f'/articles/{private_id}/related-fragment')
@@ -2064,7 +2121,7 @@ def test_guest_article_controls_preserve_return_url_and_keep_support_public(gues
         )
 
 
-@pytest.mark.parametrize("path", ["/tags", "/articles-fragment", "/users-fragment", "/tags-fragment"])
+@pytest.mark.parametrize("path", ["/topics", "/articles-fragment", "/users-fragment", "/topics-fragment"])
 @pytest.mark.parametrize("offset", ["756028461", "invalid", "e30=", "W10=", "bnVsbA=="])
 def test_collection_routes_reject_malformed_pagination_offsets(guest_client, path, offset):
     response = get(guest_client, path + "?" + urlencode({"offset": offset}))
@@ -2086,21 +2143,21 @@ def test_profile_and_comment_offsets_are_bound_to_their_collection(guest_client)
 
 
 @pytest.mark.parametrize("path", [
-    "/", "/articles", "/latest/cache/articles", "/users", "/tags", "/@root-functional",
+    "/", "/articles", "/latest/cache/articles", "/users", "/topics", "/@root-functional",
     "/root-functional", "/posts", "/post-tags", "/login", "/articles/", "/missing-page",
 ])
 @pytest.mark.parametrize("method", ["GET", "HEAD"])
 def test_web_offsets_redirect_before_page_rendering_or_legacy_redirects(guest_client, path, method):
     response = guest_client.request(
         method, f"{WEB_TEST_BASE_URL}{path}",
-        params=[("tags", "cache"), ("offset", "756028461"), ("tags", "queues"),
+        params=[("topics", "cache"), ("offset", "756028461"), ("topics", "queues"),
                 ("limit", "5"), ("offset", "")],
         allow_redirects=False, timeout=30,
     )
     assert response.status_code == 308, response.text
     destination = urlsplit(response.headers["Location"])
     assert destination.path == path
-    assert parse_qs(destination.query) == {"tags": ["cache", "queues"], "limit": ["5"]}
+    assert parse_qs(destination.query) == {"topics": ["cache", "queues"], "limit": ["5"]}
     assert "offset" not in response.headers["Location"]
     if path == "/login":
         assert response.headers["Cache-Control"] == "no-store"
@@ -2117,7 +2174,7 @@ def test_email_notification_preferences_and_manual_actions_end_to_end(guest_clie
     admin = get_logged_in_client(root_user)
     owner_id = get_dynamodb_user_by_email(owner_data['email'])['id']
     user_path = f'/users/{owner_id}'
-    preferences = ('notify_article_status', 'notify_user_impressions', 'notify_article_impressions', 'notify_tag_articles')
+    preferences = ('notify_article_status', 'notify_user_impressions', 'notify_article_impressions', 'notify_topic_articles')
     directory = Path('/app/.emails')
     seen = set(directory.glob('*.eml'))
 
@@ -2141,7 +2198,7 @@ def test_email_notification_preferences_and_manual_actions_end_to_end(guest_clie
     title = f'Notification coverage {suffix}'
     created = post(owner, '/articles', json={
         'title': title, 'content': ARTICLE_CONTENT,
-        'category': 'distributed-systems', 'tags': ['notification-coverage'],
+        'category': 'distributed-systems', 'topics': ['notification-coverage'],
     })
     assert created.status_code == 200, created.text
     item = next(item for item in dynamodb_table.scan()['Items'] if item.get('title') == title)
@@ -2182,7 +2239,8 @@ def test_email_notification_preferences_and_manual_actions_end_to_end(guest_clie
     saved = get_dynamodb_user(owner_id)
     form = pq(get(owner, user_path + '/edit').text)
     for field in preferences:
-        assert saved[field] is False
+        storage_field = 'notify_tag_articles' if field == 'notify_topic_articles' else field
+        assert saved[storage_field] is False
         assert not form(f'#notifications input[name="{field}"]:checked')
     assert post(admin, article_path + '/status', json={'status': 'unpublished'}).status_code == 200
     assert post(admin, article_path + '/status', json={'status': 'published'}).status_code == 200
@@ -2192,14 +2250,14 @@ def test_email_notification_preferences_and_manual_actions_end_to_end(guest_clie
         assert post(actor, path, json={'action': action}).status_code == 200
     assert not emails()
 
-    tag = f'notification-{suffix[:12]}'
-    assert post(owner, '/tag-subscriptions', json={'tags': [tag]}).status_code == 200
+    topic = f'notification-{suffix[:12]}'
+    assert post(owner, '/topic-subscriptions', json={'topics': [topic]}).status_code == 200
     for enabled in (False, True):
-        assert patch(owner, user_path, json={'notify_tag_articles': enabled}).status_code == 200
+        assert patch(owner, user_path, json={'notify_topic_articles': enabled}).status_code == 200
         tagged_title = f'Interest email {enabled} {suffix}'
         created = post(actor, '/articles', json={
             'title': tagged_title, 'content': ARTICLE_CONTENT,
-            'category': 'distributed-systems', 'tags': [tag],
+            'category': 'distributed-systems', 'topics': [topic],
         })
         assert created.status_code == 200, created.text
         tagged = next(item for item in dynamodb_table.scan()['Items'] if item.get('title') == tagged_title)
@@ -2281,7 +2339,7 @@ def test_engagement_endpoints_and_notifications_end_to_end(guest_client):
     seen = set(directory.glob('*.eml'))
     title = 'Engagement coverage ' + suffix
     created = post(owner, '/articles', json={'title': title, 'content': ARTICLE_CONTENT,
-                                            'tags': ['engagement'], 'category': 'distributed-systems'})
+                                            'topics': ['engagement'], 'category': 'distributed-systems'})
     assert created.status_code == 200, created.text
     item = next(item for item in dynamodb_table.scan()['Items'] if item.get('title') == title)
     path = '/articles/' + item['id']
@@ -2556,7 +2614,7 @@ def test_crypto_support_wallets_save_select_and_render(guest_client):
     assert patch(owner, profile, json={"crypto_wallets": [{**wallets[0], "address": "bad address"}]}).status_code == 422
 
     data = {"title": "Crypto support " + identity, "content": "<p>Article with crypto support wallets.</p>" * 150, "category": "other",
-            "tags": ["crypto"], "support_providers": [], "support_wallets": ["btc"]}
+            "topics": ["crypto"], "support_providers": [], "support_wallets": ["btc"]}
     assert post(owner, "/articles", json={**data, "support_wallets": ["not-owned"]}).status_code == 422
     created = post(owner, "/articles", json=data)
     assert created.status_code == 200, created.text
@@ -2927,7 +2985,7 @@ def test_presence_routes_all_account_updates_to_site_notifications_with_atomic_c
     assert followed.status_code == 200, followed.text
     assert get(receiver, '/notifications/status').json()['unread_count'] == 1
     assert post(receiver, '/articles', json={'title': 'Site notifications ' + suffix,
-        'content': '<p>An article for live notification routing.</p>' * 150, 'category': 'other', 'tags': ['site-alerts']}).status_code == 200
+        'content': '<p>An article for live notification routing.</p>' * 150, 'category': 'other', 'topics': ['site-alerts']}).status_code == 200
     owned = get_dynamodb_user(receiver_id)
     # No notification delivery is allowed to overwrite profile timestamps.
     before_presence = owned.get('updated_at')
@@ -3038,7 +3096,7 @@ def test_reports_count_targets_and_article_owner_atomically_without_changing_dat
     for index in range(2):
         created = post(owner, '/articles', json={
             'title': f'Report target {suffix} {index}', 'content': ARTICLE_CONTENT,
-            'category': 'distributed-systems', 'tags': ['report-test'],
+            'category': 'distributed-systems', 'topics': ['report-test'],
         })
         assert created.status_code == 200, created.text
         page = get(owner, created.json())
@@ -3125,7 +3183,7 @@ def test_reports_count_targets_and_article_owner_atomically_without_changing_dat
     assert get_dynamodb_user(owner_id)['article_reports_count'] == 8
 
 
-def test_home_article_finder_uses_public_categories_tags_and_existing_listings(guest_client):
+def test_home_article_finder_uses_public_categories_topics_and_existing_listings(guest_client):
     suffix = uuid.uuid4().hex[:10]
     identity = {'sub': 'finder-' + suffix, 'iss': 'finder-tests',
                 'email': f'finder-{suffix}@example.com', 'name': 'Finder Creator'}
@@ -3140,16 +3198,16 @@ def test_home_article_finder_uses_public_categories_tags_and_existing_listings(g
             'description': 'Homepage finder regression.', 'published_articles_count': 0,
             'created_at': int(time.time() * 1000),
         })
-    public_tag = 'finder-public-' + suffix
-    draft_tag = 'finder-draft-' + suffix
+    public_topic = 'finder-public-' + suffix
+    draft_topic = 'finder-draft-' + suffix
     public_title = 'Public finder article ' + suffix
     draft_title = 'Private finder article ' + suffix
-    for category, tag, title, published in [
-        (public_category, public_tag, public_title, True),
-        (draft_category, draft_tag, draft_title, False),
+    for category, topic, title, published in [
+        (public_category, public_topic, public_title, True),
+        (draft_category, draft_topic, draft_title, False),
     ]:
         created = post(owner, '/articles', json={
-            'title': title, 'content': ARTICLE_CONTENT, 'category': category, 'tags': [tag],
+            'title': title, 'content': ARTICLE_CONTENT, 'category': category, 'topics': [topic],
         })
         assert created.status_code == 200, created.text
         if published:
@@ -3182,16 +3240,16 @@ def test_home_article_finder_uses_public_categories_tags_and_existing_listings(g
     assert 'nofollow' in write_link.attr('rel').split()
     assert parse_qs(urlsplit(write_link.attr('href')).query)['redirect_url'] == ['/articles/new']
 
-    tags_path = urlsplit(search.attr('data-tags-url')).path
-    public_tags = get(guest_client, tags_path + '?' + urlencode({
-        'prefix': public_tag, 'limit': 4, 'published_only': 'true',
+    topics_path = urlsplit(search.attr('data-topics-url')).path
+    public_topics = get(guest_client, topics_path + '?' + urlencode({
+        'prefix': public_topic, 'limit': 4, 'published_only': 'true',
     }))
-    assert public_tags.status_code == 200, public_tags.text
-    assert [(tag['slug'], tag['articles_count']) for tag in public_tags.json()] == [(public_tag, 1)]
-    assert get(guest_client, tags_path + '?' + urlencode({
-        'prefix': draft_tag, 'limit': 4, 'published_only': 'true',
+    assert public_topics.status_code == 200, public_topics.text
+    assert [(topic['slug'], topic['articles_count']) for topic in public_topics.json()] == [(public_topic, 1)]
+    assert get(guest_client, topics_path + '?' + urlencode({
+        'prefix': draft_topic, 'limit': 4, 'published_only': 'true',
     })).json() == []
-    for params in [{'category': public_category}, {'tags': public_tag}]:
+    for params in [{'category': public_category}, {'topics': public_topic}]:
         response = get(guest_client, listing_path + '?' + urlencode(params))
         assert response.status_code == 200, response.text
         listing = pq(response.text)
@@ -3211,7 +3269,7 @@ def test_home_article_finder_uses_public_categories_tags_and_existing_listings(g
     owner_form = get_index(owner)('#home-search-form')
     assert urlsplit(owner_form('a').eq(1).attr('href')).path == '/articles/new'
     draft_listing = get(owner, listing_path + '?' + urlencode({
-        'category': draft_category, 'status': 'unpublished', 'type': 'popular', 'tags': draft_tag,
+        'category': draft_category, 'status': 'unpublished', 'type': 'popular', 'topics': draft_topic,
     }))
     assert draft_listing.status_code == 200, draft_listing.text
     draft_doc = pq(draft_listing.text)
@@ -3235,7 +3293,7 @@ def test_article_category_names_follow_category_changes_and_backfill_is_guarded(
     })['Item']['name']
     created = post(owner, '/articles', json={
         'title': 'Category snapshot ' + suffix, 'content': ARTICLE_CONTENT,
-        'category': 'distributed-systems', 'tags': ['snapshot-test'],
+        'category': 'distributed-systems', 'topics': ['snapshot-test'],
     })
     assert created.status_code == 200, created.text
     owner_page = pq(get(owner, created.json()).text)
@@ -3250,7 +3308,7 @@ def test_article_category_names_follow_category_changes_and_backfill_is_guarded(
     assert item['category'] == 'caching'
     assert item['category_name'] == 'Caching'
     card_page = pq(get(owner, f'/users/{item["user_id"]}/articles-fragment?status=unpublished').text)
-    assert card_page('.article-badges a[href="/articles?category=caching"]').text() == 'Caching'
+    assert card_page('.article-badges a[href="/categories/caching"]').text() == 'Caching'
 
     dynamodb_table.update_item(Key=key, UpdateExpression='REMOVE category_name')
     legacy = dynamodb_table.get_item(Key=key, ConsistentRead=True)['Item']
@@ -3287,7 +3345,7 @@ def test_article_provenance_is_validated_persisted_and_kept_out_of_public_conten
     source = {'url': f'https://medium.com/@example/original-{suffix}/', 'published_at': 1767225600000}
     generation = {'model': 'provenance-test-model', 'version': 'test-snapshot', 'reasoning_effort': 'high'}
     payload = {'title': 'Article provenance ' + suffix, 'content': ARTICLE_CONTENT,
-               'category': 'distributed-systems', 'tags': ['provenance-test'],
+               'category': 'distributed-systems', 'topics': ['provenance-test'],
                'source': source, 'generation': generation}
     for invalid in ({'source': {**source, 'published_at': True}},
                     {'source': {'url': 'javascript:alert(1)'}},
@@ -3340,9 +3398,9 @@ def test_article_provenance_is_validated_persisted_and_kept_out_of_public_conten
 
 @pytest.mark.parametrize('endpoint', ['/login', '/logout'])
 @pytest.mark.parametrize('destination', [
-    '/articles?tags=openai-gpt-image-2-0-и-2-5-одинаковый-оригинал-и-один-промпт',
-    '/articles/日本語?tags=café&next=%2Ftags#résultats',
-    '/articles?tags=openai-gpt-image-%D0%B8&limit=10',
+    '/articles?topics=openai-gpt-image-2-0-и-2-5-одинаковый-оригинал-и-один-промпт',
+    '/articles/日本語?topics=café&next=%2Ftags#résultats',
+    '/articles?topics=openai-gpt-image-%D0%B8&limit=10',
 ])
 def test_auth_handoffs_encode_unicode_return_urls_without_double_encoding(endpoint, destination):
     expected = quote(destination, safe="/#%[]=:;$&()+,!?*@'~")
