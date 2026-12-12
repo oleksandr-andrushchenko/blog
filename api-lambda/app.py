@@ -190,6 +190,10 @@ async def add_no_robots_to_api(request: Request, call_next):
                             API_URL_ROUTES["linkedin-callback"]}:
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
+    if path == API_URL_ROUTES["email-auth"]:
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
     if (request.url.path.startswith("/users/") and
             request.url.path.rstrip("/").endswith("/login-methods")):
         response.headers["Cache-Control"] = "no-store"
@@ -619,6 +623,47 @@ async def update_bookmark(article_id: str, request: Request, cur_user: CurUserDe
     return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
 
 
+@route('post', 'email-auth')
+async def email_auth(request: Request, cur_user: OptCurUserDep):
+    from auth_action_service import require_action_request
+    from auth_session import complete_sign_in, set_token_cookie
+    from email_auth_service import run
+    from login_flow import browser_cookie, claim_login, pending_login, return_url
+    from shared_utils import InvalidTokenError
+
+    require_action_request(request)
+    body = await read_json_body(request)
+    state, linking = body.get('state'), body.get('link', False)
+    if type(linking) is not bool or (state is not None and (not isinstance(state, str) or linking)):
+        raise HTTPException(422, 'Invalid sign-in request')
+    if linking and (not cur_user or cur_user.status != UserStatus.ACTIVE):
+        raise HTTPException(403, 'Sign in to connect a login method')
+    if state is not None:
+        await to_thread(pending_login, request, state=state)
+
+    identity = await to_thread(run, body)
+    if identity is None:
+        return JSONResponse({'ok': True})
+    if linking:
+        try:
+            outcome = await to_thread(login_link_service.attach_login_identity, cur_user, identity, [])
+        except login_link_service.LoginLinkError as error:
+            outcome = error.reason
+        destination = get_url(request, 'edit-user', user_id=cur_user.id, absolute=True, login_link=outcome)
+        return JSONResponse({'redirect_url': destination + '#integrations'})
+
+    pending = (await to_thread(claim_login, request, state=state) if state is not None else
+               {'return_url': return_url(body.get('return_url'))})
+    try:
+        token, destination = await to_thread(complete_sign_in, identity, request, pending['return_url'], pending)
+    except InvalidTokenError as error:
+        raise HTTPException(401, str(error)) from None
+    response = JSONResponse({'redirect_url': destination})
+    set_token_cookie(token, response)
+    browser_cookie(response)
+    return response
+
+
 @route('post', 'begin-auth-action')
 async def begin_auth_action(request: Request):
     from auth_action_service import require_action_request, validate_intent
@@ -722,11 +767,14 @@ async def login_connection(user: UserDep, cur_user: CurUserDep):
 @route("post", "login-connection")
 async def connect_login_method(user: UserDep, cur_user: CurUserDep, request: Request):
     _integration_mutation(request)
-    result, binding = await to_thread(login_link_service.begin_connection, user, cur_user, request)
+    body = await read_json_body(request)
+    result, binding = await to_thread(login_link_service.begin_connection, user, cur_user, request,
+                                      provider=body.get('provider'))
     response = JSONResponse(result, headers={"Cache-Control": "no-store"})
-    response.set_cookie(login_link_service.COOKIE_NAME, binding,
-                        max_age=login_link_service.CONNECT_LIFETIME_MS // 1000,
-                        path=API_URL_ROUTES["login-link-callback"], secure=is_prod(), httponly=True, samesite="lax")
+    if binding is not None:
+        response.set_cookie(login_link_service.COOKIE_NAME, binding,
+                            max_age=login_link_service.CONNECT_LIFETIME_MS // 1000,
+                            path=API_URL_ROUTES["login-link-callback"], secure=is_prod(), httponly=True, samesite="lax")
     return response
 
 

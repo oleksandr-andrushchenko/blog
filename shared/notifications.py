@@ -27,7 +27,7 @@ def _access_log_url(value):
     if parts.path.rstrip("/") in {
         API_URL_ROUTES["facebook-page-callback"], API_URL_ROUTES["threads-callback"], API_URL_ROUTES["login-link-callback"],
         API_URL_ROUTES["linkedin-callback"], API_URL_ROUTES["pinterest-callback"],
-        WEB_AUTH_URL_ROUTES["login-callback"], WEB_AUTH_URL_ROUTES["logout-callback"],
+        WEB_AUTH_URL_ROUTES["login"], WEB_AUTH_URL_ROUTES["login-callback"], WEB_AUTH_URL_ROUTES["logout-callback"],
     }:
         return urlunsplit((parts.scheme, parts.netloc, parts.path, '', ''))
     return str(value)

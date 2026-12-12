@@ -138,7 +138,7 @@ def _is_api_request(method: str, url: str) -> bool:
         return True
     if re.fullmatch(r"/users/[^/]+/login-methods", path) or path == "/auth/login-link/callback":
         return True
-    if path == '/bookmarks' or path.startswith(('/bookmarks/', '/auth/actions', '/auth/welcome')):
+    if path in {'/bookmarks', '/auth/email'} or path.startswith(('/bookmarks/', '/auth/actions', '/auth/welcome')):
         return True
     if path.startswith('/notifications/') or path == '/presence' or (path.startswith('/messages/') and (method == 'POST' or path.endswith(('/history', '/fragment')))):
         return True

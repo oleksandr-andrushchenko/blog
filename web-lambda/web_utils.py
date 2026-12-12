@@ -2,7 +2,7 @@ from activity_counters import ACTIVITY_COUNTER_VERSION, ACTIVITY_TIMEZONE, activ
 from shared_utils import get_dynamodb_item
 from collections import Counter
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlparse
 
@@ -14,7 +14,7 @@ from web import HTTPException
 from web_route_metadata import WEB_AUTH_URL_ROUTES
 
 from app_config import (
-    get_auth_jwt_secret, get_auth_token_max_age, get_cognito_client_id,
+    get_auth_cookie_domain, get_cognito_client_id,
     get_cognito_domain, get_web_base_url, is_prod,
 )
 from shared_utils import *
@@ -28,54 +28,6 @@ from shared_utils import (
     query_dynamodb_table, Key,
     get_articles,
 )
-
-
-def get_login_redirect_url(callback_url: str) -> str:
-    if is_prod():
-        return (
-            f"https://{get_cognito_domain()}/oauth2/authorize"
-            f"?client_id={get_cognito_client_id()}"
-            f"&response_type=code"
-            f"&redirect_uri={quote(callback_url, safe='')}"
-            f"&scope=openid+email+profile"
-        )
-
-    return callback_url
-
-
-def get_user_token_by_code(code: str, callback_url: str, *, req=None, verifier=None, nonce=None) -> UserTokenDTO:
-    from cognito_auth import exchange_login_code
-
-    user_token = exchange_login_code(code, callback_url, verifier=verifier, nonce=nonce)
-    upsert_user_by_user_token(user_token, req=req)
-    return user_token
-
-
-def create_auth_jwt_token(token: UserTokenDTO) -> str:
-    expires_in = get_auth_token_max_age()
-
-    now = datetime.now(timezone.utc)
-    exp = now + timedelta(seconds=expires_in)
-
-    from jose import jwt
-    return jwt.encode(
-        claims={
-            "sub": token.sub,
-            "iss": "internal_auth",
-            "origin_iss": token.iss,
-            "sid": uuid.uuid4().hex,
-            "email": token.email,
-            "name": token.name,
-            "username": token.username,
-            "iat": int(now.timestamp()),
-            "exp": int(exp.timestamp()),
-            "type": "auth_token",
-            "aud": "blog",
-            "origin_aud": token.aud,
-        },
-        key=get_auth_jwt_secret(),
-        algorithm="HS256"
-    )
 
 
 def get_logout_redirect_url(callback_url: str) -> str:
@@ -376,29 +328,9 @@ def get_legacy_article_id_redirect_url(req, user_slug: str, article_id: str) -> 
     return get_article_url(req, article)
 
 
-def _auth_cookie_domain() -> str | None:
-    hostname = urlparse(get_web_base_url()).hostname
-    if not hostname or hostname in {"localhost", "127.0.0.1"} or "." not in hostname:
-        return None
-    return f".{hostname}"
-
-
-def set_token_cookie(token, response):
-    response.delete_cookie("token")
-    response.set_cookie(
-        key="token",
-        value=token,
-        httponly=True,
-        secure=is_prod(),
-        domain=_auth_cookie_domain(),
-        samesite="lax",
-        max_age=get_auth_token_max_age(),
-    )
-
-
 def drop_token_cookie(response):
     response.delete_cookie("token")
-    response.delete_cookie("token", domain=_auth_cookie_domain())
+    response.delete_cookie("token", domain=get_auth_cookie_domain())
 
 
 def notify_creator_link_click(owner_id, kind, link_id, article_id, actor_id, req):

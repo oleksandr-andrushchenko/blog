@@ -21,7 +21,17 @@ def start(client, action, pid=None, *, destination='/articles', topics=None):
     response = post(client, '/auth/actions', json=body, headers=HEADERS)
     assert response.status_code == 200, response.text
     assert 'no-store' in response.headers['Cache-Control']
-    return parse_qs(urlsplit(response.json()['login_url']).query)
+    login = urlsplit(response.json()['login_url'])
+    assert login.path == '/login'
+    state = parse_qs(login.query)['state'][0]
+    # Production shares this proof between sibling subdomains. The isolated test
+    # services use different hostnames, so pass the test's own cookie explicitly.
+    choice = client.get(WEB_TEST_BASE_URL + '/login',
+                        params={'state': state, 'provider': 'Google'},
+                        headers={'Cookie': 'login_browser=' + client.cookies.get('login_browser')},
+                        allow_redirects=False, timeout=30)
+    assert choice.status_code == 307, choice.text
+    return parse_qs(urlsplit(choice.headers['location']).query)
 
 
 def callback(client, params, identity, *, binding=None):
@@ -153,7 +163,7 @@ def test_action_cannot_be_injected_through_login_query_or_foreign_origin(library
     assert post(guest, '/auth/actions', json={'action': 'delete-account'}, headers=HEADERS).status_code == 422
     for invalid in (None, [], {}, 42):
         assert post(guest, '/auth/actions', json={'action': invalid}, headers=HEADERS).status_code == 422
-    response = get(guest, '/login', params={'action': 'bookmark', 'target': library[3][0]}, allow_redirects=False)
+    response = get(guest, '/login', params={'provider': 'Google', 'action': 'bookmark', 'target': library[3][0]}, allow_redirects=False)
     assert response.status_code == 307
     assert 'action' not in parse_qs(urlsplit(response.headers['location']).query)
 
@@ -161,7 +171,7 @@ def test_action_cannot_be_injected_through_login_query_or_foreign_origin(library
 def test_plain_signup_also_receives_welcome_but_next_login_does_not(library):
     guest = get_guest_client()
     proof = {'sub': uuid.uuid4().hex, 'iss': 'auth-actions', 'email': uuid.uuid4().hex + '@example.com'}
-    login = get(guest, '/login', params={'redirect_url': '/articles/new'}, allow_redirects=False)
+    login = get(guest, '/login', params={'provider': 'Google', 'redirect_url': '/articles/new'}, allow_redirects=False)
     params = parse_qs(urlsplit(login.headers['location']).query)
     response = callback(guest, params, proof)
     assert response.status_code == 302, response.text
@@ -171,7 +181,7 @@ def test_plain_signup_also_receives_welcome_but_next_login_does_not(library):
     assert result.json() == {'redirect_url': '/articles/new', 'welcome': True}
     assert acknowledge(guest).status_code == 200
     returning = get_guest_client()
-    login = get(returning, '/login', params={'redirect_url': '/articles/new'}, allow_redirects=False)
+    login = get(returning, '/login', params={'provider': 'Google', 'redirect_url': '/articles/new'}, allow_redirects=False)
     response = callback(returning, parse_qs(urlsplit(login.headers['location']).query), proof)
     assert response.status_code == 302, response.text
     assert response.headers['location'] == '/articles/new'
@@ -265,7 +275,7 @@ def test_welcome_is_account_owned_survives_abandoned_display_and_acknowledges_on
     # Closing before the modal opens must survive even deletion/expiry of the login record.
     dynamodb_table.delete_item(Key={'pk': 'USER#' + uid, 'sk': 'LOGIN_CONTINUATION'})
     returning = get_guest_client()
-    login = get(returning, '/login', params={'redirect_url': '/topics'}, allow_redirects=False)
+    login = get(returning, '/login', params={'provider': 'Google', 'redirect_url': '/topics'}, allow_redirects=False)
     assert callback(returning, parse_qs(urlsplit(login.headers['location']).query), proof).headers['location'] == '/auth/complete'
     assert complete(returning).json()['welcome'] is True
     before_seen = account()

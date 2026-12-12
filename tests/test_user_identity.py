@@ -74,7 +74,7 @@ def test_signin_never_falls_back_to_email_matching(monkeypatch, provider, email)
 @pytest.mark.parametrize('issuer', ['https://issuer.example/pool', 'example-provider'])
 @pytest.mark.parametrize('email', [None, 'same@example.com'])
 def test_session_cookie_retains_original_provider_identity(monkeypatch, issuer, email):
-    from web_utils import create_auth_jwt_token
+    from auth_session import create_auth_jwt_token
 
     monkeypatch.setitem(shared_utils.get_config(), 'auth_jwt_secret', 'test-session-secret')
     token = UserTokenDTO(sub='provider-sub', iss=issuer, email=email)

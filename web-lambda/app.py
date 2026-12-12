@@ -57,7 +57,6 @@ from web_deps import (
 )
 from web_utils import (
     CATALOG_PREVIEW_SIZE,
-    set_token_cookie,
     drop_token_cookie,
     ArticleQueryDTO,
     ArticleCommentQueryDTO,
@@ -94,7 +93,6 @@ from web_utils import (
     get_redirect_url,
     get_article_comments,
     get_latest_article_comments,
-    get_user_by_auth_token,
     find_topic,
     get_user_activities,
     get_user_topic_subscription_for_topics,
@@ -233,6 +231,7 @@ async def add_no_robots_to_auth_endpoints(request: Request, call_next):
     if request.url.path.rstrip("/") in WEB_AUTH_URL_ROUTES.values():
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
         response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
 
@@ -735,22 +734,51 @@ async def user_page(user: UserDep, articles_query_dto: ArticleQueryDep, cur_user
 
 @route("get", "edit-user", response_class=HTMLResponse)
 async def edit_user(user: UserDep, cur_user: CurUserDep) -> str:
+    from login_flow import login_providers
+
     verify_authorization(cur_user, Permission.UPDATE_USER, user)
     if cur_user.status == UserStatus.BANNED:
         raise UserBannedError
     return get_html_content("edit-user.html", {
         "cur_user": cur_user,
         "user": user,
+        "login_providers": login_providers(),
         "categories": get_categories()
     })
 
 
-@route("get", "login", response_class=RedirectResponse)
-async def login(request: Request) -> RedirectResponse:
-    from login_flow import begin_login, browser_cookie
+@route("get", "login", response_class=HTMLResponse)
+async def login(request: Request, cur_user: OptCurUserDep) -> HTMLResponse | RedirectResponse:
+    from login_flow import authorization_url, begin_login, browser_cookie, login_providers, pending_login, validate_provider
 
+    provider = request.query_params.get('provider')
+    state = request.query_params.get('state')
+    linking = request.query_params.get('link') == '1'
+    if provider is not None:
+        validate_provider(provider)
+    if linking and (provider != 'COGNITO' or state is not None or not cur_user or cur_user.status != UserStatus.ACTIVE):
+        raise HTTPException(403, 'Sign in to connect a login method')
     redirect_url = get_redirect_url(request)
-    provider_redirect_url, binding = await to_thread(begin_login, request, redirect_url)
+    if state is not None:
+        _, pending = await to_thread(pending_login, request, state=state)
+        redirect_url = pending['return_url']
+        if provider is not None and provider != 'COGNITO':
+            callback = get_url(request, 'login-callback', absolute=True)
+            return RedirectResponse(authorization_url(callback, state, pending['verifier'], provider=provider))
+    if provider == 'COGNITO':
+        if linking:
+            redirect_url = get_url(request, 'edit-user', user_id=cur_user.id) + '#integrations'
+        return HTMLResponse(get_html_content('email-auth.html', {
+            'cur_user': cur_user, 'meta_title': 'Connect an email login' if linking else 'Sign in with email',
+            'state': state, 'return_url': redirect_url, 'linking': linking,
+        }))
+    if provider is None:
+        return HTMLResponse(get_html_content('login.html', {
+            'cur_user': cur_user, 'meta_title': 'Sign in',
+            'providers': login_providers(), 'state': state, 'return_url': redirect_url,
+        }))
+
+    provider_redirect_url, binding = await to_thread(begin_login, request, redirect_url, provider=provider)
     response = RedirectResponse(provider_redirect_url)
     response.set_cookie("redirect_url", redirect_url, httponly=True, secure=True)
     browser_cookie(response, binding)
@@ -759,42 +787,34 @@ async def login(request: Request) -> RedirectResponse:
 
 @route("get", "login-callback", response_class=RedirectResponse)
 async def login_callback(request: Request) -> RedirectResponse:
-    from web_utils import create_auth_jwt_token, get_auth_return_url, get_user_token_by_code
-    from login_flow import browser_cookie, claim_login, save_continuation
+    from auth_session import complete_sign_in, set_token_cookie
+    from cognito_auth import exchange_login_code
+    from login_flow import browser_cookie, claim_login
+    from web_utils import get_auth_return_url
 
     try:
         pending = await to_thread(claim_login, request)
         redirect_url = get_auth_return_url(request, pending['return_url'] if pending else request.cookies.get("redirect_url"))
-        callback_url = get_url(request, 'login-callback', absolute=True)
         if request.query_params.get('error'):
             response = RedirectResponse(redirect_url, 302)
             browser_cookie(response)
             response.delete_cookie('redirect_url')
             return response
 
-        cognito_user_token = get_user_token_by_code(
-            code=request.query_params.get("code"),
-            callback_url=callback_url,
-            req=request,
+        callback_url = get_url(request, 'login-callback', absolute=True)
+        identity = await to_thread(
+            exchange_login_code, request.query_params.get("code"), callback_url,
             verifier=pending['verifier'] if pending else None,
             nonce=request.query_params.get('state') if pending else None,
         )
-        response = RedirectResponse(redirect_url, 302)
+        token, destination = await to_thread(complete_sign_in, identity, request, redirect_url, pending)
+        response = RedirectResponse(destination, 302)
         response.delete_cookie("redirect_url")
         browser_cookie(response)
-        token = create_auth_jwt_token(cognito_user_token)
         set_token_cookie(token, response)
-        user = get_user_by_auth_token(token)
-        if user:
-            if pending and (pending.get('intent') or user.welcome_state in {'pending', 'ready'} and not user.welcome_seen_at):
-                await to_thread(save_continuation, user, token, pending)
-                response.headers['location'] = get_url(request, 'auth-complete')
-            logger.info('User signed in', extra={'context': {
-                'url': get_user_url(request, user, absolute=True),
-            }})
         return response
-    except (InvalidCodeError, CodeExchangeFailedError, InvalidTokenError) as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except (InvalidCodeError, CodeExchangeFailedError, InvalidTokenError) as error:
+        raise HTTPException(400, str(error)) from None
 
 
 @route('get', 'auth-complete', response_class=HTMLResponse)

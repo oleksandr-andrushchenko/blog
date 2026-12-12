@@ -1,0 +1,23 @@
+{% extends "layout.html" %}
+{% set meta_robots = "noindex, nofollow" %}
+{% set google_analytics_id = none %}
+{% set clarity_project_id = none %}
+
+{% block content %}
+    <div class="row justify-content-center py-4">
+        <section class="{{ ({"def": 12, "sm": 8, "md": 6, "lg": 5, "xl": 4}) | col_classes }}" aria-labelledby="sign-in-heading">
+            <div class="card card-body p-4">
+                <h1 class="h3 mb-3" id="sign-in-heading">Sign in</h1>
+                <div class="d-grid gap-2">
+                    {% for provider, label, icon in providers %}
+                        <a class="btn btn-outline-primary text-start" rel="nofollow"
+                           href="{{ url('login', provider=provider, state=state, redirect_url=return_url if state is none else none) }}">
+                            <i class="bi bi-{{ icon }} me-2" aria-hidden="true"></i>Continue with {{ label }}
+                        </a>
+                    {% endfor %}
+                </div>
+                <a class="small link-secondary align-self-start mt-3" href="{{ return_url }}">Go back</a>
+            </div>
+        </section>
+    </div>
+{% endblock %}

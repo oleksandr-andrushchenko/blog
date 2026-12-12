@@ -2,15 +2,23 @@
     <h2 class="h5 mb-0" id="login-methods-heading"><i class="bi bi-person-lock me-1" aria-hidden="true"></i>Login methods</h2>
     <p class="mb-0">Connect another login method to use it with this profile and keep access to your articles.</p>
     <div id="login-method-status" role="status" aria-live="polite"></div>
-    <button type="button" class="btn btn-outline-dark align-self-start" id="connect-login-method" disabled>
-        <i class="bi bi-person-plus me-1" aria-hidden="true"></i><span>Connect another login method</span>
-    </button>
+    <details class="align-self-start" id="connect-login-method">
+        <summary class="btn btn-outline-dark">Connect another login method</summary>
+        <div class="d-flex flex-wrap gap-2 mt-2" id="login-provider-choices">
+            {% for provider, label, icon in login_providers %}
+                <button type="button" class="btn btn-outline-dark" data-login-provider="{{ provider }}" disabled>
+                    <i class="bi bi-{{ icon }} me-1" aria-hidden="true"></i>Continue with {{ label }}
+                </button>
+            {% endfor %}
+        </div>
+    </details>
 </section>
 <script>
   document.addEventListener("DOMContentLoaded", () => {
     const endpoint = {{ url('login-connection', user_id=user.id, absolute=True) | tojson }}
     const section = document.getElementById("login-integration")
-    const button = document.getElementById("connect-login-method")
+    const choices = document.getElementById("login-provider-choices")
+    const buttons = [...choices.querySelectorAll("[data-login-provider]")]
     const status = document.getElementById("login-method-status")
     const current = new URL(window.location.href)
     const outcome = current.searchParams.get("login_link")
@@ -33,19 +41,20 @@
         if (!response.ok) throw new Error("Could not load available login methods. Reload the page to try again.")
         const data = await response.json()
         section.classList.toggle("d-none", !data.configured)
-        button.disabled = !data.configured
+        buttons.forEach(button => { button.disabled = !data.configured })
       })
       .catch(error => {
         status.textContent = error.message
         status.className = "text-danger"
       })
-    button.addEventListener("click", async () => {
-      if (button.disabled) return
-      button.disabled = true
+    choices.addEventListener("click", async event => {
+      const button = event.target.closest("[data-login-provider]")
+      if (!button || button.disabled) return
+      buttons.forEach(choice => { choice.disabled = true })
       status.textContent = "Opening sign-in…"
       try {
         const response = await fetch(endpoint, {
-          method: "POST", credentials: "include", headers: {"Content-Type": "application/json"}, body: "{}"
+          method: "POST", credentials: "include", headers: {"Content-Type": "application/json"}, body: JSON.stringify({provider: button.dataset.loginProvider})
         })
         const data = await response.json()
         if (!response.ok) throw new Error(typeof data.details === "string" ? data.details : "Could not start the connection. Please try again.")
@@ -53,7 +62,7 @@
       } catch (error) {
         status.textContent = error.message
         status.className = "text-danger"
-        button.disabled = false
+        buttons.forEach(choice => { choice.disabled = false })
       }
     })
   })

@@ -76,6 +76,7 @@ def _get_live_config() -> dict[str, Any]:
         "cognito_domain": os.getenv("COGNITO_DOMAIN"),
         "cognito_client_id": os.getenv("COGNITO_CLIENT_ID"),
         "cognito_client_secret": os.getenv("COGNITO_CLIENT_SECRET"),
+        "cognito_apple_enabled": os.getenv("COGNITO_APPLE_ENABLED", "false"),
         "cognito_user_pool_id": os.getenv("COGNITO_USER_POOL_ID"),
         "email_files_dir": os.getenv("EMAIL_FILES_DIR", "/app-emails"),
         "static_files_dir": os.getenv("STATIC_FILES_DIR", "/app-static"),

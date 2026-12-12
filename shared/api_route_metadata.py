@@ -1,6 +1,7 @@
 """Canonical API route names and path templates."""
 
 API_URL_ROUTES = {
+    "email-auth": "/auth/email",
     "pinterest-connection": "/users/{user_id}/integrations/pinterest",
     "project-social-connection": "/integrations/project/{provider}",
     "project-social-callback": "/integrations/project/{provider}/callback",

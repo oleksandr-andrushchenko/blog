@@ -849,9 +849,19 @@ def test_topics_endpoint_supports_topic_types(guest_client, topic_type):
 
 def test_login_endpoint_success_and_wrong_method_failure(guest_client):
     success = get(guest_client, "/login", allow_redirects=False)
-    assert success.status_code in (302, 307)
-    assert "location" in success.headers
+    assert success.status_code == 200
+    assert "Continue with Google" in success.text
+    assert "Continue with email" in success.text
+    assert "location" not in success.headers
     assert success.headers["X-Robots-Tag"] == "noindex, nofollow"
+    assert success.headers["Cache-Control"] == "no-store"
+
+    email_page = get(guest_client, "/login", params={"provider": "COGNITO"}, allow_redirects=False)
+    assert email_page.status_code == 200
+    assert 'id="email-auth-form"' in email_page.text
+    assert email_page.headers["Referrer-Policy"] == "no-referrer"
+    assert get(guest_client, "/login", params={"provider": "unknown"}, allow_redirects=False).status_code == 400
+    assert post(guest_client, "/auth/email", json={}, headers={"Origin": "https://external.example"}).status_code == 403
 
     failure = post(guest_client, "/login", json={})
     assert failure.status_code == 405
@@ -873,7 +883,7 @@ def test_login_callback_success_and_invalid_code_failure():
 
 @pytest.mark.parametrize("path", ["/login", "/login-callback?code=expired", "/logout", "/logout-callback"])
 def test_login_does_not_return_to_authentication_pages(path):
-    response = get(get_guest_client(), "/login", headers={"Referer": WEB_TEST_BASE_URL + path},
+    response = get(get_guest_client(), "/login", params={"provider": "Google"}, headers={"Referer": WEB_TEST_BASE_URL + path},
                    allow_redirects=False)
     assert response.status_code == 307
     assert response.cookies["redirect_url"].strip('"') == "/"
@@ -906,14 +916,14 @@ def test_login_callback_validates_stored_return_destination(target, expected):
 
 
 def test_login_preserves_normal_return_destinations():
-    response = get(get_guest_client(), "/login", headers={"Referer": WEB_TEST_BASE_URL + "/topics"},
+    response = get(get_guest_client(), "/login", params={"provider": "Google"}, headers={"Referer": WEB_TEST_BASE_URL + "/topics"},
                    allow_redirects=False)
     assert response.cookies["redirect_url"].strip('"') == WEB_TEST_BASE_URL + "/topics"
-    response = get(get_guest_client(), "/login", params={"redirect_url": "/articles"},
+    response = get(get_guest_client(), "/login", params={"provider": "Google", "redirect_url": "/articles"},
                    allow_redirects=False)
     assert response.cookies["redirect_url"].strip('"') == "/articles"
     response = get(get_guest_client(), "/login", params={
-        "redirect_url": "/articles?topics=cache&offset=invalid&topics=queues&limit=2#comments",
+        "provider": "Google", "redirect_url": "/articles?topics=cache&offset=invalid&topics=queues&limit=2#comments",
     }, allow_redirects=False)
     assert response.cookies["redirect_url"].strip('"') == "/articles?topics=cache&topics=queues&limit=2#comments"
 
@@ -2096,7 +2106,10 @@ def test_guest_article_controls_preserve_return_url_and_keep_support_public(gues
             assert login.path == "/login"
             assert parse_qs(login.query)["redirect_url"] == [destination]
             login_response = get(guest_client, link.attr("href"), allow_redirects=False)
-            assert login_response.cookies["redirect_url"].strip('"').strip('"') == destination
+            assert login_response.status_code == 200
+            options = pq(login_response.text)('a[href*="provider=Google"]')
+            assert len(options) == 1
+            assert parse_qs(urlsplit(options.attr("href")).query)["redirect_url"] == [destination]
         support_section = doc("aside > .creator-support-link")
         assert len(doc(".creator-support-link")) == len(support_section) == 1
         assert support_section.prev("section")("h2").text() == "Author"
@@ -3405,7 +3418,10 @@ def test_article_provenance_is_validated_persisted_and_kept_out_of_public_conten
 def test_auth_handoffs_encode_unicode_return_urls_without_double_encoding(endpoint, destination):
     expected = quote(destination, safe="/#%[]=:;$&()+,!?*@'~")
     client = get_guest_client()
-    response = get(client, endpoint, params={'redirect_url': destination}, allow_redirects=False)
+    params = {'redirect_url': destination}
+    if endpoint == '/login':
+        params['provider'] = 'Google'
+    response = get(client, endpoint, params=params, allow_redirects=False)
     assert response.status_code == 307, response.text
     cookies = [SimpleCookie(header) for header in response.raw.headers.getlist('Set-Cookie')]
     assert next(cookie['redirect_url'].value for cookie in cookies if 'redirect_url' in cookie) == expected

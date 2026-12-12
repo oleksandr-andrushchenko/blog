@@ -69,3 +69,15 @@ def exchange_login_code(code, callback_url, *, verifier=None, nonce=None):
         return user_token_from_jwt_claims(claims)
     except (httpx.HTTPError, KeyError, ValueError, TypeError):
         raise CodeExchangeFailedError('Sign-in is temporarily unavailable. Please try again') from None
+
+
+def verify_email_authentication(result):
+    tokens = result.get("AuthenticationResult") or {}
+    id_token = tokens.get("IdToken")
+    access_token = tokens.get("AccessToken")
+    if not isinstance(id_token, str) or not id_token or not isinstance(access_token, str) or not access_token:
+        raise InvalidTokenError("This account requires an additional sign-in step")
+    claims = _verified_claims(id_token, access_token=access_token)
+    if not claims.get("email") or claims.get("email_verified") is not True:
+        raise InvalidTokenError("Verify your email address before signing in")
+    return user_token_from_jwt_claims(claims)

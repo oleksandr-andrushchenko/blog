@@ -1,12 +1,11 @@
 """Connect another proven login identity to the authenticated application account."""
-import base64
 import hashlib
 import hmac
 import secrets
-from urllib.parse import urlencode
 
 from app_config import config, get_dynamodb_table_name, is_prod
 from cognito_auth import exchange_login_code
+from login_flow import authorization_url, validate_provider
 from query_dtos import UserStatus
 from shared_utils import (
     DynamoDBTransactionError, add_dynamodb_delete_transact, add_dynamodb_put_transact,
@@ -47,13 +46,17 @@ def connection_status(user, actor):
         'cognito_domain', 'cognito_client_id', 'cognito_client_secret', 'cognito_user_pool_id', 'aws_region'))}
 
 
-def begin_connection(user, actor, request):
+def begin_connection(user, actor, request, *, provider=None):
     _authorize(user, actor)
     auth_cookie = request.cookies.get('token')
     if not auth_cookie:
         raise HTTPException(401, 'Sign in before connecting another login method')
+    provider = 'Google' if provider is None else provider
+    validate_provider(provider)
     if is_prod() and not connection_status(user, actor)['configured']:
         raise HTTPException(503, 'Login connections are not configured yet')
+    if provider == 'COGNITO':
+        return {'connect_url': get_url(request, 'login', absolute=True, provider=provider, link=1)}, None
     state, binding, verifier = (secrets.token_urlsafe(32) for _ in range(3))
     now = utc_now()
     pending = {'state_hash': _digest(state), 'binding_hash': _digest(binding), 'auth_hash': _digest(auth_cookie),
@@ -64,13 +67,7 @@ def begin_connection(user, actor, request):
     add_account_guard(writes, user.id)
     dynamodb_transact_write(writes)
     callback = get_url(request, 'login-link-callback', absolute=True)
-    params = {'response_type': 'code', 'client_id': config.get('cognito_client_id') or 'local',
-              'redirect_uri': callback, 'scope': 'openid email profile', 'state': state, 'nonce': state,
-              'code_challenge_method': 'S256', 'prompt': 'login',
-              'code_challenge': base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')}
-    # /login displays the configured choices even when a Cognito SSO cookie exists.
-    destination = f'https://{config["cognito_domain"]}/login' if is_prod() else callback
-    return {'connect_url': destination + '?' + urlencode(params)}, binding
+    return {'connect_url': authorization_url(callback, state, verifier, provider=provider, linking=True)}, binding
 
 
 def complete_connection(actor, request):
@@ -113,6 +110,11 @@ def complete_connection(actor, request):
         raise LoginLinkError('failed', 'Sign-in did not finish. Please connect again from your profile')
     identity = exchange_login_code(code, get_url(request, 'login-link-callback', absolute=True),
                                    verifier=pending['verifier'], nonce=state)
+    return attach_login_identity(actor, identity, writes)
+
+
+def attach_login_identity(actor, identity, writes):
+    _authorize(actor, actor)
     if not identity.sub or not identity.iss:
         raise LoginLinkError('failed')
     provider_key = (f'PROVIDER_USER#{identity.iss.split("/")[-1]}#{identity.sub}', 'META')

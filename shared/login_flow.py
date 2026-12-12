@@ -16,6 +16,22 @@ from web_route_metadata import WEB_AUTH_URL_ROUTES
 COOKIE = 'login_browser'
 LIFETIME = 15 * 60 * 1000
 CONTINUATION_KEY = 'LOGIN_CONTINUATION'
+PROVIDERS = (
+    ('Google', 'Google', 'google', None),
+    ('SignInWithApple', 'Apple', 'apple', 'cognito_apple_enabled'),
+    ('COGNITO', 'email', 'envelope', None),
+)
+
+
+def login_providers():
+    return [(provider, label, icon) for provider, label, icon, flag in PROVIDERS
+            if flag is None or str(config.get(flag, '')).lower() == 'true']
+
+
+def validate_provider(provider):
+    if provider not in [key for key, _, _ in login_providers()]:
+        raise HTTPException(400, 'Choose an available sign-in method')
+
 
 
 def digest(value):
@@ -53,7 +69,20 @@ def browser_cookie(response, value=None):
         response.set_cookie(COOKIE, value, max_age=LIFETIME // 1000, **options)
 
 
-def begin_login(request, destination, *, intent=None):
+def authorization_url(callback, state, verifier, *, provider=None, linking=False):
+    params = {'response_type': 'code', 'client_id': config.get('cognito_client_id') or 'local',
+              'redirect_uri': callback, 'scope': 'openid email profile', 'state': state, 'nonce': state,
+              'code_challenge_method': 'S256',
+              'code_challenge': base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')}
+    if provider is not None:
+        params['identity_provider'] = provider
+    if linking:
+        params['prompt'] = 'login'
+    destination = f'https://{config["cognito_domain"]}/oauth2/authorize' if is_prod() else callback
+    return destination + '?' + urlencode(params)
+
+
+def begin_login(request, destination, *, intent=None, provider=None):
     state, binding, verifier = (secrets.token_urlsafe(32) for _ in range(3))
     now = utc_now()
     pending = {'binding': digest(binding), 'verifier': verifier, 'return_url': return_url(destination),
@@ -63,26 +92,30 @@ def begin_login(request, destination, *, intent=None):
     writes = []
     add_dynamodb_put_transact(writes, ('LOGIN_FLOW#' + digest(state), 'META'), pending, new_pk_only=True)
     dynamodb_transact_write(writes)
+    if intent is not None:
+        return get_url(request, 'login', absolute=True, state=state), binding
     callback = get_url(request, 'login-callback', absolute=True)
-    params = {'response_type': 'code', 'client_id': config.get('cognito_client_id') or 'local',
-              'redirect_uri': callback, 'scope': 'openid email profile', 'state': state, 'nonce': state,
-              'code_challenge_method': 'S256',
-              'code_challenge': base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')}
-    provider = f'https://{config["cognito_domain"]}/oauth2/authorize' if is_prod() else callback
-    return provider + '?' + urlencode(params), binding
+    return authorization_url(callback, state, verifier, provider=provider), binding
 
 
-def claim_login(request):
-    state, binding = request.query_params.get('state', ''), request.cookies.get(COOKIE, '')
-    if not is_prod() and not state and not binding:
-        return None  # Local synthetic sign-in is also used by the isolated HTTP tests.
-    if not state or not binding or len(state) > 128 or len(binding) > 128:
+def pending_login(request, *, state=None):
+    state = request.query_params.get('state', '') if state is None else state
+    binding = request.cookies.get(COOKIE, '')
+    if (not state or not binding or len(state) > 128 or len(binding) > 128
+            or not state.isascii() or not binding.isascii()):
         raise HTTPException(400, 'Sign-in expired. Please start again')
     key = ('LOGIN_FLOW#' + digest(state), 'META')
     pending = get_dynamodb_item(*key, consistent_read=True)
     if (not pending or pending['expires_at'] <= utc_now()
             or not hmac.compare_digest(pending['binding'], digest(binding))):
         raise HTTPException(400, 'Sign-in expired. Please start again')
+    return key, pending
+
+
+def claim_login(request, *, state=None):
+    if state is None and not is_prod() and not request.query_params.get('state') and not request.cookies.get(COOKIE):
+        return None  # Local synthetic sign-in is also used by the isolated HTTP tests.
+    key, pending = pending_login(request, state=state)
     writes = []
     add_dynamodb_delete_transact(writes, key)
     writes[-1]['Delete'].update(ConditionExpression='binding = :binding AND expires_at > :now',

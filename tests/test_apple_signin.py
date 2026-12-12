@@ -61,5 +61,8 @@ def test_apple_credentials_are_dynamic_references_and_never_lambda_environment_v
     for resource in resources.values():
         if resource['Type'] == 'AWS::Lambda::Function':
             environment = resource['Properties'].get('Environment', {}).get('Variables', {})
-            assert all('APPLE' not in key.upper() for key in environment)
+            flag = environment.get('COGNITO_APPLE_ENABLED')
+            if flag is not None:
+                assert flag == {'Fn::If': ['AppleSignInEnabled', 'true', 'false']}
+            assert all('APPLE' not in key.upper() for key in environment if key != 'COGNITO_APPLE_ENABLED')
             assert 'AppleCredentialsSecretArn' not in str(environment)
