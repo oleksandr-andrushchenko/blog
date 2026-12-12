@@ -17,7 +17,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from account_write_guards import add_account_guard
 from api_route_metadata import API_URL_ROUTES
 from app_config import config, get_dynamodb_table_name, get_static_files_dir, get_static_s3_bucket
-from article_sharing import article_media, authorize_article_owner, remember_article_share
+from article_sharing import article_media, remember_article_share
 from query_dtos import ArticleStatus, UserStatus
 from shared_utils import (
     DynamoDBTransactionError, Permission, add_dynamodb_delete_transact,
@@ -435,7 +435,6 @@ def _confirmed_share(article, actor, request, target, connection, post_id):
 
 def share_article(article, actor, request, event_id):
     _authorize(actor)
-    authorize_article_owner(article, actor)
     if article.status != ArticleStatus.PUBLISHED:
         raise HTTPException(404, 'Publish this article before sharing it')
     _settings()
@@ -478,7 +477,7 @@ def share_article(article, actor, request, event_id):
         'TableName': table, 'Key': {'pk': 'POST#' + article.id, 'sk': 'META'},
         'ConditionExpression': '#status = :published AND user_id = :owner',
         'ExpressionAttributeNames': {'#status': 'status'},
-        'ExpressionAttributeValues': {':published': ArticleStatus.PUBLISHED.value, ':owner': actor.id},
+        'ExpressionAttributeValues': {':published': ArticleStatus.PUBLISHED.value, ':owner': article.owner_id},
     }})
     for owner_id in {actor.id, pointer['owner_id']}:
         _active_guard(writes, owner_id)

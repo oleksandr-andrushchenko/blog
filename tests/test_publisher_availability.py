@@ -114,23 +114,30 @@ def test_web_capability_flags_do_not_include_publisher_secrets():
 
 
 def test_project_sharing_requires_project_permissions(render):
-    page, user, _ = render
+    page, user, article = render
+    article.owner_id = 'another-author'
     assert not page(telegram_publisher_enabled=True)('[data-project-share]')
     user.permissions = ['root']
-    share = page(telegram_publisher_enabled=True)('[data-project-share]')
+    doc = page(telegram_publisher_enabled=True)
+    assert not doc('.article-sharing')
+    share = doc('[data-project-share]')
     assert len(share) == 1
     assert share.attr('data-url').endswith('/articles/example/share/project/telegram')
 
 
-def test_facebook_page_sharing_is_available_only_to_authorized_owners(render):
+def test_facebook_page_sharing_is_available_to_authorized_nonowners(render):
     page, user, article = render
+    article.owner_id = 'another-author'
     user.permissions = ['regular']
     assert not page(facebook_page_publisher_enabled=True)('#facebook-share')
     user.permissions = ['root']
     unavailable = page(facebook_page_publisher_enabled=False)('#facebook-share')
     assert unavailable.attr('disabled') is not None
     assert unavailable.attr('data-share-url') is None
-    share = page(facebook_page_publisher_enabled=True)('#facebook-share')
+    doc = page(facebook_page_publisher_enabled=True)
+    assert not doc('.article-sharing')
+    assert any('button.dataset.connectionStatusUrl' in script.text for script in doc('script'))
+    share = doc('#facebook-share')
     assert share.attr('data-share-url').endswith('/articles/example/share/facebook-page')
     assert share.attr('data-connection-status-url').endswith('/integrations/facebook-page')
     assert share.attr('disabled') is not None

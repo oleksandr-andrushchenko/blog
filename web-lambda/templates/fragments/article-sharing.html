@@ -1,6 +1,11 @@
-{% if cur_user and cur_user.id == article.owner_id %}
+{% set can_share_personally = cur_user and cur_user.id == article.owner_id %}
+{% set can_use_project_sharing = cur_user and cur_user.status == UserStatus.ACTIVE and check_auth(cur_user, Permission.UTILS) %}
+{% set can_share = cur_user and cur_user.status == UserStatus.ACTIVE and article.status == ArticleStatus.PUBLISHED %}
+{% if can_use_project_sharing %}
+    {% include "fragments/project-article-sharing.html" %}
+{% endif %}
+{% if can_share_personally %}
     {% set connection_url = url('edit-user', user_id=cur_user.id) ~ '#integrations' %}
-    {% set can_share = cur_user.status == UserStatus.ACTIVE and article.status == ArticleStatus.PUBLISHED %}
     {% set sharing_platforms = [
         {'key': 'telegram', 'name': 'Telegram', 'icon': 'telegram', 'route': 'share-article-telegram',
          'enabled': telegram_publisher_enabled, 'connected': cur_user.has_telegram_integration, 'shared': false},
@@ -14,9 +19,6 @@
          'enabled': linkedin_publisher_enabled, 'connected': cur_user.has_linkedin_integration,
          'shared': article.linkedin_shared_at}
     ] %}
-    {% if cur_user.status == UserStatus.ACTIVE and check_auth(cur_user, Permission.UTILS) %}
-        {% include "fragments/project-article-sharing.html" %}
-    {% endif %}
     <section class="card shadow-sm mb-4 article-sharing" aria-labelledby="article-sharing-heading">
         <div class="card-body">
             <h2 id="article-sharing-heading" class="h5 card-title mb-0">
@@ -35,6 +37,8 @@
             <p class="small mt-2 mb-0 d-none" id="article-sharing-status" role="status" aria-live="polite"></p>
         </div>
     </section>
+{% endif %}
+{% if can_share_personally or (can_use_project_sharing and check_auth(cur_user, Permission.MANAGE_FACEBOOK_PAGE)) %}
     <script>
       document.addEventListener('DOMContentLoaded', () => {
         function message(text, button, username) {

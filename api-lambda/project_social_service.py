@@ -13,7 +13,7 @@ import project_social_providers as providers
 from account_guard import add_account_guard
 from api_route_metadata import API_URL_ROUTES
 from app_config import get_config, get_dynamodb_table_name
-from article_sharing import article_media, authorize_article_owner, remember_article_share
+from article_sharing import article_media, remember_article_share
 from query_dtos import ArticleStatus, UserStatus
 from shared_utils import (
     DynamoDBTransactionError, Permission, add_dynamodb_delete_transact, add_dynamodb_put_transact,
@@ -324,7 +324,7 @@ def _guard_publish(writes, provider, connection, article, actor):
         guard['ConditionExpression'] += ' AND board_id = :board'
         guard['ExpressionAttributeValues'][':board'] = connection['board_id']
     _check(writes, (f'POST#{article.id}', 'META'), '#status = :published AND user_id = :owner',
-           {':published': ArticleStatus.PUBLISHED, ':owner': actor.id}, {'#status': 'status'})
+           {':published': ArticleStatus.PUBLISHED, ':owner': article.owner_id}, {'#status': 'status'})
     add_active_guards(writes, actor.id, connection['owner_id'])
 
 
@@ -347,7 +347,6 @@ def _remember(provider, article, actor, request, link, result):
 
 def publish(provider, article, actor, request, event_id):
     authorize(actor, provider)
-    authorize_article_owner(article, actor)
     if article.status != ArticleStatus.PUBLISHED:
         raise HTTPException(404, 'Only published articles can be shared')
     try:

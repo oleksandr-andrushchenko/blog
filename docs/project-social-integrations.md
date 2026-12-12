@@ -2,7 +2,7 @@
 
 Active operators with both `utils` and `manage-project-social` can connect or replace the project's Telegram, Threads, Pinterest, LinkedIn, Instagram, and X accounts in **Utils**. The existing Facebook Page card keeps its `manage-facebook-page` permission. Root includes both permissions. **Project social accounts** remains visible to authorized operators when no provider is configured. Public site follow links and personal connections have their own settings and records.
 
-An authorized operator can publish an article they own after it is published. The article's sharing panel shows the project destinations alongside the existing personal options. Project and personal posts have independent receipts, share history, and counts. The provider receives the article title, public preview, canonical link, and, where supported, its cover. Instagram and Pinterest need a public cover. LinkedIn uses the connected member profile and creates a link post.
+An authorized operator can share any published article from its **Publish to project accounts** panel. Article owners also see their personal publishing options. Project and personal posts have independent receipts, share history, and counts. The provider receives the article title, public preview, canonical link, and, where supported, its cover. Instagram and Pinterest need a public cover. LinkedIn uses the connected member profile and creates a link post.
 
 ## Provider setup
 

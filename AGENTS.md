@@ -299,7 +299,9 @@
 
 ## Sharing and creator support
 
-- Article sharing is owner-only. Persist `telegram_shared_at` and `threads_shared_at` only after confirmed remote
+- Personal account publishing is owner-only. Active users with the relevant project publishing permission may
+  publish any published article to project accounts. Persist `telegram_shared_at` and `threads_shared_at` only
+  after confirmed remote
   success, without changing article timestamps or publication indexes. History write failures must preserve remote
   success. Never automatically repeat uncertain publishing requests; keep browser retries disabled until the owner
   checks the destination. Attach only the article cover, never the full article body.
@@ -348,7 +350,7 @@
   validation. Preserve actual username edits and the existing support-link prepareData behavior.
 - Support-link POSTs return non-cacheable HTTP 303 redirects with the existing origin, prefetch, and referrer-policy
   checks. Keep background API click notification independent of navigation and omit noreferrer on POST forms.
-- Owner-only publishing controls render once in `fragments/article-sharing.html`, before related articles.
+- Publishing controls render once in `fragments/article-sharing.html`, before related articles.
   Use nonsecret web capability flags for Telegram, Threads, and LinkedIn. Unavailable providers have disabled
   light buttons without API actions; available but unconnected providers use outline-dark connection links,
   and connected providers use dark share buttons. Preserve semantic publishing outcome colors.
@@ -397,8 +399,8 @@
 ## Facebook Page publishing
 
 - Ported from PromptCatalog `95963f8` and `197725d`. An active administrator with
-  `manage-facebook-page` manages the site Page in Utils. Sharing also requires article ownership
-  and publication. Keep Facebook Page publishing separate from Cognito Facebook login.
+  `manage-facebook-page` manages the site Page in Utils and can share any published article.
+  Keep Facebook Page publishing separate from Cognito Facebook login.
 - Keep the Meta app secret and encryption key API-owned and classified as encrypted production
   settings. Bind OAuth and selection to the authenticated session, and redact callback queries
   and referrers. Erasure must conditionally remove the Page pointer without deleting a replacement.
@@ -621,7 +623,7 @@
 ## Project social publishing
 
 - Project Telegram, Threads, Pinterest, LinkedIn, Instagram, and X connections are managed in Utils by active
-  accounts with `manage-project-social` and `utils`. Sharing additionally requires ownership and a published article.
+  accounts with `manage-project-social` and `utils`. Those permissions also allow sharing any published article.
   Facebook Page management retains its existing permission. Personal integrations and public follow links are separate.
 - Project OAuth credentials stay API-owned. Bind callbacks to the operator, auth cookie, browser binding, and
   current connection revision. Redact callback queries and referrers. Account erasure guards against deleting

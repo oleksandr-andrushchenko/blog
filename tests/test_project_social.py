@@ -23,18 +23,37 @@ def manager():
     return SimpleNamespace(id='manager', status='active', permissions=['utils', 'manage-project-social'])
 
 
-def test_project_publish_requires_both_project_authority_and_ownership(manager, monkeypatch):
+def test_project_publish_requires_project_authority_and_publication(manager, monkeypatch):
     advance = Mock()
     monkeypatch.setattr(service.providers, 'advance', advance)
-    article = SimpleNamespace(id='article', status='published', owner_id='someone-else')
+    article = SimpleNamespace(id='article', status='unpublished', owner_id='someone-else')
     with pytest.raises(HTTPException) as denied:
         service.publish('x', article, manager, None, str(uuid4()))
-    assert denied.value.status_code == 403
+    assert denied.value.status_code == 404
     manager.permissions = ['utils']
-    article.owner_id = manager.id
+    article.status = 'published'
     with pytest.raises(NotAuthorizedError):
         service.publish('x', article, manager, None, str(uuid4()))
     advance.assert_not_called()
+
+
+def test_project_manager_can_publish_another_authors_article(manager, monkeypatch):
+    article = SimpleNamespace(id='article', status='published', owner_id='author', title='Example', preview='')
+    connection = {'owner_id': manager.id, 'session_hash': 'session', 'account_id': 'channel'}
+    monkeypatch.setattr(service, 'get_article_url', lambda *args, **kwargs: 'https://example.com/article')
+    monkeypatch.setattr(service, '_require_connection', lambda _: connection)
+    monkeypatch.setattr(service, 'read', lambda _: None)
+    write = Mock()
+    monkeypatch.setattr(service, 'write', write)
+    monkeypatch.setattr(service.providers, 'advance', Mock(return_value={'post_id': 'post'}))
+    remember = Mock(side_effect=lambda _article, _platform, result, **_kwargs: result)
+    monkeypatch.setattr(service, 'remember_article_share', remember)
+
+    assert service.publish('telegram', article, manager, None, str(uuid4()))['shared']
+    guards = [entry['ConditionCheck'] for entry in write.call_args_list[0].args[0] if 'ConditionCheck' in entry]
+    article_guard = next(guard for guard in guards if guard['Key']['pk'] == 'POST#article')
+    assert article_guard['ExpressionAttributeValues'] == {':published': 'published', ':owner': 'author'}
+    assert remember.call_args.kwargs['actor'] == manager
 
 
 def test_oauth_claim_rejects_a_different_authenticated_session(manager, monkeypatch):

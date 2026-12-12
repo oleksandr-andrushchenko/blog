@@ -2,7 +2,7 @@
 
 An administrator with `manage-facebook-page` and `utils` can connect a site-wide Page in **Utils → Facebook Page**. Connect to Meta, choose a Page with publishing access, and select **Use this Page**. Reconnecting keeps the selected Page available until a replacement is selected. Root users inherit both permissions.
 
-An active user with those permissions can share a published article they own from the article’s **Share article** panel. Each post includes the title, plain-text public preview, canonical article URL, and hashtags derived from the category and topics. A post with an article cover attaches that image. A post without a cover sends a Page feed link. The Facebook login integration and public Facebook share clicks use independent configuration and accounting.
+An active user with those permissions can share any published article from its **Publish to project accounts** panel. Each post includes the title, plain-text public preview, canonical article URL, and hashtags derived from the category and topics. A post with an article cover attaches that image. A post without a cover sends a Page feed link. The Facebook login integration and public Facebook share clicks use independent configuration and accounting.
 
 ## Meta setup
 

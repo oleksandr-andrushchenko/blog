@@ -147,12 +147,11 @@ def test_replaced_attempt_cannot_select(actor, provider):
     assert service.connection_status(actor, AUTH)['connected']
 
 
-@pytest.mark.parametrize('field, value, status', [('owner_id', 'another-owner', 403), ('status', 'unpublished', 404)])
-def test_share_rejects_nonowner_and_draft(actor, article, provider, field, value, status):
-    setattr(article, field, value)
+def test_share_rejects_draft(actor, article, provider):
+    article.status = 'unpublished'
     with pytest.raises(HTTPException) as error:
         service.share_article(article, actor, None, str(uuid.uuid4()))
-    assert error.value.status_code == status
+    assert error.value.status_code == 404
     provider.assert_not_called()
 
 
@@ -164,6 +163,25 @@ def test_manage_permission_and_active_account_are_required(actor, provider):
         service.begin_connection(actor, AUTH)
     assert error.value.status_code == 403
     provider.assert_not_called()
+
+
+def test_share_another_authors_article_to_project_page(actor, article, provider, storage):
+    connect(actor)
+    article.owner_id = actor.id + '-author'
+    author_key = {'pk': 'USER#' + article.owner_id, 'sk': 'META'}
+    article_key = {'pk': 'POST#' + article.id, 'sk': 'META'}
+    storage.put_item(Item={**author_key, 'status': 'active', 'id': article.owner_id})
+    storage.update_item(Key=article_key, UpdateExpression='SET user_id = :author',
+                        ExpressionAttributeValues={':author': article.owner_id})
+    try:
+        result = service.share_article(article, actor, None, str(uuid.uuid4()))
+        assert result['shared']
+        saved = storage.get_item(Key=article_key, ConsistentRead=True)['Item']
+        assert saved['shares_counts'] == {'facebook_publish': 1}
+        author = storage.get_item(Key=author_key, ConsistentRead=True)['Item']
+        assert author['article_shares_received_counts'] == {'facebook_publish': 1}
+    finally:
+        storage.delete_item(Key=author_key)
 
 
 @pytest.mark.parametrize('with_cover', [False, True])
