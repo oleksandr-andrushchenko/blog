@@ -369,7 +369,7 @@ async def topic_redirect_exception_handler(request: Request, exc: TopicByOldSlug
 async def index(cur_user: OptCurUserDep) -> str:
     latest_articles_query = ArticleQueryDTO()
     latest_article_comments_query = ArticleCommentQueryDTO(limit=3)
-    popular_preview_size = 8
+    popular_preview_size = 9
     should_show_become_an_author = (cur_user and cur_user.published_articles_count == 0) or not cur_user
     (
         categories,

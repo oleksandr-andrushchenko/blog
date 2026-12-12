@@ -623,6 +623,11 @@ def test_index_shows_latest_article_comments(guest_client):
 
     doc = get_index(guest_client)
     check_latest_article_comments(doc, comments_count=3, comment_texts=list(reversed(comment_texts[-3:])))
+    sections = doc('#latest-article-comments').closest('section').next_all('section')
+    assert [section('h2').text() for section in sections.items()] == [
+        'How to use SysDesPro', 'What you can learn', 'Frequently asked questions',
+    ]
+    assert len(doc('section[aria-labelledby="homepage-faq"] h3')) == 6
 
     comments = [pq(el).text() for el in doc("#latest-article-comments .article-comment").items()]
     assert comment_texts[5] in comments[0]
