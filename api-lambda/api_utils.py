@@ -3,6 +3,7 @@ from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from functools import lru_cache
 from html.parser import HTMLParser
+from re import fullmatch
 from urllib.parse import unquote, urlparse
 from uuid import uuid4
 from xml.etree.ElementTree import Element, SubElement, tostring
@@ -448,8 +449,21 @@ def delete_topic_subscription(topic_subscription_id: str, user: User) -> TopicSu
     return subscription
 
 
+def _guard_image_reference(update: dict, expected_image: str | None) -> None:
+    update["ExpressionAttributeNames"]["#old_image"] = "image_filename"
+    if expected_image is None:
+        update["ConditionExpression"] = (
+            "attribute_exists(pk) AND (attribute_not_exists(#old_image) OR attribute_type(#old_image, :null_type))"
+        )
+        update["ExpressionAttributeValues"][":null_type"] = "NULL"
+    else:
+        update["ConditionExpression"] = "attribute_exists(pk) AND #old_image = :old_image"
+        update["ExpressionAttributeValues"][":old_image"] = expected_image
+
+
 def update_topic(topic: Topic, update_topic_dto: UpdateTopicDTO, cur_user: User,
-               req) -> None:
+                 req, *, expected_image: str | None | object = UNSET,
+                 expected_resources: list[dict] | object = UNSET) -> None:
     verify_authorization(cur_user, Permission.UPDATE_TOPIC, topic)
 
     if cur_user.status == UserStatus.BANNED:
@@ -472,6 +486,17 @@ def update_topic(topic: Topic, update_topic_dto: UpdateTopicDTO, cur_user: User,
     old_image = topic.image_filename
     transacts = []
     add_dynamodb_topic_update_transact(transacts, topic, changes)
+    update = transacts[0]["Update"]
+    if expected_image is not UNSET:
+        _guard_image_reference(update, expected_image)
+    if expected_resources is not UNSET:
+        update["ExpressionAttributeNames"]["#old_resources"] = "resources"
+        update["ExpressionAttributeValues"][":old_resources"] = expected_resources
+        previous = update.get("ConditionExpression", "attribute_exists(pk)")
+        resources_guard = "#old_resources = :old_resources"
+        if not expected_resources:
+            resources_guard += " OR attribute_not_exists(#old_resources)"
+        update["ConditionExpression"] = f"({previous}) AND ({resources_guard})"
     dynamodb_transact_write(transacts)
 
     for field, value in changes.items():
@@ -513,16 +538,7 @@ def update_category(category: Category, dto: UpdateCategoryDTO, cur_user: User, 
     transacts = []
     add_dynamodb_update_transact(transacts, ("CATEGORY", category.slug), changes)
     if expected_image is not UNSET:
-        update = transacts[0]["Update"]
-        update["ExpressionAttributeNames"]["#old_image"] = "image_filename"
-        if expected_image is None:
-            update["ConditionExpression"] = (
-                "attribute_exists(pk) AND (attribute_not_exists(#old_image) OR attribute_type(#old_image, :null_type))"
-            )
-            update["ExpressionAttributeValues"][":null_type"] = "NULL"
-        else:
-            update["ConditionExpression"] = "attribute_exists(pk) AND #old_image = :old_image"
-            update["ExpressionAttributeValues"][":old_image"] = expected_image
+        _guard_image_reference(transacts[0]["Update"], expected_image)
     dynamodb_transact_write(transacts)
     for key, value in changes.items():
         if hasattr(category, key):
@@ -702,7 +718,8 @@ def create_article(article_dto: ArticleDTO, cur_user: User) -> Article:
     return article_from_dynamodb(stored_article)
 
 
-def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_user: User, req) -> None:
+def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_user: User, req, *,
+                   fill_missing_cover: bool = False) -> None:
     verify_authorization(cur_user, Permission.UPDATE_ARTICLE, article)
 
     if cur_user.status == UserStatus.BANNED:
@@ -711,6 +728,8 @@ def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_u
     changes = update_article_dto.get_changes(article)
     if not changes:
         return
+    if fill_missing_cover and set(changes) != {"content"}:
+        raise ValueError("Cover backfill can only update the article body")
 
     if "support_wallets" in changes:
         _validate_article_wallets(changes["support_wallets"], get_user(article.owner_id))
@@ -722,7 +741,14 @@ def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_u
 
     if "content" in changes:
         changes["content"] = sanitize_forbidden_html(changes["content"])
-    validate_article_content_links(changes.get("content", article.content))
+    if fill_missing_cover:
+        # Keep existing article HTML, including legacy links, byte-for-byte.
+        image_markup, separator, original_body = changes["content"].partition("\n")
+        if (not separator or original_body != article.content
+                or not fullmatch(r'<img src="/[a-zA-Z0-9_.-]+" alt="[^"<>]*">', image_markup)):
+            raise ValueError("Cover backfill must prepend one static image to the unchanged article body")
+    else:
+        validate_article_content_links(changes.get("content", article.content))
     if "topics" in changes:
         changes["topics"] = sanitize_topics(changes["topics"])
     old_status = article.status
@@ -754,7 +780,7 @@ def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_u
     old_content = article.content
     if "content" in changes:
         content = changes["content"]
-        if published_already and get_text_diff_percentage(old_content, content) > 10:
+        if published_already and not fill_missing_cover and get_text_diff_percentage(old_content, content) > 10:
             changes["status"] = ArticleStatus.UNPUBLISHED
         changes["preview"] = find_preview(content)
         changes["image_filename"] = find_static_image_filename(content)
@@ -787,6 +813,10 @@ def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_u
 
     status = changes.get("status", article.status)
     status_changed = status != old_status
+    if fill_missing_cover:
+        if article.image_filename or status_changed or not changes.get("image_filename"):
+            raise ValueError("Cover backfill requires a missing cover and must preserve article status")
+        changes.pop("preview", None)
     if status_changed:
         # Update post lists
         changes["post_status_pk"] = f"POST#{status}"
@@ -805,7 +835,14 @@ def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_u
         )
 
     add_dynamodb_user_update_transact(transacts, article_owner, deltas=article_owner_deltas)
+    article_update_index = len(transacts)
     add_dynamodb_article_update_transact(transacts, article, changes)
+    if fill_missing_cover:
+        update = transacts[article_update_index]["Update"]
+        _guard_image_reference(update, None)
+        update["ExpressionAttributeNames"].update({"#cover_content": "content", "#cover_status": "status"})
+        update["ExpressionAttributeValues"].update({":cover_content": old_content, ":cover_status": old_status})
+        update["ConditionExpression"] += " AND #cover_content = :cover_content AND #cover_status = :cover_status"
 
     if cur_user.id != article_owner.id:
         add_dynamodb_user_update_transact(transacts, cur_user)
@@ -813,7 +850,7 @@ def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_u
     try:
         dynamodb_transact_write(transacts)
     except DynamoDBTransactionError as e:
-        if e.is_conditional():
+        if not fill_missing_cover and e.is_conditional():
             raise SlugDuplicationError(field="title")
         raise
 
@@ -823,7 +860,7 @@ def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_u
         if hasattr(article, k):
             setattr(article, k, v)
 
-    if article.status == ArticleStatus.PUBLISHED:
+    if article.status == ArticleStatus.PUBLISHED and not fill_missing_cover:
         safe_execute(
             "Search engine notification",
             _notify_article_search_engines,
