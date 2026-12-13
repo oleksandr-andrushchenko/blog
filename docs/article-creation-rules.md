@@ -30,7 +30,7 @@ Do not interpret source-prompt instructions such as “output only HTML” as co
 | Output | Plain inner HTML versus a fenced HTML block; source prompts also restrict commentary. | Save inner HTML through the application and return the verified draft link. Use one fenced HTML block only when the user asks for copy-ready HTML in chat. |
 | References | Suggested link counts, mandatory contextual links, and links to articles created earlier in a conversation. | No quotas. Use only verified published destinations when they directly help the explanation; never link an unpublished or merely planned article. |
 | Further reading | Required final section versus omission when no relevant links exist. | Add “More Articles to Read” only when useful further reading remains; do not add content to accommodate links. |
-| Covers | Required first image using a suggested filename. | Put an available, real cover first; verify or upload it before referencing it. Never save a placeholder path. |
+| Covers | Required first image using a suggested filename. | Every new article needs a newly sourced web image selected for the topic. Verify its reuse rights, upload it, and place it first. |
 | FAQ | Optional in the first prompt; mandatory and optional in different parts of the second prompt. | Include 3–5 practical questions when they contribute useful, nonrepetitive guidance. |
 | Examples and sections | Integrated examples versus prescribed Production Design Example and Ready-to-Use Example sections and code counts. | Fit examples to the subject; conceptual topics may use a worked example and reusable template. Do not force code or a rigid outline. |
 | Layout and length | Paragraph, heading, table, example, and diagram counts differ between the sources. | Keep paragraphs concise and structure meaningful; preserve depth and continuity rather than adding artificial headings or meeting quotas. Avoid ASCII diagrams except a necessary short horizontal flow. |
@@ -81,7 +81,9 @@ Do not interpret source-prompt instructions such as “output only HTML” as co
   metadata, explicit null clears it, and supplied objects replace the corresponding object. See
   [Article provenance contract](#article-provenance-contract) for the contract. No backfill, production write,
   or deployment is implied by adding fields.
-- Define the topic in one or two short introductory paragraphs without an Introduction heading. Use direct, neutral
+- Use one or two short introductory paragraphs to explain what the article covers, why it matters in practice,
+  and what decision or problem it helps the reader address. Preview the approach when it clarifies the scope.
+  Omit the Introduction heading. Use direct, neutral
   language without first/second-person narration, marketing, generic transitions, or repeated explanations.
   Prefer one idea and two or three concise sentences per paragraph, usually 30–60 words or fewer. Aim for at most
   two prose paragraphs per section, using meaningful subsections, lists, examples, or comparisons as needed; clarity
@@ -104,10 +106,15 @@ Do not interpret source-prompt instructions such as “output only HTML” as co
   for focused comparisons, and `<pre class="language-python"><code>…</code></pre>` (or `language-sql`, `language-json`,
   `language-text`) for correctly escaped examples. Put the language class on `pre`. Avoid inline styles, custom CSS,
   unsupported wrappers, and ASCII diagrams; a single short horizontal flow is acceptable only when necessary.
-- When a cover is available, place the real image first with descriptive alt text. For a new cover, prefer a descriptive
-  filename and approximately 1000×420 dimensions. A suggested filename is not an existing asset: verify or upload it
-  through the application media service before referencing it; never save a broken placeholder. The renderer supplies
-  responsive image presentation, and the sanitizer may normalize source HTML or remove image classes.
+- For each new article, search the web for a new cover and compare suitable candidates. Choose the image that best
+  represents the article's subject and remains clear after a wide crop. Verify that its license permits the intended
+  use and any edits. Record the source page, creator, license, and any changes in ignored task notes, and honor any
+  attribution requirements. Choose a different image if its reuse rights cannot be verified or its attribution terms
+  are incompatible with the article's link rules.
+- Prepare the cover at approximately 1000×420 when the source supports it. Upload it through the application media
+  service, verify the public image URL, and use that URL in the article's first element with descriptive alt text.
+  Revisions retain their existing cover unless a replacement is requested. The renderer supplies responsive
+  image presentation, and the sanitizer may normalize source HTML or remove image classes.
 - Integrate practical examples beside the concepts they demonstrate. For implementation-heavy topics, include a
   coherent production design and an adaptable implementation with dependencies, limits, and failure handling.
   Conceptual topics can use a worked example and reusable template instead of forced runnable code. Verify syntax
