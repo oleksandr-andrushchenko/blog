@@ -1,12 +1,13 @@
 <div class="col">
-    <article class="card text-bg-light shadow-sm overflow-hidden h-100">
+    <article class="card category-card catalog-card overflow-hidden h-100">
         <div class="row g-0 h-100">
             <a href="{{ url('category', slug=category.slug) }}"
-               class="{{ {"def": 4} | col_classes }} order-last text-decoration-none d-flex bg-secondary-subtle">
+               aria-label="Browse {{ category.name }}"
+               class="{{ {"def": 4} | col_classes }} order-last position-relative text-decoration-none d-flex bg-secondary-subtle">
                 {% if category.image_filename %}
                     {% with filename=category.image_filename, alt=category.name,
-                            img_class="w-100 h-100 object-fit-cover", img_style="min-height: 10rem;",
-                            img_sizes={"1400px": "173px", "992px": "153px", "768px": "232px", "576px": "172px", "default": "calc((100vw - 26px) / 3)"},
+                            img_class="position-absolute top-0 start-0 w-100 h-100 object-fit-cover",
+                            img_sizes=category_img_sizes | default({"1400px": "113px", "992px": "100px", "768px": "232px", "576px": "172px", "default": "calc((100vw - 26px) / 3)"}),
                             loading=category_image_loading | default("lazy"), decoding="async", figure=False %}
                         {% include "fragments/image.html" %}
                     {% endwith %}
@@ -24,8 +25,10 @@
                         <a href="{{ url('category', slug=category.slug) }}"
                            class="link-body-emphasis text-decoration-none">{{ category.name }}</a>
                     </{{ category_heading_tag | default("h2") }}>
-                    <p class="card-text small flex-grow-1">{{ category.description }}</p>
-                    <div class="d-flex align-items-center justify-content-between gap-2">
+                    {% if category.description %}
+                        <p class="card-text text-secondary mb-2">{{ category.description }}</p>
+                    {% endif %}
+                    <div class="d-flex align-items-center justify-content-between gap-2 mt-auto">
                         {% with count=category.published_articles_count %}
                             {% include "fragments/catalog-article-count.html" %}
                         {% endwith %}

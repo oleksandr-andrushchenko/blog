@@ -68,6 +68,9 @@ def test_dummy_fixture_cli_completes_without_http_request(tmp_path):
     featured_guides = {}
     guide_fields = ("meta_title", "long_description", "use_cases", "engineering_tips", "faq", "resources", "official_url")
     articles_with_images = 0
+    authors, covers, metadata, selections, receipts = set(), set(), set(), set(), set()
+    activity = Counter()
+    videos = {"8e0cfa67-ec77-4175-a26a-5c58f4876959.mp4", "414f4b09-0464-4df9-8909-b509f537d163.mp4"}
     cursor = {}
     while True:
         page = dynamodb_table.scan(**cursor)
@@ -88,7 +91,25 @@ def test_dummy_fixture_cli_completes_without_http_request(tmp_path):
                 if item.get(field):
                     assert item[field] in FIXTURE_IMAGES, (item['pk'], field, item[field])
                     assert (project_root / 'static' / item[field]).is_file()
+            if item["pk"].startswith("ACCOUNT_DELETE#"):
+                receipts.add(item["state"])
+            if item["pk"].startswith("USER#") and item["sk"] == "META":
+                activity["creator"] += bool(item.get("support_links") and item.get("crypto_wallets"))
+                activity["banned"] += item["status"] == "banned"
+            for prefix in ("BOOKMARK#", "MESSAGE#", "DM_READ#"):
+                activity[prefix] += item["sk"].startswith(prefix)
+            activity["reply"] += bool(item.get("reply_to_id"))
             if item["pk"].startswith("POST#") and item["sk"] == "META":
+                if item["status"] == "published":
+                    authors.add(item["user_id"])
+                    covers.add(item.get("image_filename"))
+                    metadata.add((bool(item.get("source")), bool(item.get("generation"))))
+                    videos = {name for name in videos if name not in item["content"]}
+                    for field in ("support_providers", "support_wallets"):
+                        value = item.get(field)
+                        selections.add((field, None if value is None else bool(value)))
+                    activity["share"] += bool(item.get("shares_counts"))
+                    activity["support"] += bool(item.get("support_link_click_counts"))
                 statuses[item["status"]] += 1
                 if '<img ' in item.get('content', ''):
                     assert item.get('image_filename'), item['pk']
@@ -96,7 +117,16 @@ def test_dummy_fixture_cli_completes_without_http_request(tmp_path):
         if not page.get("LastEvaluatedKey"):
             break
         cursor = {"ExclusiveStartKey": page["LastEvaluatedKey"]}
-    assert statuses == {"published": 75, "unpublished": 3, "rejected": 3}
+    assert statuses == {"published": 96, "unpublished": 3, "rejected": 3}
+    assert len(authors) == 8
+    assert covers == set(FIXTURE_IMAGES) | {None}
+    assert not videos
+    assert metadata == {(False, False), (True, False), (False, True), (True, True)}
+    assert selections == {(field, state) for field in ("support_providers", "support_wallets")
+                          for state in (None, False, True)}
+    assert receipts == {"pending", "complete"}
+    assert activity["banned"] == 4
+    assert all(activity[key] for key in ("creator", "BOOKMARK#", "MESSAGE#", "DM_READ#", "reply", "share", "support"))
     assert articles_with_images > 0
     assert catalog_entities == {"category": 16, "topic": 24}
     assert set(featured_guides) == {"category", "topic"}

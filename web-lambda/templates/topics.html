@@ -1,4 +1,5 @@
 {% extends "layout.html" %}
+{% from "fragments/empty-state.html" import empty_state %}
 {% set layout_assets = {"masonry": true} %}
 
 
@@ -63,13 +64,17 @@
 
 {% block content %}
     <h1>{{ title }}</h1>
-    <p class="small text-secondary">{{ subtitle }}</p>
+    {% if topics_query.prefix %}
+        <p class="small text-secondary">{{ subtitle }}</p>
+    {% endif %}
 
     {% include "fragments/topic-filters.html" %}
 
-    <div class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-2 align-items-start" id="topics"
+    <div class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3 align-items-start" id="topics"
          data-masonry-options='{"percentPosition": true }'>
-        {% include "fragments/topics.html" %}
+        {% with first_row=true %}
+            {% include "fragments/topics.html" %}
+        {% endwith %}
     </div>
 
     <div id="topic-pagination">
@@ -83,6 +88,8 @@
             {% endwith %}
         {% endif %}
     </div>
-    <p id="topic-empty" role="status"{% if topics %} class="d-none"{% endif %}>{{ 'No topics match this prefix. Try a shorter search or clear the search field.' if topics_query.prefix else 'No topics available yet' }}</p>
+    {{ empty_state("No topics found",
+        "No topics match this prefix. Try a different search." if topics_query.prefix else "Check back as more topics are added.",
+        id="topic-empty", hidden=topics, description_id="topic-empty-description") }}
     {% include "fragments/topic-search.html" %}
 {% endblock %}

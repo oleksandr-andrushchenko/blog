@@ -5,7 +5,8 @@
         <input type="hidden" name="type" value="popular">
     {% endif %}
     <div class="filter-toolbar d-flex flex-wrap align-items-center gap-2 gap-md-3">
-        {{ directory_filter_fields("category", "categories", "Categories", category_prefix) }}
+        {{ directory_filter_fields("category", "categories", "Categories", category_prefix,
+                url("categories", type="popular" if category_sort == "popular" else none)) }}
         <div id="category-sort"{% if category_prefix %} class="d-none"{% endif %}>
             <div class="d-flex flex-wrap align-items-center gap-2">
                 <small class="text-secondary bi bi-sort-down d-none d-sm-inline"> Show:</small>
@@ -31,6 +32,9 @@ document.addEventListener("DOMContentLoaded", () => {
   const input = form.elements.prefix
   const grid = document.getElementById("categories")
   const empty = document.getElementById("category-empty")
+  const description = document.getElementById("category-empty-description")
+  const reset = document.getElementById("category-filter-reset")
+  const count = document.getElementById("category-filter-count")
   const status = document.getElementById("category-search-status")
   const sort = document.getElementById("category-sort")
   const spinner = document.getElementById("category-search-loading")
@@ -38,6 +42,8 @@ document.addEventListener("DOMContentLoaded", () => {
   let timer, request, version = 0
 
   function setLoading(active) {
+    reset.hidden = !input.value.trim()
+    count.textContent = reset.hidden ? "" : " (1)"
     spinner.classList.toggle("d-none", !active)
     clear.classList.toggle("d-none", active || !input.value)
     if (active) grid.setAttribute("aria-busy", "true")
@@ -60,7 +66,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (current !== version) return
       grid.innerHTML = html
       sort.classList.toggle("d-none", !!prefix)
-      empty.textContent = prefix ? "No categories match this prefix." : "No categories available yet."
+      description.textContent = prefix ? "No categories match this prefix. Try a different search." : "Check back as more categories are added."
       empty.classList.toggle("d-none", !!grid.children.length)
       status.textContent = grid.children.length ? "Categories updated" : empty.textContent
     } catch (_) {
@@ -85,7 +91,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   input.addEventListener("input", event => { if (!event.isComposing) search(250) })
   input.addEventListener("compositionend", () => search(250))
-  clear.classList.toggle("d-none", !input.value)
+  setLoading(false)
   clear.addEventListener("click", () => {
     input.value = ""
     input.focus()

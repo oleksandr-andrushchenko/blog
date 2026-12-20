@@ -1,4 +1,5 @@
 {% extends "layout.html" %}
+{% from "fragments/empty-state.html" import empty_state %}
 {% set layout_assets = {"masonry": true, "tagify": true} %}
 
 
@@ -26,133 +27,130 @@
         {% endwith %}
     {% endif %}
 
-    <section class="py-5 text-bg-success mb-4">
+    <section class="py-5 bg-dark-subtle text-dark mb-4">
         <div class="container text-center">
             <h1 class="d-inline">{{ page_metadata.heading }}</h1>
             <span class="mt-2 fw-bold mb-3">&mdash; {{ site_short_desc }}</span>
             <p class="mt-3 mb-4">{{ page_metadata.subtitle }}</p>
             {% include "fragments/article-search.html" %}
             {% set published_article_count = categories | sum(attribute='published_articles_count') | int %}
-            <div class="d-flex flex-wrap align-items-center justify-content-center gap-3 mt-4">
-                {% if published_article_count %}
-                    <p class="mb-0" id="homepage-article-count">
-                        <span class="badge rounded-pill text-bg-dark">{{ "{:,}".format(published_article_count) }}</span>
-                        published article{% if published_article_count != 1 %}s{% endif %} to explore
-                    </p>
-                {% endif %}
-                <a href="{{ users_url() }}" class="btn btn-dark btn-sm">
-                    <i class="bi bi-people" aria-hidden="true"></i>
-                    Meet the community
-                </a>
-            </div>
+            <dl aria-label="Catalog statistics" style="max-width: 32rem"
+                class="{{ {'def': 2, 'sm': 4} | row_classes }} gy-3 gx-1 mx-auto mt-2 mb-0">
+                {% for route, href, icon, label, count, preview in [
+                    ('articles', articles_url(), 'pencil', 'Articles', published_article_count, []),
+                    ('categories', url('categories'), 'collection', 'Categories', categories | length, []),
+                    ('topics', url('topics'), 'tags', 'Topics', topic_count, popular_topics),
+                    ('users', users_url(), 'people', 'Members', member_count, popular_users)
+                ] %}
+                    <div class="col d-flex flex-column-reverse position-relative">
+                        <dt class="small fw-normal">
+                            <a href="{{ href }}" aria-describedby="home-{{ route }}-count"
+                               class="stretched-link link-dark link-underline-opacity-0 link-underline-opacity-100-hover">
+                                {{ label }}
+                            </a>
+                        </dt>
+                        <dd id="home-{{ route }}-count" class="h5 d-flex align-items-center justify-content-center gap-1 mb-0">
+                            {% if count is number %}{{ "{:,}".format(count) }}{% else %}{{ preview | length }}+{% endif %}
+                            <i class="bi bi-{{ icon }} fs-6" aria-hidden="true"></i>
+                        </dd>
+                    </div>
+                {% endfor %}
+            </dl>
         </div>
     </section>
 
     <div class="container">
-        {% set homepage_article_grid = {"def": 1, "sm": 2, "lg": 3} | row_classes %}
-        {% set homepage_article_image_sizes = {"1400px": "306px", "1200px": "261px", "992px": "296px", "768px": "336px", "576px": "246px", "default": "calc(100vw - 26px)"} %}
+        {% set homepage_article_grid = {"def": 1, "sm": 2, "lg": 3, "xl": 4} | row_classes %}
         {% if popular_articles %}
-            <section class="mb-4">
-                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-0">
-                    <h2 class="h5 mb-0">Popular articles</h2>
-                    <a href="{{ articles_url(type=ArticleQueryType.POPULAR) }}" class="btn btn-light btn-sm">
-                        <i class="bi bi-star" aria-hidden="true"></i> View popular articles
-                    </a>
-                </div>
-                <p class="text-secondary mb-3 small">Explore articles ranked by community feedback</p>
-                <div id="popular-articles" class="{{ homepage_article_grid }} g-3 mb-2"
+            <section class="mb-4" aria-labelledby="popular-articles-heading">
+                <h2 id="popular-articles-heading" class="h5">Popular articles</h2>
+                <div id="popular-articles" data-article-grid data-home-feed class="{{ homepage_article_grid }} g-1"
                      data-masonry-options='{"percentPosition": true }'>
                     {% with articles=popular_articles,
-                            article_img_sizes=homepage_article_image_sizes, eager_article_images=1 %}
+                            first_row=true, eager_article_images=1 %}
                         {% include "fragments/articles.html" %}
                     {% endwith %}
                 </div>
+                {% with limit=latest_articles_query.limit, offset=popular_articles[-1].offset,
+                        url=url("articles-fragment", type="popular", absolute=True),
+                        container="#popular-articles", auto_click=false, load_more_spacing="mt-2" %}
+                    {% include "fragments/load-more-button.html" %}
+                {% endwith %}
+                <a href="{{ articles_url(type=ArticleQueryType.POPULAR) }}" class="btn btn-light btn-sm mt-2">
+                    <i class="bi bi-star" aria-hidden="true"></i> View popular articles
+                </a>
             </section>
         {% endif %}
 
-        {% set homepage_categories = categories | selectattr('published_articles_count', 'gt', 0)
-                | sort(attribute='published_articles_count', reverse=True) | list %}
+        {% set homepage_categories = categories | selectattr('published_articles_count', 'gt', 0) | list %}
         {% if homepage_categories %}
             <section class="mb-4" aria-labelledby="categories-heading">
-                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-0">
-                    <h2 class="h5 mb-0" id="categories-heading">Browse by category</h2>
-                    <a href="{{ url('categories') }}" class="btn btn-light btn-sm">
-                        <i class="bi bi-collection" aria-hidden="true"></i> View all categories
-                    </a>
-                </div>
-                <p class="text-secondary mb-3 small">Choose an engineering area to explore</p>
+                <h2 class="h5" id="categories-heading">Categories</h2>
                 <div id="categories" class="{{ {"def": 1, "lg": 3} | row_classes }} g-3">
-                    {% for category in homepage_categories[:6] %}
+                    {% for category in homepage_categories %}
                         {% with category_heading_tag="h3" %}
                             {% include "fragments/category.html" %}
                         {% endwith %}
                     {% endfor %}
                 </div>
+                <a href="{{ url('categories') }}" class="btn btn-light btn-sm mt-2">
+                    <i class="bi bi-collection" aria-hidden="true"></i> View all categories
+                </a>
             </section>
         {% endif %}
 
-        <section class="mb-4">
-            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-0">
-                <h2 class="h5 mb-0">Popular topics</h2>
-                <a href="{{ url('topics') }}" class="btn btn-light btn-sm">
-                    <i class="bi bi-tags" aria-hidden="true"></i> View all topics
-                </a>
-            </div>
-            <p class="text-secondary mb-3 small">Find articles about a specific subject, technology, or practice</p>
+        <section class="mb-4" aria-labelledby="popular-topics-heading">
+            <h2 class="h5" id="popular-topics-heading">Popular topics</h2>
             {% if popular_topics %}
-                <div id="homepage-topics" class="{{ {"def": 2, "sm": 3} | row_classes }} g-3 align-items-start"
+                <div id="homepage-topics" class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3 align-items-start"
                      data-masonry-options='{"percentPosition": true}'>
                     {% with topics=popular_topics, topic_heading_level=3 %}
                         {% include "fragments/topics.html" %}
                     {% endwith %}
                 </div>
+                <a href="{{ url('topics') }}" class="btn btn-light btn-sm mt-2">
+                    <i class="bi bi-tags" aria-hidden="true"></i> View all topics
+                </a>
             {% else %}
-                <p class="small text-secondary mb-0">No topics available yet</p>
+                {{ empty_state("No topics available yet", "Explore the article directory for design examples.",
+                               "Browse articles", articles_url(), heading_level=3) }}
             {% endif %}
         </section>
 
-        <section class="mb-4">
-            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-0">
-                <h2 class="h5 mb-0">Latest articles</h2>
-                <a href="{{ articles_url() }}" class="btn btn-light btn-sm">
-                    <i class="bi bi-clock" aria-hidden="true"></i> View all articles
-                </a>
-            </div>
-            <p class="text-secondary mb-3 small">Find fresh insights in articles recently shared by authors</p>
-            {% if latest_articles %}
-                <div id="articles" class="{{ homepage_article_grid }} g-3 mb-2"
+        {% if latest_articles %}
+            <section class="mb-4" aria-labelledby="latest-articles-heading">
+                <h2 class="h5" id="latest-articles-heading">Latest articles</h2>
+                <div id="articles" data-article-grid data-home-feed class="{{ homepage_article_grid }} g-1"
                      data-masonry-options='{"percentPosition": true }'>
                     {% with articles=latest_articles,
-                            article_img_sizes=homepage_article_image_sizes, eager_article_images=1 %}
+                            first_row=not popular_articles, eager_article_images=0 if popular_articles else 1 %}
                         {% include "fragments/articles.html" %}
                     {% endwith %}
                 </div>
 
                 {% with limit=latest_articles_query.limit,
                         offset=latest_articles[-1].offset,
-                        url=url("articles-fragment", absolute=True, **latest_articles_query.get_dict()),
+                        url=url("articles-fragment", type="latest", absolute=True),
                         container="#articles",
-                        auto_click=True %}
+                        auto_click=false, load_more_spacing="mt-2" %}
                     {% include "fragments/load-more-button.html" %}
                 {% endwith %}
-
-            {% else %}
-                <div>N/A</div>
-            {% endif %}
-        </section>
-
-        <section class="mb-4">
-            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-0">
-                <h2 class="h5 mb-0">Popular authors</h2>
-                <a href="{{ users_url(type=UserQueryType.POPULAR) }}" class="btn btn-light btn-sm">
-                    <i class="bi bi-people" aria-hidden="true"></i> View all authors
+                <a href="{{ articles_url() }}" class="btn btn-light btn-sm mt-2">
+                    <i class="bi bi-clock" aria-hidden="true"></i> View all articles
                 </a>
-            </div>
-            <p class="text-secondary mb-3 small">Find authors whose articles fit your interests</p>
+            </section>
+        {% endif %}
+
+        {% with follow_spacing="mb-4" %}
+            {% include "fragments/follow-site.html" %}
+        {% endwith %}
+
+        <section class="mb-4" aria-labelledby="popular-authors-heading">
+            <h2 class="h5" id="popular-authors-heading">Popular authors</h2>
             {% if popular_users %}
-                <div id="popular-users" class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-2 mb-2"
+                <div id="popular-users" class="{{ {"def": 1, "sm": 2, "lg": 3, "xl": 4} | row_classes }} g-3"
                      data-masonry-options='{"percentPosition": true }'>
-                    {% with users=popular_users[:3] %}
+                    {% with users=popular_users[:2] %}
                         {% include "fragments/popular-users.html" %}
                     {% endwith %}
 
@@ -162,13 +160,16 @@
                         </div>
                     {% endif %}
 
-                    {% with users=popular_users[3:] %}
+                    {% with users=popular_users[2:] %}
                         {% include "fragments/popular-users.html" %}
                     {% endwith %}
                 </div>
-
+                <a href="{{ users_url(type=UserQueryType.POPULAR) }}" class="btn btn-light btn-sm mt-2">
+                    <i class="bi bi-people" aria-hidden="true"></i> View all authors
+                </a>
             {% else %}
-                <div>N/A</div>
+                {{ empty_state("No popular authors yet", "Browse the community to find authors.",
+                               "Browse members", users_url(), heading_level=3) }}
             {% endif %}
         </section>
 
@@ -176,18 +177,14 @@
             {% include "fragments/become-an-author.html" %}
         {% endif %}
 
-        <section class="mb-4">
-            <h2 class="h5 mb-0">Latest comments</h2>
-            <p class="text-secondary mb-3 small">Read recent comments and join the conversation on an article</p>
-            {% if latest_article_comments %}
-                <div id="latest-article-comments"
-                     class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-2 mb-2">
+        {% if latest_article_comments %}
+            <section class="mb-4" aria-labelledby="latest-discussions-heading">
+                <h2 id="latest-discussions-heading" class="h5">Latest discussions</h2>
+                <div id="latest-article-comments" class="{{ {"def": 1, "lg": 3} | row_classes }} g-3">
                     {% include "fragments/latest-article-comments.html" %}
                 </div>
-            {% else %}
-                <div>N/A</div>
-            {% endif %}
-        </section>
+            </section>
+        {% endif %}
 
         {% include "fragments/homepage-guide.html" %}
     </div>

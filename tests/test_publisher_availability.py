@@ -88,8 +88,8 @@ def test_all_configured_publishers_share_one_owner_panel(render):
     for name, label in (('telegram', 'Telegram'), ('threads', 'Threads'), ('linkedin', 'LinkedIn')):
         assert doc(f'a#{name}-share').attr('aria-label') == 'Connect ' + label
         assert doc(f'a#{name}-share').attr('href').endswith('#integrations')
-        assert doc(f'a#{name}-share').has_class('btn-outline-dark')
-        assert doc(f'a#{name}-share').siblings('a').has_class('btn-outline-dark')
+        assert doc(f'a#{name}-share').has_class('btn-light')
+        assert doc(f'a#{name}-share').siblings('a').has_class('btn-light')
         setattr(user, 'has_' + name + '_integration', True)
     article.linkedin_shared_at = 123
     doc = page(**options)

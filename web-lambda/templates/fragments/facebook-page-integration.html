@@ -2,7 +2,7 @@
     <h3 class="h6 mb-2" id="facebook-page-heading"><i class="bi bi-facebook me-1" aria-hidden="true"></i>Facebook Page</h3>
     <p id="facebook-page-status" class="small" role="status" aria-live="polite">Loading connection…</p>
     <div class="btn-group btn-group-sm mb-3" role="group" aria-label="Facebook Page connection">
-        <button type="button" class="btn btn-outline-dark" id="facebook-page-connect" disabled>
+        <button type="button" class="btn btn-light" id="facebook-page-connect" disabled>
             <i class="bi bi-facebook me-1" aria-hidden="true"></i><span id="facebook-page-connect-label">Connect</span>
         </button>
         <button type="button" class="btn btn-outline-danger" id="facebook-page-disconnect" disabled>
@@ -55,7 +55,7 @@
       select.disabled = busy
       save.disabled = busy || !select.value
       connect.classList.toggle('btn-dark', connected)
-      connect.classList.toggle('btn-outline-dark', !connected)
+      connect.classList.toggle('btn-light', !connected)
       connectLabel.textContent = connected ? 'Reconnect' : 'Connect'
     }
     async function refresh() {

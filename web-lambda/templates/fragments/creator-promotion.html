@@ -1,6 +1,5 @@
 <section aria-labelledby="creator-promotion">
-    <h2 id="creator-promotion" class="h3">Create here. Reach readers everywhere.</h2>
-    <p>Give each article a home, then bring readers back to your work and your author profile.</p>
+    <h2 id="creator-promotion" class="h3 mb-3">Create here. Reach readers everywhere.</h2>
     {% set tools = [
         {"icon": "telegram", "enabled": telegram_publisher_enabled, "title": "Share to your Telegram channel", "text": "Connect your channel and share published articles with a cover, preview, and link back to the full article."},
         {"icon": "threads", "enabled": threads_publisher_enabled, "title": "Bring your ideas to Threads", "text": "Connect your Threads account and share published articles with your audience."},
@@ -13,7 +12,7 @@
             <div class="col">
                 <div class="card h-100">
                     <div class="card-body">
-                        <h3 class="h5"><i class="bi bi-{{ tool.icon }} text-primary" aria-hidden="true"></i> {{ tool.title }}</h3>
+                        <h3 class="h5"><i class="bi bi-{{ tool.icon }}" aria-hidden="true"></i> {{ tool.title }}</h3>
                         <p class="mb-0">{{ tool.text }}</p>
                     </div>
                 </div>
@@ -21,7 +20,7 @@
         {% endfor %}
     </div>
     {% if sharing_platforms %}
-    <a href="{{ integrations_url }}" class="btn btn-outline-dark mt-3"{% if not cur_user %} rel="nofollow"{% endif %}>
+    <a href="{{ integrations_url }}" class="btn btn-light border mt-3"{% if not cur_user %} rel="nofollow"{% endif %}>
         <i class="bi bi-megaphone" aria-hidden="true"></i> Connect {{ sharing_platforms | join(", ") }}
     </a>
     {% endif %}

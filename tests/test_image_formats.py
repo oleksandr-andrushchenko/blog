@@ -56,10 +56,11 @@ def test_modern_image_storage_uses_dimensions_and_image_mime_type(monkeypatch, f
     assert kwargs["ExtraArgs"]["ContentType"] == f"image/{extension}"
 
 
-def test_avif_generates_webp_variants(monkeypatch):
+@pytest.mark.parametrize("extension", ["avif", "webp"])
+def test_generate_variants_without_overwriting_original(monkeypatch, extension):
     s3 = Mock()
     s3.head_object.return_value = {"Metadata": {}}
-    s3.get_object.return_value = {"Body": BytesIO(image_bytes("AVIF"))}
+    s3.get_object.return_value = {"Body": BytesIO(image_bytes(extension.upper()))}
     monkeypatch.setattr("boto3.client", lambda *args, **kwargs: s3)
     path = project_root / "img-lambda/app.py"
     spec = importlib.util.spec_from_file_location("image_variants_app", path)
@@ -67,12 +68,12 @@ def test_avif_generates_webp_variants(monkeypatch):
     spec.loader.exec_module(module)
     result = module.app({"source": "aws.s3", "detail": {
         "bucket": {"name": "test-bucket"},
-        "object": {"key": "sample_1280x800.avif"},
+        "object": {"key": f"sample_1280x800.{extension}"},
     }}, None)
     assert result["created"] == [
         "sample_160x100.webp", "sample_320x200.webp", "sample_640x400.webp",
-        "sample_1024x640.webp", "sample_1280x800.webp",
-    ]
+        "sample_1024x640.webp",
+    ] + (["sample_1280x800.webp"] if extension == "avif" else [])
     for call in s3.put_object.call_args_list:
         assert call.kwargs["ContentType"] == "image/webp"
         assert call.kwargs["Metadata"] == {"responsive-variant": "true"}
@@ -81,7 +82,7 @@ def test_avif_generates_webp_variants(monkeypatch):
     s3.reset_mock()
     s3.head_object.return_value = {"Metadata": {"responsive-variant": "true"}}
     module.app({"Records": [{"s3": {
-        "bucket": {"name": "test-bucket"}, "object": {"key": "sample_1280x800.avif"},
+        "bucket": {"name": "test-bucket"}, "object": {"key": f"sample_1280x800.{extension}"},
     }}]}, None)
     s3.get_object.assert_not_called()
     s3.put_object.assert_not_called()

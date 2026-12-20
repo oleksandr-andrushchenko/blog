@@ -7,14 +7,14 @@ from app_config import config, is_prod
 
 def upload_keys(filename):
     keys = {filename}
-    match = re.fullmatch(r'(.+)_(\d+)x(\d+)\.(png|jpe?g|avif)', filename, re.IGNORECASE)
+    match = re.fullmatch(r'(.+)_(\d+)x(\d+)\.(png|jpe?g|avif|webp)', filename, re.IGNORECASE)
     if match:
         base, width, height, _ = match.groups()
         width, height = int(width), int(height)
         keys.add(f'{base}_{width}x{height}.webp')
         for size in (160, 320, 640, 1024):
             if size < width:
-                keys.add(f'{base}_{size}x{round(size * height / width)}.webp')
+                keys.add(f'{base}_{size}x{max(1, round(size * height / width))}.webp')
     return keys
 
 

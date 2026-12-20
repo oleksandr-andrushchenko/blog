@@ -7,7 +7,9 @@
     {% endif %}
 
     <div class="filter-toolbar d-flex flex-wrap align-items-center gap-2 gap-md-3">
-        {{ directory_filter_fields("topic", "topics", "Topics", topics_query.prefix) }}
+        {{ directory_filter_fields("topic", "topics", "Topics", topics_query.prefix,
+                url("topics", type=topics_query.type if topics_query.type != TopicQueryDTO.DEFAULT_TYPE else none,
+                    limit=topics_query.limit if topics_query.limit != TopicQueryDTO.DEFAULT_LIMIT else none)) }}
         <div id="topic-sort"{% if topics_query.prefix %} class="d-none"{% endif %}>
             <div class="d-flex flex-wrap align-items-center gap-2">
                 <small class="text-secondary bi bi-sort-down d-none d-sm-inline"> Show:</small>

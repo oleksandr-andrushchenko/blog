@@ -42,7 +42,7 @@ def test_popular_listing_reads_one_page_from_large_topic(monkeypatch):
         last = {k: items[-1][k] for k in ('pk', 'sk', 'tag_rating_sk')}
         return {'Items': items, 'LastEvaluatedKey': last}
 
-    def load(ids):
+    def load(ids, *, cards_only=False):
         ids = list(ids)
         loads.append(ids)
         return [by_id[i] for i in ids]
@@ -80,7 +80,7 @@ def test_combined_filters_use_topic_partition_and_continue_empty_pages(monkeypat
         return next(pages)
 
     monkeypatch.setattr(shared_utils, 'get_dynamodb_table', lambda: SimpleNamespace(query=query))
-    def load(ids):
+    def load(ids, *, cards_only=False):
         ids = set(ids)
         return [p for p in (stale, good) if p.id in ids]
 

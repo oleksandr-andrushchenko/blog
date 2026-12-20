@@ -1,5 +1,5 @@
 {% macro form_section(heading_id, title, icon) %}
-    <section class="card shadow-sm mb-4" aria-labelledby="{{ heading_id }}">
+    <section class="card bg-light shadow-sm mb-4" aria-labelledby="{{ heading_id }}">
         <div class="card-header bg-body-tertiary py-3">
             <h2 class="h5 mb-0" id="{{ heading_id }}"><i class="bi bi-{{ icon }} me-2" aria-hidden="true"></i>{{ title }}</h2>
         </div>
@@ -13,11 +13,11 @@
     {% call form_section('article-details-heading', 'Article details', 'pencil') %}
         <div class="mb-3">
             <label class="form-label label-required" for="title">Title</label>
-            <textarea class="form-control h1" id="title" name="title" rows="1" autofocus>{{ article.title if article else "" }}</textarea>
+            <textarea class="form-control h1" id="title" name="title" rows="1" placeholder="Article title" autofocus>{{ article.title if article else "" }}</textarea>
         </div>
         <div>
             <label class="form-label label-required" for="content">Content</label>
-            <textarea class="form-control editor" id="content" name="content" rows="12">{{ article.content if article else "" }}</textarea>
+            <textarea class="form-control editor" id="content" name="content" rows="12" placeholder="Write the article body">{{ article.content if article else "" }}</textarea>
         </div>
     {% endcall %}
 
@@ -87,6 +87,9 @@
         <i class="bi {% if article %}bi-arrow-clockwise{% else %}bi-plus-lg{% endif %}" aria-hidden="true"></i>
         {% if article %}Update{% else %}Create{% endif %} article
     </button>
+    {% if article %}
+        <a class="btn btn-light" data-view-article href="{{ article_url(article) }}">View article</a>
+    {% endif %}
 </form>
 
 <script>
@@ -102,7 +105,7 @@
     inheritSupport?.addEventListener('change', syncSupportDefaults)
     document.querySelectorAll('#article-form input[name="category"]').forEach(input => input.addEventListener('change', syncSupportDefaults))
     syncSupportDefaults()
-    handleFormSubmit("#article-form", {{ (url('update-article', article_id=article.id, absolute=True) if article else url('create-article', absolute=True)) | tojson }}, {
+    handleFormSubmit("#article-form", {{ (url('update-article', article_id=article.id, absolute=True) if article else url('create-article', absolute=True, return_to='edit')) | tojson }}, {
       method: "{{ 'PATCH' if article else 'POST' }}",
       prepareData: data => {
         if (document.getElementById('inherit-support')) {
@@ -123,7 +126,20 @@
         }],
         topics: [{rule: "required"}, {rule: "topics", minCnt: 1, maxCnt: 3, minLen: 2, maxLen: 40}]
       },
-      onSuccess: (res) => res && (window.location.href = res),
+      resetOnSuccess: false,
+      successMessage: "{{ 'Changes saved' if article else 'Draft created' }}",
+      onSuccess: (url, saved) => {
+        const editor = window.tinymce?.get("content")
+        if (editor && editor.getContent().trim() === saved.content) {
+          editor.setDirty(false)
+          editor.plugins?.autosave?.removeDraft?.()
+        }
+        {% if article %}
+        document.querySelector("[data-view-article]").href = url
+        {% else %}
+        window.location.replace(url)
+        {% endif %}
+      },
     })
   })
 </script>

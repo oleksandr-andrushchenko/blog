@@ -13,6 +13,14 @@ GUIDE_FIELDS = (*TEXT_LIMITS, *ENTRY_LIMITS, "official_url")
 MIN_INDEXABLE_ARTICLES = 3
 
 
+def index_catalog_entry(published_count):
+    return published_count >= MIN_INDEXABLE_ARTICLES
+
+
+def index_article_archive(published_count, *, offset=None):
+    return not offset and published_count > 0
+
+
 @dataclass(slots=True, kw_only=True)
 class CatalogGuide:
     meta_title: str = ""

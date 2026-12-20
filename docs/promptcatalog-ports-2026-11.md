@@ -192,7 +192,7 @@ separate worker packaging, and Microsoft Clarity are outside this follow-up.
 | Source | SysDesPro adaptation |
 | --- | --- |
 | `4c3da62` | Article Open Graph and Twitter images fall back to the loaded category cover, then to the site image. |
-| `028a025` | Shared loading feedback updates accessible labels and prevents conflicting article, user, and comment reactions while requests are pending. |
+| `028a025` | Shared loading feedback updates accessible labels and prevents conflicting article and user reactions while requests are pending. |
 | `5ef329d` | HTTP Lambda handlers reuse workers across warm invocations and drain their work at the invocation boundary. DynamoDB sessions, resources, and tables are thread-local. |
 | `343e887`, `4f75549` | The Categories directory searches names and slugs through an API fragment. The homepage fills its Popular preview with articles outside the initial Latest preview, preserving the display order and Latest pagination. |
 | `cd09375` | A read-only command counts article creation by UTC day and current status through the existing DynamoDB index. |

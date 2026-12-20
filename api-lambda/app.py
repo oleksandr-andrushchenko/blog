@@ -72,7 +72,6 @@ from api_utils import (
 from deps import (
     ImageFileDTODep,
     SharePayloadDep,
-    UpdateArticleCommentImpressionDTODep,
     ArticleCommentQueryDep,
     UpdateUserDTODep,
     UpdateArticleDTODep,
@@ -90,7 +89,7 @@ from deps import (
     RelatedArticleQueryDep,
 )
 from notifications import get_access_log, get_request_log_context
-from query_dtos import UserStatus
+from query_dtos import ArticleStatus, UserStatus
 from related_articles import get_related_articles
 from shared_deps import (
     get_opt_cur_user,
@@ -110,6 +109,7 @@ from shared_deps import (
 from shared_utils import (
     CodeExchangeFailedError, InvalidCodeError, InvalidTokenError,
     find_topic,
+    get_catalog_article_page, get_other_author_articles,
     get_categories,
     get_article_url,
     get_topics
@@ -300,17 +300,25 @@ async def upload_article_image(image_file_dto: ImageFileDTODep, cur_user: CurUse
 @route("post", "create-article", response_class=JSONResponse)
 async def _create_article(article_dto: ArticleDTO, cur_user: CurUserDep, request: Request) -> str:
     try:
-        article = create_article(article_dto, cur_user)
+        article = await to_thread(create_article, article_dto, cur_user)
         logger.info("New article created", extra={"context": get_article_url(request, article, absolute=True)})
+        if request.query_params.get("return_to") == "edit":
+            return get_url(request, "edit-article", article_id=article.id)
         return get_article_url(request, article)
     except SlugDuplicationError as e:
         raise HTTPException(status_code=409, detail=e.to_dict())
 
 
 @route("get", "articles-fragment", response_class=HTMLResponse)
-async def articles_fragment(query_dto: ArticleListingQueryDep, cur_user: OptCurUserDep) -> str:
+async def articles_fragment(query_dto: ArticleListingQueryDep, cur_user: OptCurUserDep, catalog: str = "") -> str:
+    if catalog == "1":
+        try:
+            articles = await to_thread(get_catalog_article_page, query_dto)
+        except ValueError as exc:
+            raise RequestValidationError({"catalog": str(exc)}) from exc
+        return get_html_content("fragments/catalog-articles.html", {"articles": articles})
     return get_html_content("fragments/articles.html", {
-        "articles": get_articles(query_dto, cur_user)
+        "articles": await to_thread(get_articles, query_dto, cur_user, cards_only=True)
     })
 
 
@@ -339,7 +347,7 @@ async def article_comments_fragment(article: ArticleDep, query_dto: ArticleComme
                                     cur_user: OptCurUserDep) -> HTMLResponse:
     validate_collection_offset(query_dto, "pk", f"POST#{article.id}")
     return HTMLResponse(get_html_content("fragments/article-comments.html", {
-        "article": article, "comments": get_article_comments(article, query_dto), "cur_user": cur_user,
+        "article": article, "comments": await to_thread(get_article_comments, article, query_dto), "cur_user": cur_user,
     }), headers={"Cache-Control": "private, no-store", "Vary": "Cookie"})
 
 
@@ -347,7 +355,7 @@ async def article_comments_fragment(article: ArticleDep, query_dto: ArticleComme
 async def _update_article(article: ArticleDep, update_article_dto: UpdateArticleDTODep, cur_user: CurUserDep,
                           request: Request) -> str:
     try:
-        update_article(article, update_article_dto, cur_user, request)
+        await to_thread(update_article, article, update_article_dto, cur_user, request)
         return get_article_url(request, article)
     except SlugDuplicationError as e:
         raise HTTPException(status_code=409, detail=e.to_dict())
@@ -484,13 +492,13 @@ def _get_nonempty_topic_suggestions(query_dto):
 @route("get", "api-topics", response_class=JSONResponse)
 async def _get_topics(query_dto: TopicQueryDep, published_only: bool = False) -> list[Topic]:
     if published_only:
-        return _get_nonempty_topic_suggestions(query_dto)
-    return get_topics(query_dto)
+        return await to_thread(_get_nonempty_topic_suggestions, query_dto)
+    return await to_thread(get_topics, query_dto)
 
 
 @route("get", "get-categories", response_class=JSONResponse)
 async def _get_categories():
-    return get_categories()
+    return await to_thread(get_categories)
 
 
 @route("get", "categories-fragment", response_class=HTMLResponse)
@@ -513,7 +521,7 @@ async def _update_category(update_category_dto: UpdateCategoryDTODep,
 @route("get", "topics-fragment", response_class=HTMLResponse)
 async def topics_fragment(query_dto: TopicQueryDep, cur_user: OptCurUserDep) -> HTMLResponse:
     return HTMLResponse(get_html_content("fragments/topics.html", {
-        "topics": get_topics(query_dto),
+        "topics": await to_thread(get_topics, query_dto),
         "cur_user": cur_user,
     }), headers={"Cache-Control": "private, no-store"})
 
@@ -521,7 +529,8 @@ async def topics_fragment(query_dto: TopicQueryDep, cur_user: OptCurUserDep) -> 
 @route("get", "users-fragment", response_class=HTMLResponse)
 async def users_fragment(query_dto: UserQueryDep, cur_user: OptCurUserDep) -> str:
     return get_html_content("fragments/users.html", {
-        "users": get_users(query_dto, cur_user),
+        "users": await to_thread(get_users, query_dto, cur_user),
+        "h_tag_size": 2,
         "cur_user": cur_user,
     })
 
@@ -558,11 +567,17 @@ async def _update_user(update_user_dto: UpdateUserDTODep, user: UserDep, cur_use
 
 
 @route("get", "user-articles-fragment", response_class=HTMLResponse)
-async def user_articles_fragment(user: UserDep, query_dto: ArticleQueryDep, cur_user: OptCurUserDep) -> str:
+async def user_articles_fragment(user: UserDep, query_dto: ArticleQueryDep, cur_user: OptCurUserDep,
+                                 exclude_article: str = "") -> str:
     validate_collection_offset(query_dto, "post_user_status_pk", f"POST#{user.id}#{query_dto.status}")
-    return get_html_content("fragments/articles.html", {
+    if exclude_article:
+        if query_dto.status != ArticleStatus.PUBLISHED:
+            raise RequestValidationError({"status": "Author recommendations require published articles"})
+        articles = await to_thread(get_other_author_articles, user, exclude_article, query_dto.offset)
+        return get_html_content("fragments/related-articles.html", {"articles": articles})
+    return get_html_content("fragments/catalog-articles.html", {
         "query": query_dto,
-        "articles": get_latest_articles_by_user(user, query_dto, cur_user),
+        "articles": await to_thread(get_latest_articles_by_user, user, query_dto, cur_user, cards_only=True),
         "cur_user": cur_user,
     })
 
@@ -1228,16 +1243,6 @@ async def record_article_share_click(article: ArticleDep, cur_user: OptCurUserDe
     channel, event_id = validate_share_click(payload)
     recorded = await to_thread(record_article_share, article, cur_user, channel, event_id, request)
     return JSONResponse({'recorded': recorded}, headers={'Cache-Control': 'no-store'})
-
-
-@route('post', 'update-article-comment-impression')
-async def article_comment_impression(article: ArticleDep, article_comment: ArticleCommentDep,
-                                     cur_user: CurUserDep, dto: UpdateArticleCommentImpressionDTODep, request: Request):
-    from api_utils import update_article_comment_impression
-    _integration_mutation(request)
-    await to_thread(update_article_comment_impression, article, article_comment, dto, cur_user, request)
-    return JSONResponse({'likes_count': int(article_comment.likes_count), 'dislikes_count': int(article_comment.dislikes_count)},
-                        headers={'Cache-Control': 'no-store'})
 
 
 async def _direct_message_body(request, fields):

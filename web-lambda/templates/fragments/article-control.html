@@ -1,6 +1,9 @@
-<div class="d-flex flex-wrap align-items-center gap-2 mb-3" id="article-controls"
+<div class="d-flex flex-wrap align-items-center gap-2 mb-4" id="article-controls"
      role="group" aria-label="Article controls">
-    {% with btn_size="sm" %}
+    {% include "fragments/article-impressions.html" %}
+    {% include "fragments/article-bookmark.html" %}
+
+    {% with btn_size="sm", article_status_classes="w-auto" %}
         {% include "fragments/article-status.html" %}
     {% endwith %}
 
@@ -13,9 +16,6 @@
             <span class="badge text-bg-warning"><i class="bi bi-clock" aria-hidden="true"></i> Unpublished</span>
         {% endif %}
     {% endif %}
-
-    {% include "fragments/article-impressions.html" %}
-    {% include "fragments/article-bookmark.html" %}
 
     {% with btn_size="sm" %}
         {% include "fragments/share.html" %}

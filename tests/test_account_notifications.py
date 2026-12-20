@@ -22,7 +22,7 @@ from shared_utils import article_from_dynamodb, user_from_dynamodb
 from topic_compat import TOPIC_STORAGE_NAMES
 from user_dtos import UpdateUserDTO, UpdateUserImpressionDTO
 
-PREFERENCES = ('notify_direct_messages', 'notify_article_status', 'notify_user_impressions', 'notify_article_impressions', 'notify_topic_articles', 'notify_article_comments', 'notify_comment_impressions', 'notify_article_shares')
+PREFERENCES = ('notify_direct_messages', 'notify_article_status', 'notify_user_impressions', 'notify_article_impressions', 'notify_topic_articles', 'notify_article_comments', 'notify_article_shares')
 
 
 @pytest.mark.parametrize('preference', PREFERENCES)

@@ -8,9 +8,14 @@ function initializeTopicSearch() {
   const loading = document.getElementById("topic-search-loading")
   const clear = document.getElementById("topic-search-clear")
   const empty = document.getElementById("topic-empty")
+  const description = document.getElementById("topic-empty-description")
+  const reset = document.getElementById("topic-filter-reset")
+  const count = document.getElementById("topic-filter-count")
   let timer, controller, version = 0
 
   function setLoading(active) {
+    reset.hidden = !input.value.trim()
+    count.textContent = reset.hidden ? "" : " (1)"
     loading.classList.toggle("d-none", !active)
     clear.classList.toggle("d-none", active || !input.value)
     const grid = document.getElementById("topics")
@@ -55,7 +60,7 @@ function initializeTopicSearch() {
         pagination.append(button)
       }
       const hasResults = !!grid.children.length
-      empty.textContent = prefix ? "No topics match this prefix. Try a shorter search or clear the search field." : "No topics available yet"
+      description.textContent = prefix ? "No topics match this prefix. Try a different search." : "Check back as more topics are added."
       empty.classList.toggle("d-none", hasResults)
       document.getElementById("topic-sort").classList.toggle("d-none", !!prefix)
       form.querySelectorAll("#topic-sort a").forEach(link => {
@@ -87,7 +92,7 @@ function initializeTopicSearch() {
   }
   input.addEventListener("input", event => {if (!event.isComposing) search()})
   input.addEventListener("compositionend", search)
-  clear.classList.toggle("d-none", !input.value)
+  setLoading(false)
   clear.addEventListener("click", () => {
     input.value = ""
     input.focus()

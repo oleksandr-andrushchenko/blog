@@ -1,7 +1,7 @@
 {% for platform in sharing_platforms %}
     {% set platform_connection_url = platform.connection_url | default(connection_url) %}
     {% set share_state = 'unavailable' if not platform.enabled else 'disconnected' if not platform.connected else 'shared' if platform.shared else 'connected' %}
-    {% set connection_style = 'btn-light' if not platform.enabled else 'btn-dark' if platform.connected else 'btn-outline-dark' %}
+    {% set connection_style = 'btn-dark' if platform.enabled and platform.connected else 'btn-light' %}
     {% set share_action = platform.name ~ ' sharing is not available' if not platform.enabled else ('Share again to ' if platform.shared else 'Share to ') ~ platform.name if platform.connected else 'Connect ' ~ platform.name %}
     <div class="btn-group" role="group" aria-label="{{ platform.name }} sharing">
         {% if not platform.enabled %}
@@ -23,7 +23,7 @@
                     {% endif %}
                     {% if not can_share or platform.connection_status_url is defined %}disabled{% endif %}>
         {% else %}
-            <a href="{{ platform_connection_url }}" class="btn btn-sm btn-outline-dark article-share-action"
+            <a href="{{ platform_connection_url }}" class="btn btn-sm btn-light article-share-action"
                id="{{ platform.key }}-share" data-state="disconnected"
                aria-label="{{ share_action }}" title="{{ share_action }}">
         {% endif %}
@@ -33,7 +33,7 @@
             <span data-share-state>{{ 'Unavailable' if not platform.enabled else 'Checking…' if platform.connection_status_url is defined else 'Connect' if not platform.connected else 'Shared' if platform.shared else 'Connected' }}</span>
         {% if not platform.enabled or platform.connected %}</button>{% else %}</a>{% endif %}
         {% if platform.connection_status_url is defined %}
-            <a href="{{ platform_connection_url }}" class="btn btn-sm btn-outline-dark d-none" data-connect-action>
+            <a href="{{ platform_connection_url }}" class="btn btn-sm btn-light d-none" data-connect-action>
                 <i class="bi bi-{{ platform.icon }} me-1" aria-hidden="true"></i>Connect {{ platform.name }}
             </a>
         {% endif %}

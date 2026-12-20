@@ -1,6 +1,7 @@
+from http import HTTPStatus
 from typing import Annotated
 
-from http import HTTPStatus
+from thread_utils import to_thread
 
 from starlette.responses import HTMLResponse
 
@@ -51,17 +52,17 @@ def get_article_query_by_slugs(request: Request, slugs_path: str) -> ArticleList
 
 
 
-def _get_user_by_slug(slug: str, cur_user: OptCurUserDep = None) -> User:
+async def _get_user_by_slug(slug: str, cur_user: OptCurUserDep = None) -> User:
     try:
-        return get_user_by_slug(slug, cur_user)
+        return await to_thread(get_user_by_slug, slug, cur_user)
     except UserNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
 
 
-def _get_article_by_slugs(user_slug: str, article_slug: str, cur_user: OptCurUserDep = None) -> Article:
+async def _get_article_by_slugs(user_slug: str, article_slug: str, cur_user: OptCurUserDep = None) -> Article:
     try:
-        return get_article_by_slugs(user_slug, article_slug, cur_user)
+        return await to_thread(get_article_by_slugs, user_slug, article_slug, cur_user)
     except ArticleNotFoundError as e:
         raise HTTPException(
             status_code=404,

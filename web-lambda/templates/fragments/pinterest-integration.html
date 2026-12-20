@@ -3,7 +3,7 @@
     <p class="mb-0 small">Connect Pinterest and choose a public board. Share a cover image from an article page to create a Pin linking back to the article</p>
     <div id="pinterest-status" role="status" aria-live="polite">Loading connection…</div>
     <div class="d-flex flex-wrap gap-2 align-items-center">
-        <button type="button" class="btn btn-outline-dark" id="pinterest-connect" disabled>
+        <button type="button" class="btn btn-light" id="pinterest-connect" disabled>
             <i class="bi bi-pinterest me-1" aria-hidden="true"></i><span id="pinterest-connect-label">Connect Pinterest</span>
         </button>
         <button type="button" class="btn btn-outline-danger" id="pinterest-disconnect" disabled>
@@ -59,7 +59,7 @@
 
     function controls() {
       connect.classList.toggle("btn-dark", connected)
-      connect.classList.toggle("btn-outline-dark", !connected)
+      connect.classList.toggle("btn-light", !connected)
       connect.disabled = busy || !configured
       disconnect.disabled = busy || !(connected || pending)
       board.disabled = busy || !connected || !configured

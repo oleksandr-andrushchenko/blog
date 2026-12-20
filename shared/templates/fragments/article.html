@@ -1,17 +1,18 @@
+{% set card_url = article_url(article) %}
 {% set image = article.image_filename %}
 {% set preview = preview | default(True) and article.preview %}
 {% set vert_gap = vert_gap | default(1) %}
 {% set h_tag_size = h_tag_size | default(3) %}
 {% set h_display_size = h_display_size | default(5) %}
 {% set article_user = article.get_user() %}
-{% set article_img_sizes = article_img_sizes | default({"768px": "25vw", "default": "100vw"}) %}
+{% set article_img_sizes = article_img_sizes | default({"1400px": "259px", "1200px": "229px", "992px": "307px", "768px": "344px", "576px": "254px", "default": "calc(100vw - 26px)"}) %}
 
-<div class="article col"{% if article.offset %} data-offset="{{ article.offset }}"{% endif %}>
-    <div class="card">
+<div class="article col{% if image %} article-with-media{% endif %}" data-article-id="{{ article.id }}"{% if article.offset %} data-offset="{{ article.offset }}"{% endif %}>
+    <article class="card article-card catalog-card h-100 overflow-hidden">
         {% if image %}
             {% include "fragments/article-link-image.html" %}
         {% endif %}
 
         {% include "fragments/article-body.html" %}
-    </div>
+    </article>
 </div>

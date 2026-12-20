@@ -36,8 +36,13 @@ bootstrap-icons-1.13.1/
 
 shared/data.json
 static/*
+!static/vendor/
+!static/vendor/bootstrap-icons-1.13.1/
 !static/styles.css
 !static/scripts.js
+!static/forms.js
+!static/topic-input.js
+!static/notifications.js
 !static/comment-draft.js
 !static/robots.txt
 !static/8e0cfa67-ec77-4175-a26a-5c58f4876959.mp4

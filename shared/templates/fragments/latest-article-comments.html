@@ -1,6 +1,5 @@
-{% for item in latest_article_comments %}
-    {% set article_comment = item.comment %}
-    {% set article = item.article %}
+{% for article_comment in latest_article_comments %}
+    {% set article = article_comment.get_article() %}
     {% set user = article_comment.get_user() %}
     <article class="article-comment col"{% if article_comment.offset %}
              data-offset="{{ article_comment.offset }}"{% endif %}>

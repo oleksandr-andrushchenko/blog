@@ -13,23 +13,25 @@ from app_config import (
     get_static_files_dir, get_static_s3_bucket, get_web_base_url, is_prod,
 )
 from article_dtos import (
-    ArticleCommentDTO, ArticleDTO, ArticleCommentImpressionAction, UpdateArticleCommentImpressionDTO, ArticleImpressionAction, UpdateArticleCommentDTO, UpdateArticleDTO,
+    ArticleCommentDTO, ArticleDTO, ArticleImpressionAction, UpdateArticleCommentDTO, UpdateArticleDTO,
     UpdateArticleImpressionDTO, UpdateArticleStatusDTO, UpdateTopicDTO,
 )
 from basic_dtos import ContactMessageDTO, FileDTO, ImageFileDTO, UNSET
-from catalog_content import MIN_INDEXABLE_ARTICLES
+from catalog_content import index_article_archive, index_catalog_entry
 from category_dtos import UpdateCategoryDTO
+from category_snapshots import guard_category, queue_category
+from comment_snapshots import add_comment_sync, guard_comment_profiles, guard_snapshot, parent_snapshot, refresh_comments
 from email_service import send_email
 from moderation_email import deliver_local as deliver_local_moderation_email, queue_email as queue_moderation_email
 from user_ban_scheduler import arm as arm_user_ban, disarm as disarm_user_ban, expiry_key as user_ban_expiry_key
-from profile_sync_service import add_profile_sync, dispatch_profile_sync
+from profile_sync_service import add_profile_sync, dispatch_profile_sync, dispatch_sync
 from engagement_service import add_statistics_update, guard_reaction, write_reaction
 from redirect_dtos import UpsertRedirectDTO
 from search_engine_submissions import notify_search_engines, submit_sitemap_to_search_engines
 from shared_utils import *
 from shared_utils import (
     Article, Topic, User, find_article, find_article_by_slug_follow_redirects, find_user_by_username_follow_redirects,
-    Category, Permission, Redirect, UserStatus, add_dynamodb_update_transact,
+    Category, Permission, Redirect, UserStatus, add_dynamodb_update_transact, find_category, get_category,
     add_update_category_published_count_transact, get_articles, get_dynamodb_item,
     get_categories, get_topics, logger, get_user, get_article, ArticleNotFoundError, ArticleComment,
     get_url, get_articles_url, get_article_url, get_article_comment_url, get_users_url, get_user_url,
@@ -195,7 +197,7 @@ def get_all_articles(cur_user: User = None) -> list[Article]:
     result = []
 
     while True:
-        articles = get_articles(query, cur_user)
+        articles = get_articles(query, cur_user, cards_only=True)
 
         if not articles:
             break
@@ -357,27 +359,30 @@ def generate_sitemap(user: User, req) -> tuple[int, str]:
     def entries():
         for route in ("index", "topics", "categories", "contacts", "policy", "rules", "terms", "earn"):
             yield get_url(req, route, True), None
+        for directory in ("topics", "categories"):
+            yield get_url(req, directory, True, type="popular"), None
         for type_ in ArticleQueryType:
             yield get_articles_url(req, type=type_, topics=[], absolute=True), None
         offset = None
         while topics := get_topics(TopicQueryDTO(limit=1000, offset=offset)):
             for topic in topics:
-                if topic.articles_count >= MIN_INDEXABLE_ARTICLES:
+                if index_catalog_entry(topic.articles_count):
                     yield get_url(req, "topic", True, slug=topic.slug), None
-                if topic.articles_count > 0:
+                if index_article_archive(topic.articles_count):
                     for type_ in ArticleQueryType:
                         yield get_articles_url(req, type=type_, topics=[topic.slug], absolute=True), None
             offset = topics[-1].offset
             if not offset:
                 break
         for category in get_categories():
-            if category.published_articles_count >= MIN_INDEXABLE_ARTICLES:
+            if index_catalog_entry(category.published_articles_count):
                 yield get_url(req, "category", True, slug=category.slug), None
-            if category.published_articles_count > 0:
+            if index_article_archive(category.published_articles_count):
                 for type_ in ArticleQueryType:
                     yield get_articles_url(req, type=type_, topics=[], category=category.slug, absolute=True), None
         offset = None
-        while articles := get_latest_articles(ArticleQueryDTO(status=ArticleStatus.PUBLISHED, limit=1000, offset=offset)):
+        while articles := get_latest_articles(
+                ArticleQueryDTO(status=ArticleStatus.PUBLISHED, limit=1000, offset=offset), cards_only=True):
             for article in articles:
                 yield get_article_url(req, article, absolute=True), lastmod(article.updated_at, article.published_at or article.created_at)
             offset = articles[-1].offset
@@ -523,13 +528,14 @@ def update_category(category: Category, dto: UpdateCategoryDTO, cur_user: User, 
     if not changes:
         return
 
+    renamed = "name" in changes
     old_image = category.image_filename
     if expected_image is UNSET:
         now = utc_now()
         existing = get_dynamodb_item("CATEGORY", category.slug)
         changes = {
             "category_slug": category.slug,
-            "name": category.name,
+            **({"name": category.name} if not existing or "name" not in existing else {}),
             "description": category.description,
             "created_at": (existing or {}).get("created_at", now),
             **({"published_articles_count": category.published_articles_count} if not existing else {}),
@@ -537,12 +543,17 @@ def update_category(category: Category, dto: UpdateCategoryDTO, cur_user: User, 
         }
     transacts = []
     add_dynamodb_update_transact(transacts, ("CATEGORY", category.slug), changes)
+    if renamed:
+        queue_category(transacts, category.slug)
     if expected_image is not UNSET:
         _guard_image_reference(transacts[0]["Update"], expected_image)
     dynamodb_transact_write(transacts)
     for key, value in changes.items():
         if hasattr(category, key):
             setattr(category, key, value)
+    if renamed:
+        safe_execute("Category label refresh", dispatch_sync,
+                     {"task": "sync-category", "payload": {"slug": category.slug}})
     if old_image and image_action in {"delete", "replace"} and not preserve_previous_image:
         drop_public_file(old_image)
 
@@ -700,6 +711,7 @@ def create_article(article_dto: ArticleDTO, cur_user: User) -> Article:
         article_item["user_slug"] = cur_user.username
     add_dynamodb_put_transact(transacts, (f"POST#{article_id}", "META"), article_item, new_pk_only=True)
     stored_article = transacts[-1]["Put"]["Item"]
+    guard_category(transacts, category, category_record.name)
 
     add_activity_counter(transacts, cur_user.id, "article.created", now)
     add_dynamodb_user_update_transact(transacts, cur_user, deltas={
@@ -712,6 +724,9 @@ def create_article(article_dto: ArticleDTO, cur_user: User) -> Article:
         dynamodb_transact_write(transacts)
     except DynamoDBTransactionError as e:
         if e.is_conditional():
+            current = find_category(category, consistent_read=True)
+            if not current or current.name != category_record.name:
+                raise HTTPException(409, "The category changed. Refresh before saving.") from None
             raise SlugDuplicationError(field="title")
         raise
 
@@ -847,11 +862,19 @@ def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_u
     if cur_user.id != article_owner.id:
         add_dynamodb_user_update_transact(transacts, cur_user)
 
+    if "category_name" in changes:
+        guard_category(transacts, changes["category"], changes["category_name"])
+    sync_comments = False
+    if crossed_published_boundary or {"title", "post_slug", "user_slug"} & changes.keys():
+        sync_comments = add_comment_sync(transacts, article, hide=crossed_published_boundary and published_already)
     try:
         dynamodb_transact_write(transacts)
     except DynamoDBTransactionError as e:
         if not fill_missing_cover and e.is_conditional():
-            raise SlugDuplicationError(field="title")
+            if "post_slug" in changes and get_dynamodb_item(
+                    f"POST_SLUG#{changes['post_slug']}", "META", consistent_read=True):
+                raise SlugDuplicationError(field="title") from None
+            raise HTTPException(409, "The article changed. Refresh before saving.") from None
         raise
 
     for k, v in changes.items():
@@ -860,6 +883,8 @@ def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_u
         if hasattr(article, k):
             setattr(article, k, v)
 
+    if sync_comments:
+        safe_execute("Discussion refresh", refresh_comments, article.id)
     if article.status == ArticleStatus.PUBLISHED and not fill_missing_cover:
         safe_execute(
             "Search engine notification",
@@ -881,6 +906,7 @@ def create_article_comment(article: Article, article_comment_dto: ArticleComment
 
     transacts = []
 
+    article_owner = cur_user if article.owner_id == cur_user.id else get_user(article.owner_id)
     article_comment_item = {
         "id": comment_id,
 
@@ -890,9 +916,9 @@ def create_article_comment(article: Article, article_comment_dto: ArticleComment
         "user_username": cur_user.username,
 
         "post_id": article.id,
-        "post_title": article.title,
-        "comment_post_slug": article.slug,
-        "post_comment_pk": "POST_COMMENT",
+        **{key: value for key, value in parent_snapshot(
+            article.owner_id, article_owner.username, article.title, article.slug, article.status,
+        ).items() if value is not None},
         "post_comment_user_pk": f"USER#{cur_user.id}",
 
         "text": article_comment_dto.text,
@@ -918,6 +944,8 @@ def create_article_comment(article: Article, article_comment_dto: ArticleComment
 
     add_dynamodb_put_transact(transacts, (f"POST#{article.id}", f"COMMENT#{comment_id}"), article_comment_item)
     add_dynamodb_article_update_transact(transacts, article, deltas={"comments_count": 1})
+    source = {"user_id": article.owner_id, "status": article.status, "title": article.title, "post_slug": article.slug}
+    guard_snapshot(transacts[-1]["Update"], source, source.keys())
     add_activity_counter(transacts, cur_user.id, "comment.created", now)
     add_dynamodb_user_update_transact(transacts, cur_user, deltas={
         "post_comments_count": 1,
@@ -931,8 +959,8 @@ def create_article_comment(article: Article, article_comment_dto: ArticleComment
         } if user_id == cur_user.id else None)
 
     if cur_user.id != article.owner_id:
-        article_owner = get_user(article.owner_id)
         add_dynamodb_user_update_transact(transacts, article_owner)
+    guard_comment_profiles(transacts, article_owner, cur_user)
 
     try:
         dynamodb_transact_write(transacts)
@@ -940,7 +968,7 @@ def create_article_comment(article: Article, article_comment_dto: ArticleComment
         if e.is_conditional():
             if parent_key and not get_dynamodb_item(*parent_key, consistent_read=True):
                 raise HTTPException(404, {"field": "reply_to_id", "message": "The original comment is unavailable."}) from None
-            raise SlugDuplicationError(field="title") from None
+            raise HTTPException(409, "The article or profile changed. Refresh before commenting.") from None
         raise
 
     comment = article_comment_from_dynamodb(article_comment_item)
@@ -977,9 +1005,6 @@ def update_article_comment(article: Article, article_comment: ArticleComment,
 
     if cur_user.status == UserStatus.BANNED:
         raise UserBannedError()
-
-    if article_comment.likes_count != 0 or article_comment.dislikes_count != 0:
-        raise ArticleCommentNonEditableError()
 
     changes = update_article_comment_dto.get_changes(article_comment)
     if not changes:
@@ -1242,9 +1267,16 @@ def update_article_status(article: Article, update_article_status_dto: UpdateArt
     if cur_user.id != article_owner.id:
         add_dynamodb_user_update_transact(transacts, cur_user)
 
-    # logger.debug(transacts)
-
-    dynamodb_transact_write(transacts)
+    sync_comments = crossed_published_boundary and add_comment_sync(
+        transacts, article, hide=old_status == ArticleStatus.PUBLISHED)
+    try:
+        dynamodb_transact_write(transacts)
+    except DynamoDBTransactionError as error:
+        if error.is_conditional():
+            raise HTTPException(409, "The article changed. Refresh before moderating.") from None
+        raise
+    if sync_comments:
+        safe_execute("Discussion refresh", refresh_comments, article.id)
 
     logger.debug("Article status changed", extra={"context": {"article_id": article.id, "status": status}})
     if crossed_published_boundary and status == ArticleStatus.PUBLISHED:
@@ -1812,56 +1844,6 @@ def process_creator_link_click(event: dict, req) -> None:
 def _validate_article_support(providers, owner):
     if providers is not None and set(providers) - {link.id for link in owner.support_links}:
         raise RequestValidationError({'support_providers': 'Choose support links saved by the article author'})
-
-
-def update_article_comment_impression(article: Article, comment: ArticleComment,
-                                      dto: UpdateArticleCommentImpressionDTO, cur_user: User, req) -> None:
-    verify_authorization(cur_user, Permission.UPDATE_ARTICLE_IMPRESSION, article)
-    if cur_user.status == UserStatus.BANNED:
-        raise UserBannedError()
-    key = (f'POST#{article.id}', f'COMMENT_IMP#{comment.id}#{cur_user.id}')
-    current = get_dynamodb_item(*key, consistent_read=True)
-    previous = current['action'] if current else None
-    action = dto.action.value
-    next_action = None if previous == action else action
-    deltas = {
-        f'{reaction}s_count': int(next_action == reaction) - int(previous == reaction)
-        for reaction in ('like', 'dislike')
-    }
-    deltas = {field: value for field, value in deltas.items() if value}
-    transacts = []
-    if next_action is None:
-        add_dynamodb_delete_transact(transacts, key)
-    elif previous:
-        add_dynamodb_update_transact(transacts, key, changes={'action': next_action})
-    else:
-        add_dynamodb_put_transact(transacts, key, {
-            'article_id': article.id, 'comment_id': comment.id, 'user_id': cur_user.id,
-            'owner_id': comment.owner_id, 'action': next_action,
-        }, new_pk_only=True)
-    add_dynamodb_update_transact(transacts, (f'POST#{article.id}', f'COMMENT#{comment.id}'),
-                                 deltas={**deltas, 'rating_sk': deltas.get('likes_count', 0)
-                                         - deltas.get('dislikes_count', 0)}, add_updated_at=False)
-    transacts[-1]['Update']['ConditionExpression'] = 'attribute_exists(pk)'
-    statistics = {}
-    for user_id, direction in ((cur_user.id, 'given'), (comment.owner_id, 'received')):
-        statistics.setdefault(user_id, {}).update({
-            f'comment_{name.removesuffix("_count")}_{direction}_count': delta for name, delta in deltas.items()
-        })
-    for user_id, changes in statistics.items():
-        add_statistics_update(transacts, user_id, changes)
-    guard_reaction(transacts, key, previous)
-    from account_guard import add_account_guard
-    add_account_guard(transacts, cur_user.id)
-    write_reaction(transacts, writer=dynamodb_transact_write)
-    for field, delta in deltas.items():
-        setattr(comment, field, getattr(comment, field) + delta)
-    if previous is None and cur_user.id != comment.owner_id:
-        verb = 'liked' if action == ArticleCommentImpressionAction.LIKE else 'disliked'
-        safe_execute('Comment reaction email', lambda: _send_account_notification(
-            get_user(comment.owner_id), 'notify_comment_impressions', 'New reaction to your comment',
-            f'{cur_user.name} {verb} your comment on “{article.title}”.', article, req, detail=comment.text, action=action,
-        ))
 
 
 def _validate_article_wallets(wallets, owner):

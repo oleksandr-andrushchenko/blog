@@ -6,7 +6,7 @@ import boto3
 from PIL import Image
 
 IMAGE_NAME = re.compile(
-    r"^(?P<base>.+)_(?P<width>\d+)x(?P<height>\d+)\.(?P<extension>png|jpe?g|avif)$"
+    r"^(?P<base>.+)_(?P<width>\d+)x(?P<height>\d+)\.(?P<extension>png|jpe?g|avif|webp)$"
 )
 TARGET_WIDTHS = (160, 320, 640, 1024)
 s3 = boto3.client("s3")
@@ -45,7 +45,7 @@ def app(event, context):
             bucket = record["s3"]["bucket"]["name"]
             key = unquote_plus(record["s3"]["object"]["key"])
         match = IMAGE_NAME.match(key.rsplit("/", 1)[-1])
-        if not match:
+        if not match or match.group("base") == "branding":
             continue
 
         metadata = s3.head_object(Bucket=bucket, Key=key).get("Metadata", {})
@@ -54,20 +54,28 @@ def app(event, context):
 
         source_width = int(match.group("width"))
         source_height = int(match.group("height"))
+        is_webp = match.group("extension") == "webp"
+        if is_webp and source_width <= TARGET_WIDTHS[0]:
+            continue
         source = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
         directory = key.rsplit("/", 1)[0] + "/" if "/" in key else ""
         base = match.group("base")
 
         with Image.open(io.BytesIO(source)) as image:
+            if getattr(image, "is_animated", False) or image.size != (source_width, source_height):
+                continue
             for target_width in TARGET_WIDTHS:
                 if target_width >= source_width:
                     continue
-                target_height = round(target_width * source_height / source_width)
+                target_height = max(1, round(target_width * source_height / source_width))
                 resized = image.copy()
                 resized.thumbnail((target_width, target_height), Image.Resampling.LANCZOS)
                 webp_key = f"{directory}{base}_{target_width}x{target_height}.webp"
                 _put_object(bucket, webp_key, _webp_bytes(resized), "image/webp", created)
 
+            # A WebP upload already occupies the full-size key.
+            if is_webp:
+                continue
             original_webp_key = f"{directory}{base}_{source_width}x{source_height}.webp"
             _put_object(bucket, original_webp_key, _webp_bytes(image), "image/webp", created)
 

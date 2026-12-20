@@ -5,7 +5,7 @@ const test = require('node:test')
 const {runInNewContext} = require('node:vm')
 
 function element() {
-  const classes = new Set(['btn-outline-dark'])
+  const classes = new Set(['btn-light'])
   return {
     disabled: true,
     value: "",
@@ -58,7 +58,7 @@ for (const provider of ['telegram', 'threads', 'linkedin', 'pinterest']) {
       visibility[0].checked = true
       const connect = getElementById(`${provider}-connect`)
       assert.equal(connect.classList.contains('btn-dark'), connected)
-      assert.equal(connect.classList.contains('btn-outline-dark'), !connected)
+      assert.equal(connect.classList.contains('btn-light'), !connected)
       assert.equal(connect.disabled, false)
       if (connected) {
         const disconnect = getElementById(`${provider}-disconnect`)
@@ -66,11 +66,11 @@ for (const provider of ['telegram', 'threads', 'linkedin', 'pinterest']) {
         assert.equal(connect.classList.contains('btn-dark'), true)
         if (provider !== "linkedin") visibility.forEach(input => assert.equal(input.disabled, false))
         assert.equal(visibility[0].checked, true)
-        assert.equal(connect.classList.contains('btn-outline-dark'), false)
+        assert.equal(connect.classList.contains('btn-light'), false)
         failDisconnect = false
         await disconnect.handlers.click()
         assert.equal(connect.classList.contains('btn-dark'), false)
-        assert.equal(connect.classList.contains('btn-outline-dark'), true)
+        assert.equal(connect.classList.contains('btn-light'), true)
         if (provider !== "linkedin") visibility.forEach(input => assert.equal(input.disabled, true))
         assert.equal(visibility[0].checked, true)
       }

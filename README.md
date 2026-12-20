@@ -59,6 +59,17 @@ metadata contract, and saving/verification requirements.
   up                   Start local Docker containers
 ```
 
+## Local fixtures
+
+Run `make create-local-dynamodb-dummy-fixtures` on an empty local table. Each run prints a random seed.
+Use `FIXTURE_SEED=42` to repeat the choices on another fresh table. IDs, receipt codes and timestamps
+remain unique. The default creates 96 published articles for homepage pagination. `FIXTURES=minimal` creates 27 and keeps
+all 16 categories, 24 topics, drafts, rejected articles and community examples.
+
+The local John Doe account has sample support links, wallets, bookmarks, messages and notifications.
+Publishing history is synthetic. No social posts or payments are made. The generator prints links to
+standalone pending and completed deletion examples that are unrelated to the demo accounts.
+
 ## Sign in with Apple
 
 Sign-in uses Cognito's hosted login page. Apple appears alongside Google when
@@ -423,13 +434,12 @@ Telegram posts include a subscribe link when the connected channel has a public 
 include a link to follow the connected account. Truncation reserves the title, article URL, and footer,
 shortening only the preview. Private Telegram channels do not expose an invite link.
 
-Profiles have separate notification preferences for new article comments, comment reactions, and article
-shares. New preferences default to enabled. Emails follow successful persistence, skip self-notifications
+Profiles have separate notification preferences for new article comments and article shares.
+New preferences default to enabled. Emails follow successful persistence, skip self-notifications
 and inactive recipients, and never undo an action if delivery fails. Comment emails link to the comment's
-rendered anchor. Comment reactions toggle and switch like article reactions. Existing self-reaction
-behavior is preserved; follow/block actions on one's own account remain unchanged.
+rendered anchor.
 
-The owner's profile includes given/received totals for article and comment reactions, comments, blocks,
+The owner's profile includes given/received totals for article reactions, comments, blocks,
 and sharing by channel. Share controls support WhatsApp, Telegram, X, Bluesky, Threads, Facebook,
 LinkedIn, Reddit, and email using the canonical page URL. Clicks count opening a sharing control; they
 do not establish that a post was sent. Confirmed Telegram/Threads posts are counted separately.
@@ -547,3 +557,28 @@ The web Lambda receives only capability flags; publisher credentials remain
 API-owned. Profile connections still use the API's `configured` status.
 Topic listing filters submit on change. Profile activity uses scrollable HTML
 cells with accessible dates and counts instead of a scaled SVG.
+
+## Homepage discussion rollout
+
+The homepage reads up to three cards from the existing `POST_COMMENTS_BY_CREATED_AT` index in one query.
+The API copies the article link, title and commenter details onto each comment. Only public comments carry
+the feed key. Worker propagation and DynamoDB index updates are eventually consistent. The article endpoint
+still checks access against the current article.
+
+Deploy the background worker and API writers first. Let old writers finish, then preview the historical repair.
+
+```sh
+docker compose -f docker-compose.scripts.production.yml run --rm scripts-production python scripts/backfill_comment_snapshots.py --production
+```
+
+Use `--article-id ID` to inspect one article. The default preview scans the base table, including hidden comments.
+After explicit approval, repeat with `--apply`. Rerun the preview until it reports zero changes before deploying
+the web reader. Legacy comments without owner data are skipped by that reader. The repair preserves comment
+text, timestamps and counters. It is safe to preview again after an interruption or concurrent edit.
+
+Use the same command with `--resume-sync` to list unfinished discussion updates. Adding `--apply` after approval
+resumes those updates from their saved cursors.
+
+For article card labels, use the same command with `scripts/backfill_category_snapshots.py` instead.
+It visits the category index for each publication state. Limit it with `--category SLUG` or inspect unfinished
+renames with `--resume-sync`. Preview first and verify zero remaining changes after an authorized apply.

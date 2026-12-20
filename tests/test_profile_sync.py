@@ -43,7 +43,7 @@ def propagation(monkeypatch):
         return page
 
     def write(transacts):
-        assert len(transacts) <= sync.PAGE_SIZE + 2
+        assert len(transacts) <= 2 * sync.PAGE_SIZE + 2
         guard = transacts[0].get('Put') or transacts[0]['Delete']
         if guard['ExpressionAttributeValues'][':version'] != state.get('version'):
             raise DynamoDBTransactionError('ConditionalCheckFailed - newer checkpoint')
@@ -80,6 +80,17 @@ def test_large_profile_updates_every_status_and_comments_in_bounded_pages(propag
     assert len(queries) == 3 * (len(ArticleStatus) + 1)
 
 
+def test_owner_rename_queues_discussions_with_article_update(propagation, monkeypatch):
+    _, _, writes, _, pages = propagation
+    pages[0] = [{'pk': 'POST#one', 'sk': 'META', 'user_slug': 'old', 'comments_count': 1},
+                {'pk': 'POST#two', 'sk': 'META', 'user_slug': 'old', 'comments_count': 0}]
+    dispatch = Mock()
+    monkeypatch.setattr(sync, 'dispatch_sync', dispatch)
+    run()
+    assert any(write.get('Put', {}).get('Item', {}).get('sk') == 'COMMENT_SYNC' for write in writes[0])
+    dispatch.assert_called_once_with({'task': 'sync-comments', 'payload': {'article_id': 'one'}})
+
+
 def test_failed_page_resumes_after_last_committed_cursor(propagation, monkeypatch):
     _, state, writes, _, pages = propagation
     pages[0] = [{'pk': f'POST#{i}', 'sk': 'META'} for i in range(123)]
@@ -96,7 +107,7 @@ def test_failed_page_resumes_after_last_committed_cursor(propagation, monkeypatc
     monkeypatch.setattr(sync, 'dynamodb_transact_write', fail_once)
     with pytest.raises(RuntimeError, match='outage'):
         run()
-    assert state['cursor'] == {'position': 50}
+    assert state['cursor'] == {'position': sync.PAGE_SIZE}
     run()
     assert not state
     keys = [item['Update']['Key']['pk'] for transaction in writes for item in transaction[1:] if 'Update' in item]

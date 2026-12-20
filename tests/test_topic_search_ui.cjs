@@ -23,7 +23,7 @@ function setup() {
     return node
   }
   nodes.topics = grid()
-  for (const id of ['topic-search-clear', 'topic-search-loading', 'topic-pagination', 'topic-search-status', 'topic-empty', 'topic-sort']) nodes[id] = element()
+  for (const id of ['topic-search-clear', 'topic-search-loading', 'topic-pagination', 'topic-search-status', 'topic-empty', 'topic-empty-description', 'topic-filter-count', 'topic-filter-reset', 'topic-sort']) nodes[id] = element()
   nodes['topic-search-clear'].addEventListener = (name, callback) => {listeners.clear = callback}
   const input = {value: '', focus() {this.focused = true}, addEventListener: (name, callback) => {listeners[name] = callback}}
   nodes['topic-filters'] = {dataset: {url: 'https://api.example.test/topics-fragment'},
@@ -48,6 +48,8 @@ test('compact topic filter debounces typing and uses the API without a page subm
   assert.equal(app.calls.length, 0)
   app.type('Por'); app.type(' Portrait Art ')
   assert.equal(app.nodes['topic-search-status'].textContent, 'Loading topics…')
+  assert.equal(app.nodes['topic-filter-reset'].hidden, false)
+  assert.equal(app.nodes['topic-filter-count'].textContent, ' (1)')
   assert.equal(app.nodes['topic-search-loading'].classList.values.has('d-none'), false)
   assert.equal(app.nodes['topic-search-clear'].classList.values.has('d-none'), true)
   assert.equal(app.nodes['topic-search-status'].classList.values.has('visually-hidden'), true)
@@ -78,7 +80,7 @@ test('new input cancels the old request and ignores late results', async () => {
   await settle()
   assert.equal(app.nodes.topics.children.length, 0)
   assert.equal(app.nodes['topic-pagination'].children.length, 0)
-  assert.match(app.nodes['topic-empty'].textContent, /No topics match/)
+  assert.match(app.nodes['topic-empty-description'].textContent, /No topics match/)
 })
 
 test('clearing restores unfiltered results and failures allow another search', async () => {
@@ -118,6 +120,8 @@ test('the clear icon shares the spinner position and restores unfiltered results
   assert.equal(app.input.value, '')
   assert.equal(app.input.focused, true)
   assert.equal(app.nodes['topic-search-clear'].classList.values.has('d-none'), true)
+  assert.equal(app.nodes['topic-filter-reset'].hidden, true)
+  assert.equal(app.nodes['topic-filter-count'].textContent, '')
   assert.equal(app.nodes['topic-search-loading'].classList.values.has('d-none'), false)
   app.fire(); app.reply(1)
   await settle()

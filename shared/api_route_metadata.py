@@ -38,7 +38,6 @@ API_URL_ROUTES = {
     "login-connection": "/users/{user_id}/login-methods",
     "login-link-callback": "/auth/login-link/callback",
     'record-article-share': '/articles/{article_id}/share-click',
-    'update-article-comment-impression': '/articles/{article_id}/comments/{comment_id}/impression',
     "upload-article-image": "/article-images",
     "notify-creator-link-click": "/creator-link-click",
     "threads-connection": "/users/{user_id}/integrations/threads",

@@ -49,9 +49,11 @@
         <div class="tab-pane active py-3" id="personal-info" role="tabpanel"
              aria-labelledby="personal-info-tab" tabindex="0">
             <div class="d-flex flex-column gap-3">
-                <div class="form-group row align-items-center">
-                    <div class="{{ {"def": 3, "md": 2} | col_classes }} px-lg-5">
-                        {% include "fragments/user-avatar.html" %}
+                <div class="form-group row align-items-center bg-light rounded py-3">
+                    <div class="{{ {"def": 3, "md": 2} | col_classes }} d-flex justify-content-center">
+                        {% with avatar_wrapper_style="width:100%; max-width:96px; aspect-ratio:1 / 1;" %}
+                            {% include "fragments/user-avatar.html" %}
+                        {% endwith %}
                     </div>
                     <div class="{{ {"def": 9, "md": 10} | col_classes }}">
                         <div class="row align-items-center g-3">
@@ -190,7 +192,6 @@
                 ('notify_article_impressions', 'New likes and dislikes on my articles'),
                 ('notify_topic_articles', 'New articles matching my interests'),
                 ('notify_article_comments', 'New comments on my articles'),
-                ('notify_comment_impressions', 'New reactions to my comments'),
                 ('notify_article_shares', 'Shares and social-share clicks on my articles'),
                 ('notify_article_bookmarks', 'Anonymous bookmark notifications for my articles')
             ] %}
@@ -348,7 +349,6 @@
     }
 
     cryptoRows().forEach(initializeWalletRow)
-    if (!cryptoRows().length) appendWalletRow()
     addCrypto.addEventListener('click', () => {
       const row = appendWalletRow()
       syncCreatorValidation()
@@ -367,7 +367,6 @@
       const container = document.getElementById(`${kind}-links`)
       const addButton = document.getElementById(`add-${kind}-link`)
       const templateId = `${kind}-link-template`
-      if (!linkRows(kind).length) appendLinkRow(container, templateId)
       addButton.addEventListener("click", () => {
         const row = appendLinkRow(container, templateId)
         syncCreatorValidation()
@@ -514,8 +513,13 @@
           {rule: "maxLength", value: 255}
         ]
       },
-      onSuccess: (res) => {
-        if (res) window.location.href = res
+      resetOnSuccess: false,
+      onSuccess: (_, saved) => {
+        for (const row of form.querySelectorAll("[data-draft]")) {
+          if (hasLinkDetails(row)) row.removeAttribute("data-draft")
+        }
+        if ("username" in saved) form.elements.username.defaultValue = saved.username || ""
+        if (saved.avatar_action && saved.avatar_action !== "keep") window.location.reload()
       },
       successMessage: "Profile updated!"
     })

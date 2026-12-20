@@ -1,3 +1,7 @@
 {% for topic in topics %}
-    {% include "fragments/topic.html" %}
+    {% set media = {2: "(min-width: 576px)", 3: "(min-width: 992px)"}.get(loop.index) if first_row | default(false) else none %}
+    {% with topic_eager=first_row | default(false) and loop.first,
+            image_preloads=[(media, true)] if media else [], fetchpriority="high" if first_row | default(false) and loop.first else none %}
+        {% include "fragments/topic.html" %}
+    {% endwith %}
 {% endfor %}

@@ -153,7 +153,7 @@ def _is_api_request(method: str, url: str) -> bool:
             "/generate-sitemap", "/drop-cdn-cache", "/redirects",
         } or bool(re.fullmatch(r"/articles/[^/]+/(status|impression|comments?|share-click|report)", path)) or bool(
             re.fullmatch(r"/users/[^/]+/(status|impression|report)", path)
-        ) or bool(re.fullmatch(r"/articles/[^/]+/comments/[^/]+/impression", path))
+        )
     if method == "PATCH":
         return path.startswith(("/articles/", "/users/", "/topics/", "/categories/"))
     return method == "DELETE" and path.startswith("/topic-subscriptions/")

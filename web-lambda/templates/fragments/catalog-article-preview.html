@@ -1,26 +1,30 @@
-<section id="{{ section_id }}" class="mb-4" aria-labelledby="{{ section_id }}-heading">
-    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-0">
-        <h2 id="{{ section_id }}-heading" class="h5 mb-0">{{ heading }}</h2>
-        {% if has_more %}
-            <a class="btn btn-light btn-sm" href="{{ articles_url(type=article_sort, **article_scope) }}">
-                <i class="bi bi-grid" aria-hidden="true"></i> View all {{ article_sort }} articles
-            </a>
+{% from "fragments/empty-state.html" import empty_state %}
+<section class="mb-4" id="popular-articles" aria-labelledby="popular-articles-heading">
+    <h2 class="h5 mb-2" id="popular-articles-heading">Popular articles</h2>
+    {% if popular_articles %}
+        {% if catalog_query.type == "latest" %}
+            <p class="small text-secondary mb-2">Each page ranks recent articles by community feedback.</p>
         {% endif %}
-    </div>
-    {% if articles %}
-        <p class="small text-secondary mb-3">
-            {% if article_sort == "popular" %}
-                Explore articles about {{ entity.name }} ranked by community feedback
-            {% else %}
-                Browse recent articles about {{ entity.name }}
-            {% endif %}
-        </p>
-        <div class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3" data-masonry-options='{"percentPosition": true}'>
-            {% with h_tag_size=3 %}
-                {% include "fragments/articles.html" %}
+        <div id="catalog-articles" data-article-grid class="{{ {"def": 1, "sm": 2, "lg": 4} | row_classes }} g-1"
+             data-masonry-options='{"percentPosition": true}'>
+            {% with articles=popular_articles, first_row=true %}
+                {% include "fragments/catalog-articles.html" %}
             {% endwith %}
         </div>
+        {% if popular_articles[-1].offset %}
+            <div class="d-flex gap-2 mt-2">
+                {% with limit=catalog_query.limit, offset=popular_articles[-1].offset,
+                        url=url("articles-fragment", absolute=True, catalog=1, type=catalog_query.type, **article_scope),
+                        container="#catalog-articles", auto_click=false %}
+                    {% include "fragments/load-more-button.html" %}
+                {% endwith %}
+                <a class="btn btn-light btn-sm" href="{{ articles_url(type='popular', **article_scope) }}">
+                    <i class="bi bi-grid" aria-hidden="true"></i> View all
+                </a>
+            </div>
+        {% endif %}
     {% else %}
-        <p class="small text-secondary mb-0">No published articles in this collection yet</p>
+        {{ empty_state("No published articles in this collection yet", "Explore articles in other collections.",
+                       action_text="Browse articles", action_url=articles_url(), heading_level=3) }}
     {% endif %}
 </section>

@@ -7,7 +7,7 @@ upload and mutation request parsing belongs to the API lambda.
 
 from typing import Annotated
 
-from article_dtos import UpdateArticleCommentDTO, UpdateArticleCommentImpressionDTO, UpdateArticleDTO, \
+from article_dtos import UpdateArticleCommentDTO, UpdateArticleDTO, \
     UpdateArticleImpressionDTO, UpdateArticleStatusDTO, UpdateTopicDTO
 from basic_dtos import ImageFileDTO
 from cdn_cache_dtos import DropCDNCacheDTO
@@ -78,11 +78,6 @@ def get_update_article_comment_dto(value: UpdateArticleCommentDTO = Body(...)) -
     return value
 
 
-def get_update_article_comment_impression_dto(
-        value: UpdateArticleCommentImpressionDTO = Body(...)) -> UpdateArticleCommentImpressionDTO:
-    return value
-
-
 def get_update_user_impression_dto(value: UpdateUserImpressionDTO = Body(...)) -> UpdateUserImpressionDTO:
     return value
 
@@ -102,8 +97,6 @@ UpdateArticleStatusDTODep = Annotated[UpdateArticleStatusDTO, Depends(get_update
 UpdateArticleImpressionDTODep = Annotated[UpdateArticleImpressionDTO, Depends(get_update_article_impression_dto)]
 ArticleCommentDep = Annotated[ArticleComment, Depends(get_article_comment_by_id)]
 UpdateArticleCommentDTODep = Annotated[UpdateArticleCommentDTO, Depends(get_update_article_comment_dto)]
-UpdateArticleCommentImpressionDTODep = Annotated[
-    UpdateArticleCommentImpressionDTO, Depends(get_update_article_comment_impression_dto)]
 UpdateTopicDTODep = Annotated[UpdateTopicDTO, Depends(get_update_topic_dto)]
 UpdateCategoryDTODep = Annotated[UpdateCategoryDTO, Depends(get_update_category_dto)]
 TopicSubscriptionDTODep = Annotated[TopicSubscriptionDTO, Depends(get_topic_subscription_dto)]

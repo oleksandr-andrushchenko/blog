@@ -1,12 +1,12 @@
 from activity_counters import ACTIVITY_COUNTER_VERSION, ACTIVITY_TIMEZONE, activity_counts, activity_day
 from shared_utils import get_dynamodb_item
 from collections import Counter
-from dataclasses import replace
 from datetime import datetime, timedelta
+from time import monotonic
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlparse
 
-from query_dtos import ArticleCommentQueryDTO, ArticleQueryDTO
+from query_dtos import ArticleQueryDTO, TopicQueryDTO, UserQueryDTO
 from creator_links import encode_creator_click, get_creator_link
 from starlette.background import BackgroundTask
 from starlette.responses import RedirectResponse, Response
@@ -22,11 +22,12 @@ from shared_utils import (
     Article, ArticleStatus, ArticleQueryType, ArticleNotFoundError,
     ArticleByOldSlugRequestedError, User, UserStatus, UserNotFoundError,
     UserByOldSlugRequestedError, NotAuthenticatedError, Permission,
-    find_user, get_latest_articles_by_user, find_article, find_article_by_slug_follow_redirects, find_user_by_username_follow_redirects,
+    find_user, get_other_author_articles, find_article, find_article_by_slug_follow_redirects, find_user_by_username_follow_redirects,
     check_authorization, verify_authorization,
     article_comment_from_dynamodb, decode_offset, get_url, get_article_url, get_user_url, logger,
-    query_dynamodb_table, Key,
-    get_articles,
+    query_dynamodb_table, Key, get_dynamodb_table, get_popular_topics, get_popular_users,
+    ArticleComment, get_latest_articles, get_popular_articles,
+    batch_read_items, category_from_dynamodb, find_topic, topic_from_dynamodb,
 )
 
 
@@ -151,21 +152,17 @@ def get_user_activities(user: User, year: int | None = None) -> dict[str, Any]:
 def get_article_author_articles(article: Article):
     """A bounded public selection; no draft access even for its owner."""
     author = find_user(article.user_id)
-    if author is None or author.status != UserStatus.ACTIVE:
-        return author, []
-    query = ArticleQueryDTO(limit=9, status=ArticleStatus.PUBLISHED)
-    candidates = get_latest_articles_by_user(author, query)
-    return author, [candidate for candidate in candidates if candidate.id != article.id][:8]
+    return author, get_other_author_articles(author, article.id) if author else []
 
 
 def get_latest_published_articles(limit: int = BaseQueryDTO.DEFAULT_LIMIT) -> list[Article]:
     query_dto = ArticleQueryDTO(limit=limit)
-    return get_latest_articles(query_dto)
+    return get_latest_articles(query_dto, cards_only=True)
 
 
 def get_popular_published_articles(limit: int = BaseQueryDTO.DEFAULT_LIMIT) -> list[Article]:
-    query_dto = ArticleQueryDTO(limit=limit)
-    return get_popular_articles(query_dto)
+    query_dto = ArticleQueryDTO(limit=limit, type=ArticleQueryType.POPULAR)
+    return get_popular_articles(query_dto, cards_only=True)
 
 
 def get_distinct_popular_articles(latest_articles: list[Article], candidates: list[Article],
@@ -173,44 +170,43 @@ def get_distinct_popular_articles(latest_articles: list[Article], candidates: li
     latest_ids = {article.id for article in latest_articles}
     seen = set()
     results = []
+    offset = None
     while candidates:
+        next_offset = candidates[-1].offset
         for article in candidates:
+            article.offset = None
             if article.id not in latest_ids and article.id not in seen:
                 results.append(article)
             seen.add(article.id)
-        offset = candidates[-1].offset
+        offset = next_offset if next_offset != offset else None
         if len(results) >= limit or not offset:
             break
-        batch_size = min(BaseQueryDTO.DEFAULT_LIMIT, limit - len(results) + len(latest_ids - seen))
+        # The cursor belongs to the last row read, even when that row was filtered out.
+        # Never fetch more results than can be displayed before resuming from that cursor.
+        batch_size = limit - len(results)
         candidates = get_popular_articles(ArticleQueryDTO(limit=batch_size, offset=offset,
-                                                         type=ArticleQueryType.POPULAR))
-    return results[:limit]
+                                                         type=ArticleQueryType.POPULAR), cards_only=True)
+    if results:
+        results[-1].offset = offset if candidates else None
+    return results
 
 
-CATALOG_PREVIEW_SIZE = 8
-
-
-def get_catalog_article_preview(query: ArticleQueryDTO, excluded=()) -> list[Article]:
-    """Fill the preview and its lookahead with currently public, in-scope articles."""
-    size = CATALOG_PREVIEW_SIZE + 1
-    seen = {article.id for article in excluded}
-    topic = query.topics[0] if query.topics else None
-    results = []
-    while len(results) < size:
-        page = get_articles(query)
-        if not page:
-            break
-        for article in page:
-            if (article.id not in seen and article.status == ArticleStatus.PUBLISHED
-                    and (not query.category or article.category == query.category)
-                    and (not topic or topic in article.topics)):
-                results.append(article)
-                seen.add(article.id)
-        offset = page[-1].offset
-        if not offset or offset == query.offset:
-            break
-        query = replace(query, offset=offset)
-    return results[:size]
+def get_catalog_entries(topic_slugs, category_slugs=()):
+    """Load current catalog cards in caller order. Keep missing slots for filter labels."""
+    keys = [('POST_TAG#' + slug, 'META') for slug in topic_slugs]
+    keys.extend(('CATEGORY', slug) for slug in category_slugs)
+    if not keys:
+        return [], []
+    rows = batch_read_items([{'pk': pk, 'sk': sk} for pk, sk in dict.fromkeys(keys)], consistent_read=False)
+    items = {(row['pk'], row['sk']): row for row in rows}
+    topics = []
+    for slug in topic_slugs:
+        item = items.get(('POST_TAG#' + slug, 'META'))
+        # Legacy keys can point to a redirect stored in a separate partition.
+        topics.append(topic_from_dynamodb(item) if item and not item.get('redirect_to') else find_topic(slug))
+    categories = [category_from_dynamodb(slug, items['CATEGORY', slug]) for slug in category_slugs
+                  if ('CATEGORY', slug) in items]
+    return topics, categories
 
 
 def get_catalog_related_slugs(articles, *, topic_slug=None):
@@ -226,40 +222,69 @@ def get_catalog_related_slugs(articles, *, topic_slug=None):
     return ranked(topics), ranked(categories)
 
 
-def get_latest_article_comments(query_dto: ArticleCommentQueryDTO = None) -> list[dict]:
-    if query_dto is None:
-        query_dto = ArticleCommentQueryDTO()
+def get_latest_article_comments(limit: int = 3) -> list[ArticleComment]:
+    """The sparse public feed is maintained by the API. Skip legacy rows during rollout."""
+    if limit <= 0:
+        return []
+    fields = (
+        "id", "user_id", "user_name", "user_avatar_filename", "user_username", "post_id",
+        "post_title", "comment_post_slug", "post_user_id", "post_user_slug", "text", "created_at", "updated_at",
+    )
+    names = {f"#{field}": field for field in fields}
+    page = query_dynamodb_table(
+        index_name="POST_COMMENTS_BY_CREATED_AT",
+        key_condition_expr=Key("post_comment_pk").eq("POST_COMMENT"),
+        scan_index_forward=False, limit=limit,
+        projection_expr=", ".join(names), projection_names=names,
+    )
+    return [article_comment_from_dynamodb(item) for item in page.get("Items", [])
+            if item.get("post_user_id") and item.get("comment_post_slug")]
 
-    results = []
-    articles = {}
-    offset = decode_offset(query_dto.offset) if query_dto.offset else None
-    while len(results) < query_dto.limit:
-        response = query_dynamodb_table(
-            index_name="POST_COMMENTS_BY_CREATED_AT",
-            key_condition_expr=Key("post_comment_pk").eq("POST_COMMENT"),
-            scan_index_forward=False,
-            limit=max(12, query_dto.limit),
-            exclusive_start_key=offset,
-        )
-        for item in response.get("Items", []):
-            article_id = item["post_id"]
-            if article_id not in articles:
-                articles[article_id] = find_article(article_id)
-            article = articles[article_id]
-            if article is None or article.status != ArticleStatus.PUBLISHED:
-                continue
-            results.append({"comment": article_comment_from_dynamodb(item), "article": article})
-            if len(results) == query_dto.limit:
+
+# Warm workers retain only totals and continuation keys for the two public directories.
+_directory_totals = {}
+
+
+def _directory_count(preview, index, condition):
+    if not preview or not preview[-1].offset:
+        _directory_totals.pop(index, None)
+        return len(preview)
+
+    now = monotonic()
+    expires, total, cursor = _directory_totals.get(index, (0, 0, None))
+    if now >= expires or total < len(preview):
+        expires = now + 300
+        total = len(preview)
+        cursor = decode_offset(preview[-1].offset)
+    if not cursor:
+        return total
+
+    try:
+        table = get_dynamodb_table()
+        while cursor:
+            page = table.query(IndexName=index, KeyConditionExpression=condition, Select="COUNT",
+                               ScanIndexForward=False, ExclusiveStartKey=cursor)
+            total += page["Count"]
+            cursor = page.get("LastEvaluatedKey")
+            # Resume large directories on a later request instead of blocking the homepage.
+            if monotonic() - now >= 0.25:
                 break
-        offset = response.get("LastEvaluatedKey")
-        if not offset:
-            break
-    return results
+        _directory_totals[index] = (expires, total, cursor)
+        return None if cursor else total
+    except Exception:
+        logger.warning("Homepage count unavailable for %s", index, exc_info=True)
+        return None
 
 
-def get_popular_active_users(limit: int = BaseQueryDTO.DEFAULT_LIMIT) -> list[User]:
-    query_dto = UserQueryDTO(limit=limit)
-    return get_popular_users(query_dto)
+def get_homepage_topics():
+    topics = get_popular_topics(TopicQueryDTO(limit=9))
+    return topics, _directory_count(topics, "TAGS_BY_TYPE_RATING", Key("tag_type_pk").eq("POST_TAG"))
+
+
+def get_homepage_members(*, limit):
+    members = get_popular_users(UserQueryDTO(limit=limit))
+    active = Key("user_status_pk").eq(f"USER#{UserStatus.ACTIVE}")
+    return members, _directory_count(members, "USERS_BY_STATUS_RATING", active)
 
 
 def parse_articles_url_slugs_path(slugs_path: str) -> dict:

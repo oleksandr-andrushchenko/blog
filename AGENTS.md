@@ -107,9 +107,21 @@
   retain their existing paths. See `docs/topic-listing-performance.md` for rollout.
 - The web Lambda owns page rendering; resource mutations, uploads, and resource API responses belong to the API Lambda.
   Browser scripts should call the configured API URL directly rather than adding web routes that proxy API requests.
-- Homepage comment previews must verify current article publication status and use the current article title and URL;
-  comment snapshots alone do not establish public access. Skip missing or nonpublic articles and continue pagination
-  to fill the feed.
+- Denormalize small, stable public display fields when they eliminate a concrete read. Keep identity, permissions,
+  publication decisions, deletion state, secrets and counters authoritative on their owning records. Display
+  snapshots never grant access. Update them on writes and through guarded, resumable propagation. Preview repairs
+  before applying them and preserve unrelated timestamps, counters and content.
+- Keep category names on article cards. Guard the name when assigning a category and propagate renames through
+  the category worker across all article statuses. Use `scripts/backfill_category_snapshots.py` for historical
+  labels. Batch current topic and category cards when rendering their descriptions, counts or covers, preserving
+  caller order, missing topic positions and legacy redirects.
+- Load homepage discussions in parallel with the other sections using one descending, projected
+  `POST_COMMENTS_BY_CREATED_AT` query, limit three, without hydration or pagination. Only public discussions
+  carry `post_comment_pk`. Store commenter identity in `user_id` and `user_username`, article owner identity in
+  `post_user_id` and `post_user_slug`, and article details in `post_title` and `comment_post_slug`. Never put
+  `post_slug` on comments. Maintain these fields on edits, moderation, publication, profile or ownership changes
+  and erasure without changing comment timestamps. Index visibility is eventually consistent.
+  Follow the discussion rollout in README.md before deploying the web reader.
 - Keep authentication cookies and supporting token logic compatible between the web and API Lambdas.
 - New article slugs normalize Unicode and repeated separators and must contain letters or digits. Preserve legacy
   topic and subscription keys during lookups; do not apply new slug normalization to existing keys implicitly.
@@ -154,17 +166,25 @@
   generated endpoint URL rather than using bare fragment-only links.
 - Serve web assets and store web uploads under the repository-level `static` directory, exposed at `/static`.
 - When changing `static/styles.css`, increment `CSS_CACHE_COUNTER` in `.env.prod`; when changing
-  `static/scripts.js`, increment `JS_CACHE_COUNTER` in `.env.prod`.
+  `static/scripts.js`, `forms.js`, `topic-input.js`, or `notifications.js`, increment `JS_CACHE_COUNTER` in `.env.prod`.
+- Use Bootstrap `bg-dark-subtle` for homepage and creator page jumbotrons and creator support cards.
+  On these backgrounds, use `btn-dark` for primary and support actions and `btn-secondary` for secondary actions.
 - Prefer native Bootstrap classes and components for UI changes; avoid modifying `static/styles.css` unless the requirement cannot be implemented cleanly with Bootstrap.
 - Generate responsive Bootstrap grid sizes with the Jinja `row_classes` and `col_classes` filters rather than
   hardcoding `row-cols-*` or sized `col-*` classes. Plain `row` and `col` may remain when no sizes are specified.
   `col_classes` includes the base `col` class; use `"def": 12` when a responsive column must stack at full width.
 - Bootstrap and Bootstrap Icons are loaded centrally in `web-lambda/templates/layout.html`.
-- Optional `fonts.body` and `fonts.headings` site settings load Google Fonts after Bootstrap. Empty settings retain
+- Rebuild the Bootstrap Icons subset with `scripts/build_bootstrap_icons.py` when introducing icons. Include
+  dynamic icon names in its inputs and keep the generated CSS, WOFF2, and preload fragment together.
+- Optional `fonts.body` and `fonts.headings` use local Rethink Sans or Google Fonts for other families. Empty settings retain
   Bootstrap defaults and make no font requests; keep typography out of hardcoded styles.
 - Do not underline non-link headings. Apply link decoration to anchors rather than heading containers.
-- Follow public section H2s with a short, muted paragraph when the section needs an introduction. Place it
-  immediately below the heading or its action row, and use `mb-0` on both the heading and action row.
+- Keep article, category and topic H1 panels borderless. Place collection browsing links below their
+  lists and pagination controls. Homepage article feeds use independent manual pagination and deduplicate
+  appended cards by article ID while retaining the response cursor.
+- Add a short, muted paragraph below a public section heading only when it explains something the heading
+  and controls do not convey. Keep `mb-0` on the heading and action row when a paragraph follows.
+  Otherwise put the spacing on the heading or its action row.
 - Define article listing breadcrumbs once in the template and reuse them for navigation and structured metadata.
   Preserve configured display-name casing. Collection pagination uses buttons and API fragments, never crawlable
   next-page anchors. Exclude pagination offsets from canonical and social URLs, and validate incoming cursors before
@@ -280,9 +300,9 @@
 - Profile integration sections use the API connection status `configured` flag for visibility. Hide the Integrations
   tab when none are configured; failed availability checks must not reveal provider names or settings. Keep provider
   secrets API-owned; do not copy credentials into the web Lambda to decide which settings to show.
-- Provider connect buttons use outline-dark while disconnected and dark when connected; reset the style
+- Provider connect buttons use `btn-light` while disconnected and `btn-dark` when connected; reset the style
   after a successful disconnect. Connect-login-method, Add support link, and Add crypto wallet buttons
-  use outline-dark. Connection controls are covered by `tests/test_integration_controls_ui.cjs`.
+  use `btn-light`. Connection controls are covered by `tests/test_integration_controls_ui.cjs`.
 - Profile tabs share one profile save button; Telegram connections are saved separately through the API. Preserve
   hash-based tab selection and reveal invalid fields in hidden tabs before focusing them.
 
@@ -342,7 +362,7 @@
   `POST_SHARE#<article_id>` event markers deduplicate provider IDs (Telegram includes the channel ID) or client UUIDs.
   Never record incomplete or uncertain provider responses as confirmed shares. Persistence failures must preserve
   remote success and must not encourage a duplicate post.
-- Comment, comment-reaction, and share emails honor independent default-enabled preferences, skip self-notifications
+- Comment and share emails honor independent default-enabled preferences, skip self-notifications
   and inactive recipients, and run after persistence. Detailed profile statistics are rendered only for the owner.
 - Historical engagement repairs use `scripts/rebuild_engagement_statistics.py` through scripts-production, dry-run
   by default and `--apply` for guarded metadata writes. The backfill checks both engagement revision and update time
@@ -362,7 +382,7 @@
   checks. Keep background API click notification independent of navigation and omit noreferrer on POST forms.
 - Publishing controls render once in `fragments/article-sharing.html`, before related articles.
   Use nonsecret web capability flags for Telegram, Threads, and LinkedIn. Unavailable providers have disabled
-  light buttons without API actions; available but unconnected providers use outline-dark connection links,
+  light buttons without API actions; available but unconnected providers use `btn-light` connection links,
   and connected providers use dark share buttons. Preserve semantic publishing outcome colors.
   Keep connection, prior-share, processing, and uncertain states; uncertain writes must never auto-retry.
 
@@ -467,10 +487,10 @@
   or copy action; never show this example to visitors or alongside configured support controls.
 - Use `btn-dark` for forms and main actions, `btn-light` for neutral secondary actions, and
   `btn-primary` sparingly for exceptional emphasis. Preserve success, warning, and danger styles for
-  status controls, reactions, publishing outcomes, and destructive actions. Neutral outline buttons use
-  `btn-outline-dark`, never `btn-outline-secondary`. Keep status meaning explicit in labels and icons.
+  status controls, reactions, publishing outcomes, and destructive actions. Use `btn-light` for neutral buttons
+  across templates and JavaScript state changes. Keep status meaning explicit in labels and icons.
   Latest/Popular sort buttons use dark for the active selection and light for inactive choices.
-  Article comment submission uses a small `btn-outline-dark` button.
+  Article comment submission and replies use small `btn-light` buttons.
   See `docs/examme-ports.md` for source commits, maintenance setup, delivery behavior, and JavaScript regression coverage.
 - Category image normalization uses `scripts/normalize_public_images.py` through scripts-production. Review the
   dry run before `--apply`; retain host-mounted checkpoints, preserve prior shared objects, and verify variants
@@ -609,6 +629,8 @@
 
 - Local dummy fixtures seed both catalog copy fields through category/topic services. Keep all fixture
   topics and categories covered so SEO previews exercise visible and search descriptions independently.
+- Use `FIXTURE_SEED` on a fresh local table to reproduce fixture choices. Keep the default fixture volume
+  above two 40-card homepage feeds so both can exercise pagination.
 - The Distributed Systems category and Event-Driven topic fixtures exercise every optional guide field,
   cover images from the tracked fixture set, and the published-article threshold for indexing.
 - Preserve complete metadata summaries in the layout; do not reintroduce a hard character truncation.

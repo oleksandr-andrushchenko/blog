@@ -5,7 +5,7 @@
 {% set meta_title = page_metadata.title %}
 {% set meta_desc = page_metadata.description %}
 {% set meta_canonical_url = url("utils", absolute=True) %}
-{% set layout_assets = {"masonry": true, "tagify": true} %}
+{% set layout_assets = {"masonry": true, "tagify": true, "forms": true} %}
 
 {% block breadcrumbs %}
     {% with breadcrumbs = {"Home": url("index"), (title): None} %}

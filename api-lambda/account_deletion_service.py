@@ -396,7 +396,7 @@ def _remove(code, state, item, phase):
     personal |= pk in (f'USER#{uid}', f'USER_ACTIVITY#{uid}') or pk.startswith(f'POST_SLUG#{uid}#')
     if item.get('entity_type') == 'article' and item.get('entity_id'):
         own_article |= bool(_marker(code, 'POST', item['entity_id']))
-    is_reaction = sk.startswith(('IMP#', 'COMMENT_IMP#', 'REL#')) or pk.startswith('POST_SHARE#')
+    is_reaction = sk.startswith(('IMP#', 'REL#')) or pk.startswith('POST_SHARE#')
     is_content = (pk.startswith('POST#') and (sk == 'META' or sk.startswith('COMMENT#')))
     if phase == 'references' and not (personal or own_article or own_comment):
         for filename in set(_files(item)):
@@ -451,12 +451,6 @@ def _remove(code, state, item, phase):
                                                 add_updated_at=False)
         for user_id, direction in ((item.get('user_id'), 'given'), (article_owner, 'received')):
             _user_deltas(writes, uid, user_id, {f'article_{action}s_{direction}_count': -1})
-    elif sk.startswith('COMMENT_IMP#') and action in ('like', 'dislike'):
-        if not own_article and not own_comment:
-            _existing_update(writes, pk, f"COMMENT#{item['comment_id']}", {
-                action + 's_count': -1, 'rating_sk': -1 if action == 'like' else 1})
-        for user_id, direction in ((item.get('user_id'), 'given'), (item.get('owner_id'), 'received')):
-            _user_deltas(writes, uid, user_id, {f'comment_{action}s_{direction}_count': -1})
     elif sk.startswith('REL#') and action in ('follow', 'block'):
         follower = action == 'follow'
         _user_deltas(writes, uid, item.get('user_id'), {'following_count' if follower else 'blocking_count': -1})
@@ -659,6 +653,16 @@ def run_event(event, *, budget_seconds=600):
                 page = get_dynamodb_table().scan(**params)
                 for item in page.get('Items', []):
                     if phase == 'articles':
+                        if (item['sk'].startswith('COMMENT#') and item.get('post_comment_pk')
+                                and state['user_id'] in (item.get('user_id'), item.get('post_user_id'))):
+                            # Remove public visibility before inventory or media cleanup.
+                            writes = []
+                            add_dynamodb_update_transact(writes, (item['pk'], item['sk']),
+                                                         {'post_comment_pk': None}, add_updated_at=False)
+                            writes[-1]['Update']['ConditionExpression'] = 'attribute_exists(pk)'
+                            writes[-1]['Update'].pop('ExpressionAttributeValues')
+                            _guard_state(writes, code, state)
+                            dynamodb_transact_write(writes)
                         if item['pk'].startswith('POST#') and item['sk'] == 'META' and item.get('user_id') == state['user_id']:
                             _mark(code, state, 'POST', _article_id(item))
                     elif phase == 'inventory':

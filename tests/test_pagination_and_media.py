@@ -15,7 +15,7 @@ project_root = Path(os.environ.get("PROJECT_ROOT", Path(__file__).resolve().pare
 sys.path.insert(0, str(project_root / "shared"))
 from api_route_metadata import API_URL_ROUTES
 from query_dtos import ArticleCommentQueryDTO, ArticleListingQueryDTO, ArticleQueryDTO, UserQueryDTO, TopicQueryDTO
-from shared_utils import encode_offset, get_jinja2_env
+from shared_utils import encode_offset, get_jinja2_env, get_url
 sys.path.insert(0, str(project_root / "web-lambda"))
 from page_metadata import page_metadata_for
 from web import Application, Request, RequestValidationError, parse_dto
@@ -235,12 +235,18 @@ def test_article_social_cover_follows_the_fallback_order(render, cover, category
         assert doc('meta[property="og:image:alt"]').attr("content") == "Category cover for Systems"
 
 
-def test_avif_image_uses_responsive_webp_variants(render):
-    elements = Elements(render("fragments/image.html", filename="example_1280x800.avif", alt="Example"))
+@pytest.mark.parametrize("extension", ["avif", "webp"])
+def test_responsive_webp_variants(render, extension):
+    filename = f"example_1280x800.{extension}"
+    elements = Elements(render("fragments/image.html", filename=filename, alt="Example",
+                               image_preloads=[("(min-width: 576px)", False)]))
     source = elements.topics["source"][0]
     assert source["type"] == "image/webp"
     assert "example_640x400.webp" in source["srcset"]
-    assert elements.topics["img"][0]["src"].endswith("example_1280x800.avif")
+    assert elements.topics["img"][0]["src"].endswith(filename)
+    preload = elements.topics["link"][0]
+    assert preload["media"] == "(min-width: 576px)"
+    assert preload["imagesrcset"] == source["srcset"]
 
 
 @pytest.mark.parametrize("dto_type", [ArticleQueryDTO, UserQueryDTO, TopicQueryDTO, ArticleCommentQueryDTO])
@@ -295,6 +301,11 @@ def test_topic_search_form_and_results_preserve_pagination(render, has_results):
     assert doc('meta[name="robots"]').attr("content") == "noindex, follow"
     assert doc("#topics")
     assert doc("#topic-pagination")
+    assert form("#topic-filter-count").text().strip() == "(1)"
+    assert form("#topic-filter-fields").has_class("show")
+    reset = urlsplit(form("#topic-filter-reset").attr("href"))
+    assert parse_qs(reset.query) == {"type": ["popular"], "limit": ["2"]}
+    assert doc("#topic-empty h2").text() == "No topics found"
     assert "No topics match this prefix" in doc("#topic-empty").text()
     assert ("d-none" in (doc("#topic-empty").attr("class") or "")) == has_results
     button = doc("#topic-pagination button.btn-load-more")
@@ -304,3 +315,39 @@ def test_topic_search_form_and_results_preserve_pagination(render, has_results):
         assert params["prefix"] == ["system-design"]
         assert params["type"] == ["popular"]
         assert button.attr("data-offset") == offset
+
+
+def test_named_routes_are_local_to_each_app_and_prefer_handlers():
+    app = Application()
+    app.add_url_route('/metadata/{slug}', 'example')
+    request = Request({'type': 'http', 'app': app})
+    assert get_url(request, 'example', slug='{slug}') == '/metadata/{slug}'
+
+    @app.get('/items/{slug}', name='example')
+    async def example():
+        return 'example'
+
+    assert get_url(request, 'example', slug='café photo', tags=['one', 'two'], active=False) == (
+        '/items/caf%C3%A9%20photo?tags=one&tags=two&active=0'
+    )
+    app.add_url_route('/more', 'more')
+    assert get_url(request, 'more') == '/more'
+    other = Application()
+    other.add_url_route('/other', 'example')
+    assert get_url(Request({'type': 'http', 'app': other}), 'example') == '/other'
+    with pytest.raises(LookupError, match='Unknown route'):
+        get_url(request, 'unknown')
+
+
+def test_mounted_handlers_preserve_root_path_without_prefixing_metadata():
+    app = Application()
+
+    @app.get('/items', name='items')
+    async def items():
+        return 'items'
+
+    app.add_url_route('/external', 'external')
+    request = Request({'type': 'http', 'app': app, 'root_path': '/catalog', 'path': '/catalog/items',
+                       'scheme': 'https', 'server': ('example.com', 443), 'headers': [], 'query_string': b''})
+    assert get_url(request, 'items') == '/catalog/items'
+    assert get_url(request, 'external') == '/external'

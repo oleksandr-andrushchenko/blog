@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(os.environ.get('PROJECT_ROOT', Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(ROOT / 'shared'))
 
-from query_dtos import ArticleStatus
+from query_dtos import ArticleStatus, UserStatus
 
 
 @pytest.fixture
@@ -26,6 +26,7 @@ def templates():
         url=lambda name, slug: ('/categories/' if name == 'category' else '/topics/') + slug,
         article_url=lambda article: '/articles/' + article.id,
         user_url=lambda user: '/users/' + user.id,
+        image_sources=lambda filename, *args: ("/static/" + filename, 640, 320, "", ""),
         static_url=lambda filename: '/static/' + filename,
     )
     return env
@@ -94,15 +95,19 @@ def test_image_caption_can_differ_from_alt_text_with_legacy_fallback(templates, 
 
 def test_author_selection_is_public_bounded_and_excludes_current_article(monkeypatch):
     sys.path.insert(0, str(ROOT / 'web-lambda'))
+    import shared_utils
     import web_utils
+
     author = SimpleNamespace(id='author', status='active')
     current = SimpleNamespace(id='current', user_id=author.id)
     calls = []
     monkeypatch.setattr(web_utils, 'find_user', lambda user_id: author)
-    def selection(user, query):
+
+    def selection(user, query, *, cards_only):
+        assert cards_only
         calls.append((user.id, query.limit, query.status))
         return [current, *[SimpleNamespace(id=str(index)) for index in range(8)]]
-    monkeypatch.setattr(web_utils, 'get_latest_articles_by_user', selection)
+    monkeypatch.setattr(shared_utils, 'get_latest_articles_by_user', selection)
     result_author, articles = web_utils.get_article_author_articles(current)
     assert result_author is author
     assert len(articles) == 8 and all(article.id != current.id for article in articles)
@@ -110,3 +115,25 @@ def test_author_selection_is_public_bounded_and_excludes_current_article(monkeyp
     author.status = 'banned'
     assert web_utils.get_article_author_articles(current) == (author, [])
     assert len(calls) == 1
+
+
+def test_author_pagination_keeps_lookahead_and_skips_source_on_later_pages(monkeypatch):
+    import shared_utils
+
+    author = SimpleNamespace(id="author", status=UserStatus.ACTIVE)
+    items = [SimpleNamespace(id=str(index), created_at=100 - index, offset=None) for index in range(17)]
+
+    def selection(user, query, *, cards_only):
+        assert cards_only and query.status == ArticleStatus.PUBLISHED
+        if not query.offset:
+            return items[:9]
+        cursor = shared_utils.decode_offset(query.offset)
+        assert cursor["pk"] == "POST#7"
+        assert cursor["post_user_status_pk"] == "POST#author#published"
+        return items[8:]
+
+    monkeypatch.setattr(shared_utils, "get_latest_articles_by_user", selection)
+    first = shared_utils.get_other_author_articles(author, "12")
+    second = shared_utils.get_other_author_articles(author, "12", first[-1].offset)
+    assert first + second == [item for item in items if item.id != "12"]
+    assert second[-1].offset is None

@@ -170,3 +170,14 @@ test('suggestion names are escaped and counts are formatted as article counts', 
   assert.ok(html.includes('1,200 articles'))
   assert.ok(render.call({getAttributes: () => ''}, {name: 'One', kind: 'Category', count: 1}).includes('1 article<'))
 })
+
+test('pasting a search term updates suggestions without selecting a tag', async () => {
+  const app = setup()
+  assert.equal(app.finder.settings.pasteAsTags, false)
+  app.finder.DOM.input.textContent = 'API Design'
+  app.finder.listeners.paste()
+  await app.tick()
+  assert.equal(app.requests.length, 1)
+  assert.equal(app.finder.whitelist[0].slug, 'api-design')
+  assert.deepEqual(app.navigation, [])
+})

@@ -2,15 +2,13 @@
     {% with card_type_label="Article", card_type_icon="pencil" %}
         {% include "fragments/card-type.html" %}
     {% endwith %}
-    <a class="link-body-emphasis text-decoration-none" href="{{ article_url(article) }}">
+    <a class="link-body-emphasis text-decoration-none" href="{{ card_url }}">
         <h{{ h_tag_size }} class="h{{ h_display_size | default(5) }} mb-1 card-title">
             {{ article.title }}
         </h{{ h_tag_size }}>
 
         {% if preview %}
-            <div class="card-text mb-1 text-secondary two-line-ellipsis">
-                {{ article.preview }}
-            </div>
+            <div class="card-text mb-1 text-secondary two-line-ellipsis">{{ article.preview }}</div>
         {% endif %}
     </a>
 

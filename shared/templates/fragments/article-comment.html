@@ -40,9 +40,8 @@
                 {{ article_comment.text }}
             </div>
 
-            {% include "fragments/comment-impressions.html" %}
             {% if cur_user and cur_user.status == UserStatus.ACTIVE and article and check_auth(cur_user, Permission.CREATE_ARTICLE_COMMENT) %}
-                <button type="button" class="btn btn-outline-dark btn-sm mt-2"
+                <button type="button" class="btn btn-light btn-sm mt-2"
                         data-reply-to="{{ article_comment.id }}" data-reply-author="{{ user.name }}">
                     <i class="bi bi-reply" aria-hidden="true"></i> Reply
                 </button>

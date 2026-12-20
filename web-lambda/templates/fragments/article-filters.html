@@ -68,9 +68,9 @@
                 </div>
             {% endif %}
 
-            {% if article_query.has_params() %}
+            {% if active_filter_count %}
                 <div>
-                    <a href="{{ articles_url() }}" class="btn btn-light btn-sm bi bi-x-lg"> Reset</a>
+                    <a href="{{ articles_url(type=article_query.type) }}" class="btn btn-light btn-sm bi bi-x-lg"> Reset</a>
                 </div>
             {% endif %}
 

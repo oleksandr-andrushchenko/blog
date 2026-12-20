@@ -1,15 +1,15 @@
 {% macro optional() %}<span class="small fw-normal text-secondary">(optional)</span>{% endmacro %}
 {% macro catalog_row(list, keys, item, row_number, entry_label) %}
-    <div class="d-flex flex-column gap-2 border rounded p-3" data-catalog-row>
+    <div class="d-flex flex-column gap-2 border rounded bg-white p-3" data-catalog-row>
         {% for key in keys %}
             {% set id = list ~ "-" ~ key ~ "-" ~ row_number %}
             <div>
                 <label for="{{ id }}" class="form-label small" data-catalog-label>{{ key | title }} {{ row_number }}</label>
                 {% if key == "answer" %}
-                    <textarea class="form-control" id="{{ id }}" data-key="{{ key }}" data-form-ignore rows="2">{{ item.get(key, "") }}</textarea>
+                    <textarea class="form-control" id="{{ id }}" data-key="{{ key }}" data-form-ignore placeholder="Answer" rows="2">{{ item.get(key, "") }}</textarea>
                 {% else %}
                     <input class="form-control" id="{{ id }}" data-key="{{ key }}" data-form-ignore value="{{ item.get(key, '') }}"
-                           {% if key == "url" %}inputmode="url" placeholder="https://…"{% endif %}
+                           {% if key == "url" %}inputmode="url" placeholder="https://…"{% else %}placeholder="{{ key | title }}"{% endif %}
                            {% if row_number == 1 and loop.first %}name="{{ list }}"{% endif %}>
                 {% endif %}
             </div>
@@ -23,18 +23,18 @@
 <form id="catalog-editor" class="d-flex flex-column gap-3" novalidate>
     <div>
         <label for="catalog-name" class="form-label label-required">Name</label>
-        <input type="text" class="form-control" id="catalog-name" name="name" value="{{ entry.name }}">
+        <input type="text" class="form-control" id="catalog-name" name="name" placeholder="Display name" value="{{ entry.name }}">
         <div class="form-text">Slug: <code>{{ entry.slug }}</code></div>
     </div>
-    <fieldset>
+    <fieldset class="d-flex flex-wrap align-items-center gap-3 rounded bg-light p-3">
         <legend class="form-label fs-6">Cover image {{ optional() }}</legend>
         {% if entry.image_filename %}
             {% with filename=entry.image_filename, alt="", img_class="img-fluid rounded mb-2",
-                    img_sizes={"default": "240px"}, img_style="max-width: min(100%, 240px);" %}
+                    img_sizes={"default": "128px"}, img_style="max-width: min(100%, 128px);" %}
                 {% include "fragments/image.html" %}
             {% endwith %}
         {% else %}
-            <div class="ratio ratio-16x9 bg-secondary-subtle rounded mb-2" style="max-width: 240px;" aria-hidden="true">
+            <div class="ratio ratio-1x1 bg-secondary-subtle rounded mb-2" style="max-width: 128px;" aria-hidden="true">
                 <span class="d-flex align-items-center justify-content-center display-6 text-secondary bi bi-{{ cover_icon }}"></span>
             </div>
         {% endif %}
@@ -67,49 +67,52 @@
     </fieldset>
     <div>
         <label for="description" class="form-label">Short description {{ optional() }}</label>
-        <textarea id="description" name="description" class="form-control" rows="3">{{ entry.description | default('') }}</textarea>
+        <textarea id="description" name="description" placeholder="Short directory introduction" class="form-control" rows="3">{{ entry.description | default('') }}</textarea>
         <div class="form-text">Up to 1,000 characters. Appears below the page heading and in the directory.</div>
     </div>
     <div>
         <label for="meta_description" class="form-label">Search description {{ optional() }}</label>
-        <textarea id="meta_description" name="meta_description" class="form-control" rows="3">{{ entry.meta_description | default('') }}</textarea>
+        <textarea id="meta_description" name="meta_description" placeholder="Search and social summary" class="form-control" rows="3">{{ entry.meta_description | default('') }}</textarea>
         <div class="form-text">Up to 1,000 characters. Used in search and social metadata.</div>
     </div>
     <div>
         <label for="meta_title" class="form-label">Search title {{ optional() }}</label>
-        <input id="meta_title" name="meta_title" class="form-control" value="{{ entry.meta_title }}">
+        <input id="meta_title" name="meta_title" placeholder="Search result title" class="form-control" value="{{ entry.meta_title }}">
         <div class="form-text">Up to 80 characters. Used in the browser tab and search and sharing previews.</div>
     </div>
-    {% for name, label in [("long_description", "Long description"), ("use_cases", "Use cases"),
-                           ("engineering_tips", "Engineering tips")] %}
-        <div>
-            <label for="{{ name }}" class="form-label">{{ label }} {{ optional() }}</label>
-            <textarea name="{{ name }}" id="{{ name }}" class="form-control" rows="4">{{ entry[name] }}</textarea>
-        </div>
-    {% endfor %}
+    <div>
+        <label for="long_description" class="form-label">Long description {{ optional() }}</label>
+        <textarea name="long_description" id="long_description" class="form-control" rows="4"
+                  placeholder="Explain the key concepts and trade-offs">{{ entry.long_description }}</textarea>
+    </div>
     {% for list, label, keys, entry_label in [
+        ("use_cases", "Use cases", ["example"], "use case"),
+        ("engineering_tips", "Engineering tips", ["tip"], "tip"),
         ("faq", "Frequently asked questions", ["question", "answer"], "question"),
         ("resources", "Helpful resources", ["title", "url"], "resource")
     ] %}
-        <fieldset class="border rounded p-3" data-catalog-list="{{ list }}">
+        {% set lines = keys | length == 1 %}
+        {% set entries = entry[list].splitlines() if lines else entry[list] %}
+        <fieldset class="border rounded bg-light p-3" data-catalog-list="{{ list }}"{% if lines %} data-lines{% endif %}>
             <legend class="float-none w-auto px-1 fs-6 fw-semibold">{{ label }} {{ optional() }}</legend>
-            <p class="small text-secondary">Add up to five entries.</p>
+            <p class="small text-secondary">{{ "One entry per row, up to 4,000 characters in total." if lines else "Add up to five entries." }}</p>
             <div class="d-flex flex-column gap-2 mb-2" id="catalog-{{ list }}-rows" data-catalog-rows>
-                {% for item in entry[list] or [{}] %}
-                    {{ catalog_row(list, keys, item, loop.index, entry_label) }}
+                {% for item in entries %}
+                    {{ catalog_row(list, keys, {keys[0]: item} if lines else item, loop.index, entry_label) }}
                 {% endfor %}
             </div>
             <template data-catalog-template>{{ catalog_row(list, keys, {}, 0, entry_label) }}</template>
-            <button type="button" class="btn btn-sm btn-outline-dark" data-catalog-add aria-controls="catalog-{{ list }}-rows"
-                    {% if entry[list] | length >= 5 %}disabled{% endif %}>
+            <button type="button" class="btn btn-sm btn-light" data-catalog-add aria-controls="catalog-{{ list }}-rows"
+                    {% if not lines and entries | length >= 5 %}disabled{% endif %}>
                 <i class="bi bi-plus-lg" aria-hidden="true"></i> Add {{ entry_label }}
             </button>
         </fieldset>
     {% endfor %}
     <div>
         <label for="official_url" class="form-label">Official website {{ optional() }}</label>
-        <input id="official_url" name="official_url" class="form-control" value="{{ entry.official_url }}" inputmode="url">
+        <input id="official_url" name="official_url" class="form-control" placeholder="https://…" value="{{ entry.official_url }}" inputmode="url">
     </div>
+    <a href="{{ view_url }}" class="align-self-start">View saved page</a>
     <button type="submit" class="btn btn-dark align-self-start">
         <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Save changes
     </button>
@@ -124,11 +127,65 @@
     const fileSelector = '[name="image_file"]'
     const lists = Array.from(form.querySelectorAll("[data-catalog-list]"))
 
+    const validator = handleFormSubmit("#catalog-editor", {{ update_url | tojson }}, {
+      method: "PATCH",
+      rules: {
+        name: [{rule: "required"}, {rule: "minLength", value: 2}, {rule: "maxLength", value: {{ max_name_length }}}],
+        description: [{rule: "maxLength", value: 1000}],
+        meta_description: [{rule: "maxLength", value: 1000}],
+        meta_title: [{rule: "maxLength", value: 80}],
+        long_description: [{rule: "maxLength", value: 10000}],
+        official_url: [{rule: "maxLength", value: 2048}],
+      },
+      prepareData: data => {
+        for (const field of ["description", "meta_description", "meta_title", "long_description",
+          "use_cases", "engineering_tips", "official_url"]) {
+          data[field] ??= ""
+        }
+        for (const list of lists) {
+          const entries = Array.from(list.querySelectorAll("[data-catalog-row]"), row =>
+            Object.fromEntries(Array.from(row.querySelectorAll("[data-key]"), input => [input.dataset.key, input.value.trim()]))
+          ).filter(item => Object.values(item).some(Boolean))
+          data[list.dataset.catalogList] = list.hasAttribute("data-lines")
+            ? entries.map(item => Object.values(item)[0]).join("\n")
+            : entries
+        }
+        return data
+      },
+      successMessage: "Changes saved",
+      onSuccess: (_, saved) => {
+        if (saved.image_action !== "keep") window.location.reload()
+      },
+      resetOnSuccess: false,
+    })
+
     for (const list of lists) {
       const rows = list.querySelector("[data-catalog-rows]")
       const add = list.querySelector("[data-catalog-add]")
       const template = list.querySelector("[data-catalog-template]")
       const field = list.dataset.catalogList
+      function registerRow(row) {
+        const inputs = Array.from(row.querySelectorAll("[data-key]"))
+        for (const input of inputs) {
+          if (list.hasAttribute("data-lines")) {
+            validator?.addField(input, [{
+              validator: () => Array.from(rows.querySelectorAll("[data-key]"), el => el.value.trim())
+                .filter(Boolean).join("\n").length <= 4000,
+              errorMessage: "Keep this section within 4,000 characters."
+            }])
+          } else {
+            validator?.addField(input, [
+              {rule: "maxLength", value: {question: 250, answer: 1000, title: 200, url: 2048}[input.dataset.key]},
+              {
+                validator: value => Boolean(value.trim()) || inputs.every(el => !el.value.trim()),
+                errorMessage: "Complete both fields or remove the entry."
+              }
+            ])
+          }
+        }
+      }
+      Array.from(rows.children).forEach(registerRow)
+
       function syncRows() {
         Array.from(rows.children).forEach((row, index) => {
           const number = index + 1
@@ -142,13 +199,14 @@
             else input.removeAttribute("name")
           })
         })
-        add.disabled = rows.children.length >= 5
+        add.disabled = !list.hasAttribute("data-lines") && rows.children.length >= 5
       }
       add.addEventListener("click", () => {
         if (add.disabled) return
         const row = template.content.firstElementChild.cloneNode(true)
         rows.append(row)
         syncRows()
+        registerRow(row)
         row.querySelector("[data-key]").focus()
       })
       rows.addEventListener("click", event => {
@@ -156,40 +214,13 @@
         if (!remove) return
         const row = remove.closest("[data-catalog-row]")
         const neighbor = row.nextElementSibling || row.previousElementSibling
+        row.querySelectorAll("[data-key]").forEach(input => validator?.removeField(input))
         row.remove()
         syncRows()
         if (neighbor) neighbor.querySelector("[data-catalog-remove]").focus()
         else add.focus()
       })
     }
-
-    const validator = handleFormSubmit("#catalog-editor", {{ update_url | tojson }}, {
-      method: "PATCH",
-      rules: {
-        name: [{rule: "required"}, {rule: "minLength", value: 2}, {rule: "maxLength", value: {{ max_name_length }}}],
-        description: [{rule: "maxLength", value: 1000}],
-        meta_description: [{rule: "maxLength", value: 1000}],
-        meta_title: [{rule: "maxLength", value: 80}],
-        long_description: [{rule: "maxLength", value: 10000}],
-        use_cases: [{rule: "maxLength", value: 4000}],
-        engineering_tips: [{rule: "maxLength", value: 4000}],
-        official_url: [{rule: "maxLength", value: 2048}],
-      },
-      prepareData: data => {
-        for (const field of ["description", "meta_description", "meta_title", "long_description",
-          "use_cases", "engineering_tips", "official_url"]) {
-          data[field] ??= ""
-        }
-        for (const list of lists) {
-          data[list.dataset.catalogList] = Array.from(list.querySelectorAll("[data-catalog-row]"), row =>
-            Object.fromEntries(Array.from(row.querySelectorAll("[data-key]"), input => [input.dataset.key, input.value.trim()]))
-          ).filter(item => Object.values(item).some(Boolean))
-        }
-        return data
-      },
-      onSuccess: () => { window.location.href = {{ view_url | tojson }} },
-      resetOnSuccess: false,
-    })
 
     function syncImageUpload() {
       const replacing = replace.checked

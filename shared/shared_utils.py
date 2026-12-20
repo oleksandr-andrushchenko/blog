@@ -21,7 +21,7 @@ from html import unescape
 from threading import local
 from typing import Callable, TypeVar, Any
 from unicodedata import normalize
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from jinja2 import Environment, FileSystemLoader, pass_context, select_autoescape
 
@@ -42,7 +42,7 @@ from app_config import (
     get_dynamodb_table_name,
     get_auth_jwt_secret,
 )
-from article_dtos import (ArticleCommentImpressionAction, ArticleImpressionAction)
+from article_dtos import ArticleImpressionAction
 from basic_dtos import UserTokenDTO
 from catalog_content import CatalogGuide, guide_from_item
 from notifications import ContextFormatter, configure_telegram_logging
@@ -123,7 +123,6 @@ class User:
     notify_article_impressions: bool = True
     notify_topic_articles: bool = True
     notify_article_comments: bool = True
-    notify_comment_impressions: bool = True
     notify_article_shares: bool = True
     notify_article_bookmarks: bool = True
     activity_version: int = 0
@@ -137,10 +136,6 @@ class User:
     article_likes_given_count: int = 0
     article_dislikes_received_count: int = 0
     article_dislikes_given_count: int = 0
-    comment_likes_received_count: int = 0
-    comment_likes_given_count: int = 0
-    comment_dislikes_received_count: int = 0
-    comment_dislikes_given_count: int = 0
     article_comments_received_count: int = 0
     article_comments_given_count: int = 0
     article_shares_received_counts: dict[str, int] = field(default_factory=dict)
@@ -344,36 +339,27 @@ class ArticleComment:
     article_slug: str
 
     def get_article(self) -> Article:
+        """Build a display link without asserting current publication or access."""
         return article_from_dynamodb({
             "id": self.article_id,
-            "user_id": self.user_id,
+            "user_id": self.article_owner_id,
+            "user_slug": self.article_owner_slug,
             "content": "",
             "title": self.article_title,
             "post_slug": self.article_slug,
-            "status": ArticleStatus.PUBLISHED,
+            "status": None,
             "rating_sk": 0,
             "created_at": 0,
         })
 
     text: str
-    rating: int
-    likes_count: int
-    dislikes_count: int
     replies_count: int
     created_at: int
     updated_at: int | None
     offset: str | None
     reply_to_id: str | None = None
-
-
-@dataclass(slots=True)
-class ArticleCommentImpression:
-    owner_id: str
-    article_id: str
-    action: ArticleCommentImpressionAction
-    user_id: str
-    created_at: int
-    updated_at: int | None
+    article_owner_id: str | None = None
+    article_owner_slug: str | None = None
 
 
 class Permission(StrEnum):
@@ -473,10 +459,6 @@ class TopicByOldSlugRequestedError(Exception):
 
 
 class ArticleCommentNotFoundError(BaseError):
-    pass
-
-
-class ArticleCommentNonEditableError(BaseError):
     pass
 
 
@@ -810,15 +792,8 @@ def get_url(req, name: str, absolute: bool = False, **params) -> str:
     By default, returns path-only URLs; set absolute=True to prepend the configured route base URL.
     Request-free callers resolve paths from the canonical route metadata.
     """
-    # Find an executable route first, then URL-only metadata routes used by
-    # the web Lambda for API links. Metadata routes never handle requests.
-    route = (next((r for r in req.app.routes if getattr(r, "name", None) == name), None)
-             if req is not None else None)
-    is_metadata_route = route is None
-    if route is None and req is not None:
-        route = next((r for r in getattr(req.app, "url_routes", [])
-                      if getattr(r, "name", None) == name), None)
-    if route is None and req is None:
+    route = req.app.routes_by_name.get(name) if req is not None else None
+    if req is None:
         path = API_URL_ROUTES.get(name) or WEB_URL_ROUTES.get(name)
         if path is not None:
             route = Route(path, lambda request: None, name=name)
@@ -830,11 +805,13 @@ def get_url(req, name: str, absolute: bool = False, **params) -> str:
     path_params = {k: v for k, v in params.items() if k in path_param_names and v is not None}
     query_params = {k: v for k, v in params.items() if k not in path_param_names and v is not None}
 
-    # Use the application router for executable routes and the metadata
-    # route itself for URL-only routes.
-    url_path_value = (route.url_path_for(name, **path_params) if is_metadata_route
-                      else req.url_for(name, **path_params))
-    url_path = quote(getattr(url_path_value, "path", str(url_path_value)), safe="/:@-._~!$&'()*+,;=%{}")
+    # Format the resolved route directly. Mounted handlers still need the request prefix.
+    if req is not None and req.scope.get("root_path") and route in req.app.routes:
+        url_path_value = req.url_for(name, **path_params).path
+    else:
+        url_path_value = route.url_path_for(name, **path_params)
+    # Browser endpoint templates intentionally retain brace-delimited placeholders.
+    url_path = quote(url_path_value, safe="/:@-._~!$&'()*+,;=%{}")
 
     if absolute and url_path == "/":
         url_path = ""
@@ -871,6 +848,47 @@ def get_static_url(req, filename, **params) -> str:
 @pass_context
 def jinja2_static_url(ctx, filename, **params) -> str:
     return get_static_url(ctx.get("request"), filename, **params)
+
+
+@pass_context
+def jinja2_image_sources(ctx, filename, width=None, height=None, sizes=None, responsive=True):
+    """Resolve the original URL once and reuse its escaped path for WebP variants."""
+    external = filename.startswith(("http://", "https://"))
+    url = filename if external else get_static_url(ctx.get("request"), filename)
+    if not width or not height:
+        file_width, file_height = extract_image_filename_dimensions(urlsplit(filename).path if external else filename)
+        width = width or file_width
+        height = height or file_height
+
+    if (external or not responsive or not width or not height or "_" not in filename
+            or filename.rsplit("/", 1)[-1].rsplit("_", 1)[0] == "branding"
+            or not filename.endswith((".png", ".jpg", ".jpeg", ".avif", ".webp"))):
+        return url, width, height, "", ""
+
+    try:
+        source_width, source_height = int(width), int(height)
+    except (TypeError, ValueError):
+        return url, width, height, "", ""
+    if source_width <= 0 or source_height <= 0:
+        return url, width, height, "", ""
+
+    if filename.endswith(".webp") and source_width <= 160:
+        return url, width, height, "", ""
+    base = url.rsplit("_", 1)[0]
+    candidates = []
+    for target in (160, 320, 640, 1024):
+        if target >= source_width:
+            break
+        scaled = max(1, round(target * source_height / source_width))
+        candidates.append(f"{base}_{target}x{scaled}.webp {target}w")
+    candidates.append(f"{base}_{source_width}x{source_height}.webp {source_width}w")
+
+    if sizes is None:
+        sizes = {"default": "100vw"}
+    parts = [f"(min-width: {key}) {size}" for key, size in sizes.items() if key != "default"]
+    if "default" in sizes:
+        parts.append(str(sizes["default"]))
+    return url, width, height, ", ".join(candidates), ", ".join(parts)
 
 
 def jinja2_build_responsive_classes(
@@ -1007,6 +1025,7 @@ def get_jinja2_env():
                               for provider in ('telegram', 'threads', 'linkedin', 'pinterest', 'facebook_page', 'instagram', 'x')})
     jinja2_env.globals.update({
         "static_url": jinja2_static_url,
+        "image_sources": jinja2_image_sources,
         "render_article_content": jinja2_render_article_content,
         "url": jinja2_url,
         "user_url": jinja2_user_url,
@@ -1029,7 +1048,6 @@ def get_jinja2_env():
         "article_sentiment_rating": article_sentiment_rating,
         "html_to_text": html_to_text,
         "img_dims": extract_image_filename_dimensions,
-        "get_categories": get_categories,
     })
     return jinja2_env
 
@@ -1363,11 +1381,10 @@ def article_comment_from_dynamodb(d_item: dict[str, Any]) -> ArticleComment:
         user_username=d_item.get("user_username"),
         article_id=d_item["post_id"],
         article_title=d_item["post_title"],
+        article_owner_id=d_item.get("post_user_id"),
+        article_owner_slug=d_item.get("post_user_slug"),
         article_slug=d_item.get("comment_post_slug") or d_item["post_slug"],
         text=d_item["text"],
-        rating=d_item.get("rating", 0),
-        likes_count=d_item.get("likes_count", 0),
-        dislikes_count=d_item.get("dislikes_count", 0),
         replies_count=d_item.get("replies_count", 0),
         created_at=d_item["created_at"],
         updated_at=d_item.get("updated_at"),
@@ -1660,7 +1677,6 @@ def user_from_dynamodb(d_item: dict[str, Any]) -> User:
         notify_article_impressions=d_item.get("notify_article_impressions", True),
         notify_topic_articles=d_item.get(TOPIC_NOTIFICATION_STORAGE_FIELD, True),
         notify_article_comments=d_item.get("notify_article_comments", True),
-        notify_comment_impressions=d_item.get("notify_comment_impressions", True),
         notify_article_shares=d_item.get("notify_article_shares", True),
         notify_article_bookmarks=d_item.get("notify_article_bookmarks", True),
         activity_version=int(d_item.get("activity_v", 0)),
@@ -1674,10 +1690,6 @@ def user_from_dynamodb(d_item: dict[str, Any]) -> User:
         article_likes_given_count=d_item.get("article_likes_given_count", 0),
         article_dislikes_received_count=d_item.get("article_dislikes_received_count", 0),
         article_dislikes_given_count=d_item.get("article_dislikes_given_count", 0),
-        comment_likes_received_count=d_item.get("comment_likes_received_count", 0),
-        comment_likes_given_count=d_item.get("comment_likes_given_count", 0),
-        comment_dislikes_received_count=d_item.get("comment_dislikes_received_count", 0),
-        comment_dislikes_given_count=d_item.get("comment_dislikes_given_count", 0),
         article_comments_received_count=d_item.get("article_comments_received_count", 0),
         article_comments_given_count=d_item.get("article_comments_given_count", d_item.get("post_comments_count", 0)),
         article_shares_received_counts=d_item.get("article_shares_received_counts", {}),
@@ -2014,11 +2026,11 @@ def decode_offset(token: str) -> dict | None:
     )
 
 
-def get_articles(query_dto: ArticleQueryDTO = None, cur_user: User = None) -> list[Article]:
+def get_articles(query_dto: ArticleQueryDTO = None, cur_user: User = None, *, cards_only=False) -> list[Article]:
     if query_dto is None:
         query_dto = ArticleQueryDTO()
     if query_dto.topics and query_dto.status == ArticleStatus.PUBLISHED and topic_listing_index_ready():
-        return get_indexed_topic_articles(query_dto)
+        return get_indexed_topic_articles(query_dto, cards_only=cards_only)
     if query_dto.category and query_dto.topics:
         fetch_page = get_popular_articles if query_dto.type == ArticleQueryType.POPULAR else get_latest_articles
         page_query = copy.copy(query_dto)
@@ -2027,7 +2039,7 @@ def get_articles(query_dto: ArticleQueryDTO = None, cur_user: User = None) -> li
         continuation_offset = None
         while len(articles) < query_dto.limit:
             page_query.limit = query_dto.limit - len(articles)
-            page = fetch_page(page_query, cur_user)
+            page = fetch_page(page_query, cur_user, cards_only=cards_only)
             if not page:
                 continuation_offset = None
                 break
@@ -2040,16 +2052,68 @@ def get_articles(query_dto: ArticleQueryDTO = None, cur_user: User = None) -> li
             articles[-1].offset = continuation_offset
         return articles
     if query_dto.category:
-        return (get_popular_articles(query_dto, cur_user)
+        return (get_popular_articles(query_dto, cur_user, cards_only=cards_only)
                 if query_dto.type == ArticleQueryType.POPULAR
-                else get_latest_articles(query_dto, cur_user))
+                else get_latest_articles(query_dto, cur_user, cards_only=cards_only))
     if query_dto.type == ArticleQueryType.POPULAR:
         if query_dto.topics:
             return get_popular_articles_by_topics(query_dto, cur_user)
-        return get_popular_articles(query_dto, cur_user)
+        return get_popular_articles(query_dto, cur_user, cards_only=cards_only)
     if query_dto.topics:
-        return get_latest_articles_by_topics(query_dto, cur_user)
-    return get_latest_articles(query_dto, cur_user)
+        return get_latest_articles_by_topics(query_dto, cur_user, cards_only=cards_only)
+    return get_latest_articles(query_dto, cur_user, cards_only=cards_only)
+
+
+def get_catalog_article_page(query: ArticleQueryDTO) -> list[Article]:
+    """Keep public catalog cards and fragment cursors in the same order across both Lambdas."""
+    if query.status != ArticleStatus.PUBLISHED or (bool(query.category), len(query.topics)) not in (
+            (True, 0), (False, 1)):
+        raise ValueError("Catalog pages require a single public category or topic")
+    results = []
+    seen = set()
+    page_query = copy.copy(query)
+    offset = None
+    while len(results) < query.limit:
+        page_query.limit = query.limit - len(results)
+        page = get_articles(page_query, cards_only=True)
+        if not page:
+            offset = None
+            break
+        offset = page[-1].offset
+        for article in page:
+            if (article.id in seen or article.status != ArticleStatus.PUBLISHED
+                    or (query.category and article.category != query.category)
+                    or (query.topics and query.topics[0] not in article.topics)):
+                continue
+            seen.add(article.id)
+            article.offset = None
+            results.append(article)
+        if not offset or offset == page_query.offset:
+            offset = None
+            break
+        page_query.offset = offset
+
+    # Before index activation, rank recent topic pages without changing their read cursors.
+    if query.topics and query.type == ArticleQueryType.LATEST:
+        results.sort(key=lambda item: (item.rating, item.id), reverse=True)
+    if results:
+        results[-1].offset = offset
+    return results
+
+
+# Retain card, access and ordering fields. Alias every name for DynamoDB reserved words.
+_CARD_FIELDS = (
+    "id", "user_id", "user_slug", "user_name", "title", "post_slug", "category", "category_name",
+    TOPICS_STORAGE_FIELD, "status", "comment", "preview", "rating_sk", "likes_count", "dislikes_count",
+    "reports_count", "bookmarks_count", "comments_count", "image_filename", "created_at", "updated_at",
+    "published_at", "redirect_to",
+)
+_CARD_NAMES = {f"#{field}": field for field in _CARD_FIELDS}
+_CARD_PROJECTION = {"ProjectionExpression": ", ".join(_CARD_NAMES), "ExpressionAttributeNames": _CARD_NAMES}
+
+
+def article_card_from_dynamodb(item):
+    return article_from_dynamodb({**item, "content": ""})
 
 
 def query_dynamodb_table(
@@ -2060,6 +2124,8 @@ def query_dynamodb_table(
         exclusive_start_key: dict | None = None,
         projection_expr: str | None = None,
         consistent_read: bool = False,
+        cards_only: bool = False,
+        projection_names: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     query_args: dict[str, Any] = {}
     if index_name is not None:
@@ -2072,8 +2138,12 @@ def query_dynamodb_table(
         query_args["Limit"] = limit
     if exclusive_start_key is not None:
         query_args["ExclusiveStartKey"] = exclusive_start_key
+    if cards_only:
+        query_args.update(_CARD_PROJECTION)
     if projection_expr is not None:
         query_args["ProjectionExpression"] = projection_expr
+    if projection_names:
+        query_args["ExpressionAttributeNames"] = projection_names
     if consistent_read:
         query_args["ConsistentRead"] = True
 
@@ -2099,12 +2169,14 @@ def query_dynamodb_items(
         index_name: str | None = None,
         key_condition_expr: Any = None,
         scan_index_forward: bool = False,
+        cards_only: bool = False,
 ) -> list[T]:
     """Generic DynamoDB query executor with pagination and mapping."""
     resp = query_dynamodb_table(
         index_name=index_name,
         key_condition_expr=key_condition_expr,
         scan_index_forward=scan_index_forward,
+        cards_only=cards_only,
         limit=query_dto.limit,
         exclusive_start_key=decode_offset(query_dto.offset) if query_dto.offset else None
     )
@@ -2121,7 +2193,7 @@ def query_dynamodb_items(
     return results
 
 
-def get_latest_articles(query_dto: ArticleQueryDTO = None, cur_user: User = None) -> list[Article]:
+def get_latest_articles(query_dto: ArticleQueryDTO = None, cur_user: User = None, *, cards_only=False) -> list[Article]:
     if query_dto is None:
         query_dto = ArticleQueryDTO()
 
@@ -2138,11 +2210,12 @@ def get_latest_articles(query_dto: ArticleQueryDTO = None, cur_user: User = None
                     else "POSTS_BY_STATUS_CREATED_AT_2"),
         key_condition_expr=(Key("post_category_status_pk").eq(category_key) if category_key
                             else Key("post_status_pk").eq(f"POST#{query_dto.status}")),
-        map_fn=article_from_dynamodb,
+        cards_only=cards_only,
+        map_fn=article_card_from_dynamodb if cards_only else article_from_dynamodb,
     )
 
 
-def get_popular_articles(query_dto: ArticleQueryDTO = None, cur_user: User = None) -> list[Article]:
+def get_popular_articles(query_dto: ArticleQueryDTO = None, cur_user: User = None, *, cards_only=False) -> list[Article]:
     if query_dto is None:
         query_dto = ArticleQueryDTO()
 
@@ -2159,15 +2232,16 @@ def get_popular_articles(query_dto: ArticleQueryDTO = None, cur_user: User = Non
                     else "POSTS_BY_STATUS_RATING"),
         key_condition_expr=(Key("post_category_status_pk").eq(category_key) if category_key
                             else Key("post_status_pk").eq(f"POST#{query_dto.status}")),
-        map_fn=article_from_dynamodb,
+        cards_only=cards_only,
+        map_fn=article_card_from_dynamodb if cards_only else article_from_dynamodb,
     )
 
 
-def get_latest_articles_by_topics(query_dto: ArticleQueryDTO = None, cur_user: User = None) -> list[Article]:
+def get_latest_articles_by_topics(query_dto: ArticleQueryDTO = None, cur_user: User = None, *, cards_only=False) -> list[Article]:
     if query_dto is None:
         query_dto = ArticleQueryDTO()
     if not query_dto.topics:
-        return get_latest_articles(query_dto, cur_user)
+        return get_latest_articles(query_dto, cur_user, cards_only=cards_only)
 
     table = get_dynamodb_table()
     query_args = {
@@ -2184,17 +2258,7 @@ def get_latest_articles_by_topics(query_dto: ArticleQueryDTO = None, cur_user: U
     if not combo_items:
         return []
 
-    # Batch get post metadata
-    article_ids = list(dict.fromkeys(item["post_id"] for item in combo_items))
-    keys = [{"pk": f"POST#{article_id}", "sk": "META"} for article_id in article_ids]
-    resp = table.meta.client.batch_get_item(RequestItems={table.name: {"Keys": keys}})
-    article_items = resp["Responses"].get(table.name, [])
-
-    # Maintain original order
-    article_items_map = {item["id"]: item for item in article_items}
-    ordered_articles = [article_items_map[pid] for pid in article_ids if pid in article_items_map]
-
-    articles = [article_from_dynamodb(item) for item in ordered_articles]
+    articles = get_articles_by_ids((item["post_id"] for item in combo_items), cards_only=cards_only)
     if articles and last_evaluated_key:
         articles[-1].offset = encode_offset(last_evaluated_key)
     return articles
@@ -2291,23 +2355,48 @@ def get_popular_articles_by_topics(
     return filtered_articles
 
 
-def get_articles_by_ids(article_ids, *, consistent_read=False):
-    identifiers = list(dict.fromkeys(article_ids))
+def batch_read_items(keys, *, consistent_read=True, projection=None):
+    """Finish every batch before a caller advances its listing cursor."""
     table = get_dynamodb_table()
-    records = {}
-    for start in range(0, len(identifiers), 100):
-        pending = [{"pk": "POST#" + identifier, "sk": "META"} for identifier in identifiers[start:start + 100]]
+    items = []
+    for start in range(0, len(keys), 100):
+        pending = keys[start:start + 100]
         for attempt in range(3):
-            response = table.meta.client.batch_get_item(RequestItems={table.name: {"Keys": pending, "ConsistentRead": consistent_read}})
-            records.update({item['id']: item for item in response.get('Responses', {}).get(table.name, [])})
-            pending = response.get('UnprocessedKeys', {}).get(table.name, {}).get('Keys', [])
+            request = {"Keys": pending, "ConsistentRead": consistent_read}
+            if projection:
+                request.update(projection)
+            response = table.meta.client.batch_get_item(RequestItems={table.name: request})
+            items.extend(response.get("Responses", {}).get(table.name, []))
+            pending = response.get("UnprocessedKeys", {}).get(table.name, {}).get("Keys", [])
             if not pending:
                 break
             if attempt < 2:
                 time.sleep(0.05 * 2 ** attempt)
         if pending:
-            raise RuntimeError('Unable to read all article records; retry this page')
-    return [article_from_dynamodb(records[identifier]) for identifier in identifiers if identifier in records]
+            raise RuntimeError("Unable to read all requested records; retry this page")
+    return items
+
+
+def get_articles_by_ids(article_ids, *, consistent_read=False, cards_only=False):
+    identifiers = list(dict.fromkeys(article_ids))
+    items = batch_read_items([{"pk": "POST#" + identifier, "sk": "META"} for identifier in identifiers],
+                             consistent_read=consistent_read, projection=_CARD_PROJECTION if cards_only else None)
+    records = {item["id"]: item for item in items}
+    mapper = article_card_from_dynamodb if cards_only else article_from_dynamodb
+    return [mapper(records[identifier]) for identifier in identifiers if identifier in records]
+
+
+def get_public_article_cards(article_ids):
+    """Resolve current publication and owner deletion state for saved references."""
+    articles = get_articles_by_ids(article_ids, consistent_read=True, cards_only=True)
+    published = [article for article in articles if article.status == ArticleStatus.PUBLISHED]
+    owners = sorted({article.user_id for article in published})
+    if not owners:
+        return []
+    profiles = batch_read_items([{"pk": "USER#" + owner, "sk": "META"} for owner in owners],
+                                projection={"ProjectionExpression": "pk, deletion_id"})
+    live = {item["pk"].removeprefix("USER#") for item in profiles if not item.get("deletion_id")}
+    return [article for article in published if article.user_id in live]
 
 
 def topic_listing_index_ready():
@@ -2316,7 +2405,7 @@ def topic_listing_index_ready():
     return bool(state and state.get('version') == 1)
 
 
-def get_indexed_topic_articles(query_dto):
+def get_indexed_topic_articles(query_dto, *, cards_only=False):
     """Read only ordered matching relations and one page of article metadata."""
     from boto3.dynamodb.conditions import Attr
 
@@ -2358,7 +2447,8 @@ def get_indexed_topic_articles(query_dto):
         params['Limit'] = min(100, max(remaining, 100) if filters else remaining)
         page = table.query(**params)
         relations = page.get('Items', [])
-        articles = {article.id: article for article in get_articles_by_ids(item['post_id'] for item in relations)}
+        articles = {article.id: article for article in get_articles_by_ids(
+            (item['post_id'] for item in relations), cards_only=cards_only)}
         for item in relations:
             article = articles.get(item['post_id'])
             if (article is None or article.id in seen or article.status != ArticleStatus.PUBLISHED
@@ -2629,7 +2719,8 @@ def get_latest_published_articles_by_user(user: User) -> list[Article]:
     return get_latest_articles_by_user(user)
 
 
-def get_latest_articles_by_user(user: User, query_dto: ArticleQueryDTO = None, cur_user: User = None) -> list[Article]:
+def get_latest_articles_by_user(user: User, query_dto: ArticleQueryDTO = None, cur_user: User = None,
+                                *, cards_only=False) -> list[Article]:
     if query_dto is None:
         query_dto = ArticleQueryDTO()
 
@@ -2644,9 +2735,30 @@ def get_latest_articles_by_user(user: User, query_dto: ArticleQueryDTO = None, c
     return query_dynamodb_items(
         query_dto=query_dto,
         index_name="POSTS_BY_USER_STATUS_CREATED_AT_2",
+        cards_only=cards_only,
         key_condition_expr=Key("post_user_status_pk").eq(f"POST#{user.id}#{query_dto.status}"),
-        map_fn=article_from_dynamodb,
+        map_fn=article_card_from_dynamodb if cards_only else article_from_dynamodb,
     )
+
+
+def get_other_author_articles(author: User, excluded_id: str, offset: str | None = None) -> list[Article]:
+    """Show eight published cards and keep the current article out of every page."""
+    if author.status != UserStatus.ACTIVE:
+        return []
+    query = ArticleQueryDTO(limit=9, status=ArticleStatus.PUBLISHED, offset=offset)
+    page = get_latest_articles_by_user(author, query, cards_only=True)
+    visible = [item for item in page if item.id != excluded_id]
+    if len(visible) > 8:
+        # The ninth item is lookahead. Resume after the last displayed card.
+        visible = visible[:8]
+        last = visible[-1]
+        last.offset = encode_offset({
+            "pk": f"POST#{last.id}", "sk": "META", "created_at": last.created_at,
+            "post_user_status_pk": f"POST#{author.id}#{ArticleStatus.PUBLISHED}",
+        })
+    elif visible and page[-1].id == excluded_id:
+        visible[-1].offset = page[-1].offset
+    return visible
 
 
 def get_popular_users(query_dto: UserQueryDTO = None, cur_user: User = None) -> list[User]:

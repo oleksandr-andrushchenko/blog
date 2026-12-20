@@ -35,8 +35,11 @@
             "@type": "BreadcrumbList",
             "itemListElement": [
                 {"@type": "ListItem", "position": 1, "name": "Home", "item": url("index", absolute=True)},
-                {"@type": "ListItem", "position": 2, "name": "Users", "item": meta_canonical_url}
-            ]
+                {"@type": "ListItem", "position": 2, "name": "Users", "item": users_url(absolute=True)}
+            ] + ([{"@type": "ListItem", "position": 3, "name": user_query.type | title,
+                   "item": users_url(type=user_query.type, absolute=True)}] if user_query.type != UserQueryDTO.DEFAULT_TYPE else [])
+              + ([{"@type": "ListItem", "position": 4 if user_query.type != UserQueryDTO.DEFAULT_TYPE else 3,
+                   "name": user_query.status | title, "item": meta_canonical_url}] if user_query.status != UserQueryDTO.DEFAULT_STATUS else [])
         }
     } | tojson | safe -}}
 {% endblock %}
@@ -67,7 +70,7 @@
     {% if users %}
         <div class="{{ {"def": 1, "sm": 2, "lg": 3, "xl": 4} | row_classes }} g-3" id="users"
              data-masonry-options='{"percentPosition": true }'>
-            {% with user_avatar_img_sizes={"1200px": "127px", "992px": "80px", "768px": "120px", "default": "25vw"} %}
+            {% with h_tag_size=2, user_avatar_img_sizes={"1200px": "127px", "992px": "80px", "768px": "120px", "default": "25vw"} %}
                 {% include "fragments/users.html" %}
             {% endwith %}
         </div>

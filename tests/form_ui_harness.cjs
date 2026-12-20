@@ -3,8 +3,9 @@ const {readFileSync} = require("node:fs")
 const {join} = require("node:path")
 const {runInNewContext} = require("node:vm")
 const source = readFileSync(join(__dirname, "../static/scripts.js"), "utf8")
-const helper = source.slice(source.indexOf("function handleFormSubmit("), source.indexOf("\nconst imageUpload"))
-const errors = source.slice(source.indexOf("const getApiErrorMessage ="), source.indexOf("\nconst uploadPublicFile"))
+const forms = readFileSync(join(__dirname, "../static/forms.js"), "utf8")
+const helper = forms.slice(forms.indexOf("function handleFormSubmit("), forms.indexOf("\nconst imageUpload"))
+const errors = source.slice(source.indexOf("const getApiErrorMessage ="), source.indexOf("\nif (typeof Prism"))
 
 function decorate(element = {}) {
   element.children ||= []

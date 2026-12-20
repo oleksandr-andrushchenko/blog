@@ -20,10 +20,9 @@ def rebuild(user_id, *, apply=False):
         raise ValueError(f'User not found: {user_id}')
     counts = {'followers_count': 0, 'following_count': 0, 'blockers_count': 0, 'blocking_count': 0,
               'article_comments_given_count': 0, 'article_comments_received_count': 0}
-    for resource in ('article', 'comment'):
-        for reaction in ('likes', 'dislikes'):
-            for direction in ('given', 'received'):
-                counts[f'{resource}_{reaction}_{direction}_count'] = 0
+    for reaction in ('likes', 'dislikes'):
+        for direction in ('given', 'received'):
+            counts[f'article_{reaction}_{direction}_count'] = 0
 
     @lru_cache(maxsize=128)
     def article_owner(article_id):
@@ -45,13 +44,12 @@ def rebuild(user_id, *, apply=False):
                 elif item.get('action') == 'block':
                     counts['blocking_count'] += int(actor_id == user_id)
                     counts['blockers_count'] += int(owner_id == user_id)
-            elif pk.startswith('POST#') and sk.startswith(('IMP#', 'COMMENT_IMP#')):
-                resource = 'comment' if sk.startswith('COMMENT_IMP#') else 'article'
-                owner_id = item.get('owner_id') if resource == 'comment' else article_owner(pk[5:])
+            elif pk.startswith('POST#') and sk.startswith('IMP#'):
+                owner_id = article_owner(pk[5:])
                 if item.get('action') in ('like', 'dislike') and owner_id:
                     reaction = item['action'] + 's'
-                    counts[f'{resource}_{reaction}_given_count'] += int(actor_id == user_id)
-                    counts[f'{resource}_{reaction}_received_count'] += int(owner_id == user_id)
+                    counts[f'article_{reaction}_given_count'] += int(actor_id == user_id)
+                    counts[f'article_{reaction}_received_count'] += int(owner_id == user_id)
             elif pk.startswith('POST#') and sk.startswith('COMMENT#'):
                 owner_id = article_owner(pk[5:])
                 if owner_id:

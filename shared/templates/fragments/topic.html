@@ -3,15 +3,15 @@
 {% set heading_level = topic_heading_level | default(2) %}
 
 <div class="topic col"{% if topic.offset %} data-offset="{{ topic.offset }}"{% endif %}>
-    <article class="card text-bg-light shadow-sm overflow-hidden h-100">
+    <article class="card topic-card catalog-card overflow-hidden h-100">
         <div class="row g-0 flex-grow-1">
             <div class="{{ {"def": 4} | col_classes }} position-relative d-flex bg-secondary-subtle"
                  style="min-height: 5rem;">
                 {% if topic.image_filename %}
                     {% with filename=topic.image_filename, alt="",
                             img_class="position-absolute top-0 start-0 w-100 h-100 object-fit-cover",
-                            img_sizes={"1400px": "140px", "992px": "110px", "576px": "120px", "default": "calc((100vw - 26px) / 3)"},
-                            loading="lazy", decoding="async", figure=False %}
+                            img_sizes={"1400px": "113px", "992px": "100px", "768px": "113px", "576px": "83px", "default": "calc((100vw - 26px) / 3)"},
+                            loading="eager" if topic_eager | default(false) else "lazy", decoding="async", figure=False %}
                         {% include "fragments/image.html" %}
                     {% endwith %}
                 {% else %}
@@ -19,7 +19,7 @@
                 {% endif %}
             </div>
             <div class="{{ {"def": 8} | col_classes }} d-flex">
-                <div class="card-body d-flex flex-column gap-2">
+                <div class="card-body p-2 p-xl-3 d-flex flex-column justify-content-center gap-2">
                     {% with card_type_label="Topic", card_type_icon="tags", card_type_spacing=false %}
                         {% include "fragments/card-type.html" %}
                     {% endwith %}
@@ -28,7 +28,7 @@
                            class="stretched-link text-decoration-none link-body-emphasis">{{ topic.name }}</a>
                     </h{{ heading_level }}>
                     {% if topic.description %}
-                        <p class="card-text small text-secondary two-line-ellipsis mb-0">{{ topic.description }}</p>
+                        <p class="card-text text-secondary two-line-ellipsis mb-0">{{ topic.description }}</p>
                     {% endif %}
                     {% if topic.articles_count or can_edit %}
                         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-auto">

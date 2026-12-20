@@ -1,5 +1,7 @@
 {% for category in categories %}
-    {% with category_image_loading="eager" if loop.index <= 2 else "lazy" %}
+    {% with category_image_loading="eager" if loop.index <= 2 else "lazy",
+            fetchpriority="high" if loop.first else none,
+            image_preloads=[("(min-width: 992px)", true)] if loop.index == 3 else [] %}
         {% include "fragments/category.html" %}
     {% endwith %}
 {% endfor %}

@@ -1,34 +1,37 @@
+"""Populate a fresh local catalog. A seed repeats choices, not database IDs or clocks."""
+from random import Random
+from secrets import randbits, token_urlsafe
+from uuid import uuid4
+
+from account_deletion_service import PREFIX as DELETION_PREFIX
 from app_config import is_prod
 from api_utils import (
-    ArticleCommentDTO,
-    ArticleDTO,
-    ArticleImpressionAction,
-    ArticleStatus,
-    Permission,
-    TopicSubscriptionDTO,
-    UpdateArticleImpressionDTO,
-    UpdateArticleStatusDTO,
-    UpdateTopicDTO,
-    UpdateUserDTO,
-    UpdateUserImpressionDTO,
-    UserImpressionAction,
-    create_article,
-    create_article_comment,
-    create_category,
-    create_topic_subscription,
-    find_topic,
-    get_dummy_user_token,
-    update_article_impression,
-    update_article_status,
-    update_category,
-    update_dynamodb_item,
-    update_topic,
-    update_user,
-    update_user_impression,
-    upsert_user_by_user_token,
+    create_article, create_article_comment, create_category, create_contact_message, create_topic_subscription,
+    update_article_impression, update_article_status, update_category, update_dynamodb_item,
+    update_topic, update_user, update_user_impression, update_user_status,
 )
-
+from article_dtos import (
+    ArticleCommentDTO, ArticleDTO, ArticleImpressionAction, UpdateArticleImpressionDTO,
+    UpdateArticleStatusDTO, UpdateTopicDTO,
+)
+from basic_dtos import ContactMessageDTO
+from bookmark_service import set_bookmark
 from category_dtos import UpdateCategoryDTO
+from creator_click_service import record_creator_link_click
+from direct_message_service import mark_direct_messages_read, send_direct_message
+from direct_messages import DirectMessageDTO
+from engagement_service import PUBLISH_CHANNELS, SHARE_CHANNELS, record_article_share
+from query_dtos import ArticleStatus, UserStatus
+from shared_utils import (
+    Permission, add_dynamodb_put_transact, dynamodb_transact_write, find_topic, get_article,
+    get_dummy_user_token, get_static_url, get_url, get_user, upsert_user_by_user_token, utc_now,
+)
+from site_notification_service import mark_site_notification_read, record_presence
+from site_notifications import get_site_notifications
+from topic_subscription_dtos import TopicSubscriptionDTO
+from user_dtos import (
+    BAN_DURATIONS_MS, UpdateUserDTO, UpdateUserImpressionDTO, UpdateUserStatusDTO, UserImpressionAction,
+)
 
 
 FIXTURE_TOPIC_DESCRIPTIONS = {
@@ -92,10 +95,13 @@ FIXTURE_EVENT_DRIVEN_GUIDE = {
 }
 
 
-def create_dummy_fixtures(req=None) -> None:
-    import random
+def create_dummy_fixtures(req=None, *, minimal=False, seed=None) -> None:
     if is_prod():
         return
+    if seed is None:
+        seed = randbits(64)
+    print(f"Fixture seed: {seed}", flush=True)
+    rng = Random(seed)
     created_articles = []
     created_users = []
     generated_image_filenames = [
@@ -111,13 +117,8 @@ def create_dummy_fixtures(req=None) -> None:
     title_openers = ["Designing", "Building", "Exploring", "Modeling", "Operating", "Scaling", "Evolving"]
     title_subjects = ["Reliable Event Pipelines", "Distributed Data Planes", "Resilient Service Boundaries", "Adaptive Storage Systems", "Observable Control Loops", "Fault Tolerant Workflows", "Composable Platform Primitives"]
     title_endings = ["with Practical Constraints", "for Fast-Growing Systems", "under Real-World Load", "from First Principles", "without Losing Simplicity", "for Teams That Ship"]
-    fixture_topic_names = [
-        "distributed-systems", "event-driven", "cloud-architecture", "databases",
-        "devops", "software-design", "observability", "reliability", "api-design",
-        "backend", "frontend", "testing", "security", "performance", "automation",
-        "containers", "kubernetes", "serverless", "messaging", "networking",
-        "data-engineering", "machine-learning", "open-source", "teamwork",
-    ]
+    fixture_topic_names = list(FIXTURE_TOPIC_DESCRIPTIONS)
+    videos = ["8e0cfa67-ec77-4175-a26a-5c58f4876959.mp4", "414f4b09-0464-4df9-8909-b509f537d163.mp4"]
     fixture_categories = [
         ("system-design-fundamentals", "System Design Fundamentals", "Core system design concepts and foundational engineering principles."),
         ("architecture-patterns", "Architecture Patterns", "Reusable architectural approaches for structuring software systems."),
@@ -137,7 +138,6 @@ def create_dummy_fixtures(req=None) -> None:
         ("other", "Other", "System design topics that do not fit another category."),
     ]
     category_slugs = [slug for slug, _, _ in fixture_categories]
-    unused_fixture_topics = fixture_topic_names.copy()
     content_openers = ["A useful starting point is", "The practical challenge is", "In a production system", "A resilient design keeps", "The simplest approach begins with", "Over time, teams discover that"]
     content_subjects = ["clear ownership", "small feedback loops", "explicit boundaries", "measurable failure modes", "repeatable deployments", "well-defined contracts", "careful capacity planning"]
     content_actions = ["reduces unnecessary coordination", "makes failures easier to isolate", "keeps operational work visible", "creates room for gradual change", "turns assumptions into testable decisions", "helps teams compare trade-offs"]
@@ -145,283 +145,312 @@ def create_dummy_fixtures(req=None) -> None:
 
     def unique_user_name() -> str:
         while True:
-            name = f"{random.choice(first_names)} {random.choice(last_names)}"
+            name = f"{rng.choice(first_names)} {rng.choice(last_names)}"
             if name not in used_user_names:
                 used_user_names.add(name)
                 return name
 
     def unique_article_title() -> str:
         while True:
-            title = f"{random.choice(title_openers)} {random.choice(title_subjects)} {random.choice(title_endings)}"
+            title = f"{rng.choice(title_openers)} {rng.choice(title_subjects)} {rng.choice(title_endings)}"
             if title not in used_article_titles:
                 used_article_titles.add(title)
                 return title
-    def random_article_topics() -> list[str]:
-        required_topic = unused_fixture_topics.pop(random.randrange(len(unused_fixture_topics))) if unused_fixture_topics else None
-        available_topics = [topic for topic in fixture_topic_names if topic != required_topic]
-        extra_topics = random.sample(available_topics, random.randint(0, 2))
-        return [required_topic, *extra_topics] if required_topic else random.sample(fixture_topic_names, random.randint(1, 3))
 
-    def random_figure(alt: str) -> str:
-        if random.random() >= 0.5:
-            return ""
-        filename = random.choice(generated_image_filenames)
-        return f"<img src=\"/{filename}\" alt=\"{alt}\">"
-
-    def random_article_content(alt: str) -> str:
+    def article_content(title, image, video, rich):
         paragraphs = []
-        for _ in range(random.randint(10, 16)):
+        for _ in range(rng.randint(10, 16)):
             sentences = [
-                f"{random.choice(content_openers)} {random.choice(content_subjects)} "
-                f"{random.choice(content_actions)} {random.choice(content_endings)}"
-                for _ in range(random.randint(4, 7))
+                f"{rng.choice(content_openers)} {rng.choice(content_subjects)} "
+                f"{rng.choice(content_actions)} {rng.choice(content_endings)}"
+                for _ in range(rng.randint(4, 7))
             ]
             paragraphs.append("<p>" + " ".join(sentences) + "</p>")
         content = "".join(paragraphs)
         while len(content) < 5000:
-            sentence = ("<p>" + f"{random.choice(content_openers)} {random.choice(content_subjects)} "
-                        f"{random.choice(content_actions)} {random.choice(content_endings)} "
-                        f"{random.choice(content_openers)} {random.choice(content_subjects)} "
-                        f"{random.choice(content_actions)} {random.choice(content_endings)}</p>")
+            sentence = ("<p>" + f"{rng.choice(content_openers)} {rng.choice(content_subjects)} "
+                        f"{rng.choice(content_actions)} {rng.choice(content_endings)} "
+                        f"{rng.choice(content_openers)} {rng.choice(content_subjects)} "
+                        f"{rng.choice(content_actions)} {rng.choice(content_endings)}</p>")
             content += sentence
-        return random_figure(alt) + content
+        if rich:
+            content = (
+                "<h2>Failure recovery</h2>" + content +
+                "<h3>Retry budget</h3><ul><li>Set a deadline.</li><li>Cap retries.</li></ul>"
+                "<pre><code>delay = min(limit, base * 2 ** attempt)</code></pre>"
+                "<table><thead><tr><th>Result</th><th>Action</th></tr></thead>"
+                "<tbody><tr><td>Timeout</td><td>Check the deadline</td></tr></tbody></table>"
+                "<blockquote>What happens if the first attempt succeeded?</blockquote>"
+            )
+        if image:
+            content = f'<img src="/{image}" alt="{title}">' + content
+        if video:
+            content += f'<p><a href="{get_static_url(None, video)}" rel="nofollow">Watch the sample clip</a></p>'
+        return content
 
-    user_token = get_dummy_user_token()
-    root_user = upsert_user_by_user_token(user_token, req=req)
-    created_users.append(root_user)
+    def catalog_fields(slug, name, description, featured, full, image):
+        fields = {"description": description.rstrip("."),
+                  "meta_description": f"Explore {name} articles. {description.rstrip('.')}."}
+        if featured:
+            fields.update(featured)
+        elif full:
+            url = f"https://example.com/guides/{slug}"
+            fields.update(
+                meta_title=f"{name} Design Guide",
+                long_description=f"{description.rstrip('.')}. Compare two designs under the same workload.",
+                use_cases="Reviewing a design before rollout.\nPlanning a migration between services.",
+                engineering_tips="Measure the baseline first.\nRepeat the measurement during a simulated outage.",
+                faq=[{"question": f"Where should I start with {name}?",
+                      "answer": "Sketch one request from entry to completion and identify each dependency."},
+                     {"question": "How can I compare alternatives?",
+                      "answer": "Use the same traffic sample and record latency and failure rates."}],
+                resources=[{"title": f"{name} checklist", "url": url + "/checklist"},
+                           {"title": "Sample workload", "url": url + "/workload"}],
+                official_url=url,
+            )
+        if image:
+            fields["image_filename"] = image
+        return fields
+
+    def variations(values, count):
+        # Guarantee every variant before relying on chance for the remaining slots.
+        choices = list(values) + rng.choices(values, k=count - len(values))
+        rng.shuffle(choices)
+        return choices
+
+    root_user = upsert_user_by_user_token(get_dummy_user_token(), req=req)
     update_dynamodb_item((f"USER#{root_user.id}", "META"), {"permissions": [Permission.ROOT]})
     root_user.permissions = [Permission.ROOT]
-    for slug, name, description in fixture_categories:
-        category = create_category(slug, name, description.removesuffix('.'), root_user, req=req,
-                                   meta_description=f"Explore {name} articles. {description}")
-        copy = {"description": description.removesuffix('.'),
-                "meta_description": f"Explore {name} articles. {description}"}
-        if slug == "distributed-systems":
-            copy.update(FIXTURE_DISTRIBUTED_SYSTEMS_GUIDE)
-        missing = {key: value for key, value in copy.items() if not getattr(category, key, '')}
-        if slug == "distributed-systems" and not category.image_filename:
-            missing.update(image_action="replace",
-                           image_filename="f1f76e3c-1e14-46a5-ac93-4318e28c462c_960x540.webp")
+    full_categories = rng.sample(category_slugs, len(category_slugs) // 2)
+    covers = variations([None, None, *generated_image_filenames], len(category_slugs))
+    for (slug, name, description), cover in zip(fixture_categories, covers):
+        featured = slug == "distributed-systems"
+        fields = catalog_fields(slug, name, description, FIXTURE_DISTRIBUTED_SYSTEMS_GUIDE if featured else None,
+                                slug in full_categories, generated_image_filenames[3] if featured else cover)
+        category = create_category(slug, name, fields["description"], root_user, req=req,
+                                   meta_description=fields["meta_description"])
+        missing = {key: value for key, value in fields.items() if not getattr(category, key, None)}
+        if "image_filename" in missing:
+            missing["image_action"] = "replace"
         if missing:
             update_category(category, UpdateCategoryDTO(**missing), root_user)
-    update_user_dto = UpdateUserDTO(
-        name="John Doe",
-        avatar_action="replace",
-        avatar_filename="aedecb19-0624-4dc0-a40a-226099cca935_640x640.webp",
-        username="j-doe",
-        headline="Software Engineer",
-        website="https://example.com",
-        about=("Lorem Ipsum is simply dummy text of the printing and typesetting industry. Lorem Ipsum has been the "
-               "industry's standard dummy text ever since the 1500s, when an unknown printer took a galley of type "
-               "and scrambled it to make a type specimen book. It has survived not only five centuries, but also the "
-               "leap into electronic typesetting, remaining essentially unchanged. It was popularised in the 1960s "
-               "with the release of Letraset sheets containing Lorem Ipsum passages, and more recently with desktop "
-               "publishing software like Aldus PageMaker including versions of Lorem Ipsum."),
-        address="1600 Pennsylvania Ave NW, Washington, DC 20500"
-    )
-    update_user(root_user, update_user_dto, root_user, req)
-    user_token3 = get_dummy_user_token(sub="p3", email="test3@example.com")
-    user3 = upsert_user_by_user_token(user_token3, req=req)
-    created_users.append(user3)
-    update_user(user3, UpdateUserDTO(
-        name=unique_user_name(),
-        avatar_action="delete",
-    ), root_user, req)
-    user_token4 = get_dummy_user_token(sub="p4", email="test4@example.com")
-    user4 = upsert_user_by_user_token(user_token4, req=req)
-    created_users.append(user4)
-    update_user(user4, UpdateUserDTO(
-        name=unique_user_name(),
-        avatar_action="replace",
-        avatar_filename="aedecb19-0624-4dc0-a40a-226099cca935_640x640.webp",
-    ), root_user, req)
-    user4.avatar_filename = "aedecb19-0624-4dc0-a40a-226099cca935_640x640.webp"
-    create_topic_subscription(TopicSubscriptionDTO(topics=["observability"]), root_user, req=req)
-    create_topic_subscription(TopicSubscriptionDTO(topics=["event-driven"]), user3, req=req)
-    create_topic_subscription(TopicSubscriptionDTO(topics=["databases", "reliability"]), user4, req=req)
 
-    articles = [
-        ArticleDTO(
-            title=unique_article_title(),
-            content=random_article_content("Message Queues Explained: Producers, Consumers, and Brokers"),
-            topics=random_article_topics(),
-            category=random.choice(category_slugs),
-        ),
-        ArticleDTO(
-            title=unique_article_title(),
-            content=random_article_content("Event-Driven Architecture: Connecting Services with Events"),
-            topics=random_article_topics(),
-            category=random.choice(category_slugs),
-        ),
-        ArticleDTO(
-            title=unique_article_title(),
-            content=random_article_content("Designing Reliable Distributed Systems"),
-            topics=random_article_topics(),
-            category=random.choice(category_slugs),
-        ),
-    ]
-    for article in articles:
-        created_article = create_article(article, root_user)
-        update_article_status(created_article, UpdateArticleStatusDTO(status=ArticleStatus.PUBLISHED), root_user, req)
-        created_articles.append(created_article)
-    user_token2 = get_dummy_user_token(sub="p2", email="test2@example.com", name=unique_user_name())
-    user2 = upsert_user_by_user_token(user_token2, req=req)
-    created_users.append(user2)
-    update_user(user2, UpdateUserDTO(
-        name=user2.name,
-        avatar_action="delete",
-    ), root_user, req)
-    articles = [
-        ArticleDTO(
-            title=unique_article_title(),
-            content=random_article_content("Scaling Systems: From a Single Service to a Platform"),
-            topics=random_article_topics(),
-            category=random.choice(category_slugs),
-        ),
-        ArticleDTO(
-            title=unique_article_title(),
-            content=random_article_content("Distributed systems fixture article"),
-            topics=random_article_topics(),
-            category=random.choice(category_slugs),
-        ),
-        ArticleDTO(
-            title=unique_article_title(),
-            content=random_article_content("Platform architecture fixture article"),
-            topics=random_article_topics(),
-            category=random.choice(category_slugs),
-        ),
-    ]
-    for article in articles:
-        created_article = create_article(article, user2)
-        update_article_status(created_article, UpdateArticleStatusDTO(status=ArticleStatus.PUBLISHED), root_user, req)
-        created_articles.append(created_article)
+    # Keep the local login and p2–p4 identities while varying the optional profile fields.
+    profiles = ["minimal", "links", "wallet", "full", "minimal", "links", "wallet"]
+    rng.shuffle(profiles)
+    for number, profile in enumerate(["full", *profiles], start=1):
+        name = "John Doe" if number == 1 else unique_user_name()
+        user = root_user if number == 1 else upsert_user_by_user_token(
+            get_dummy_user_token(sub=f"p{number}", email=f"test{number}@example.com", name=name), req=req)
+        fields = {}
+        if profile != "minimal":
+            fields.update(username="j-doe" if number == 1 else f"creator-{number}",
+                          headline=rng.choice(["Software Engineer", "Platform Architect", "Database Engineer"]),
+                          about=f"I write about {rng.choice(fixture_categories)[1]} and service operations.",
+                          website=f"https://example.com/creator/{number}",
+                          avatar_action="replace", avatar_filename=rng.choice(generated_image_filenames))
+        if profile == "full":
+            fields.update(address=rng.choice(["Seattle, WA", "Berlin, Germany", "Kyiv, Ukraine"]),
+                          github_username=f"example-creator-{number}")
+        if profile in ("full", "links"):
+            fields["support_links"] = [
+                {"id": "tips", "name": "Tips", "text": "Support my work", "url": f"https://example.com/tips/{number}"},
+                {"id": "member", "name": "Membership", "url": f"https://example.com/member/{number}",
+                 "show_on_user_page": False, "default_all_articles": False,
+                 "default_categories": rng.sample(category_slugs, 3)},
+            ]
+        if profile in ("full", "wallet"):
+            fields["crypto_wallets"] = [
+                {"id": "demo", "currency": rng.choice(["BTC", "ETH"]), "network": "Local example",
+                 "address": f"invalid-demo-wallet-{number}", "instructions": "Demo only. Do not send funds."},
+                {"id": "extra", "currency": "USDC", "address": f"invalid-demo-extra-{number}",
+                 "default_all_articles": False, "default_categories": rng.sample(category_slugs, 2),
+                 "show_on_user_page": False},
+            ]
+        if number != 1:
+            fields.update(notify_direct_messages=profile != "minimal", notify_topic_articles=profile != "wallet",
+                          notify_article_comments=profile != "links", notify_article_shares=profile == "full",
+                          notify_article_impressions=profile != "minimal", notify_user_impressions=profile != "wallet",
+                          notify_article_bookmarks=profile != "links", notify_article_status=profile != "minimal")
+        update_user(user, UpdateUserDTO(name=name, **fields), root_user, req)
+        created_users.append(get_user(user.id))
 
-    # Add enough published articles to exercise sitemap generation with a larger dataset.
-    for article_index in range(len(created_articles), 75):
-        topics = random_article_topics()
-        category = random.choice(category_slugs)
-        if article_index < 9:
-            # Give both example detail pages published articles above the indexing cutoff.
-            topics = ["event-driven", *[topic for topic in topics if topic != "event-driven"][:2]]
-            category = "distributed-systems"
-        generated_article = create_article(ArticleDTO(
-            title=unique_article_title(),
-            content=random_article_content("Generated fixture article"),
-            topics=topics,
-            category=category,
-        ), root_user)
-        update_article_status(
-            generated_article,
-            UpdateArticleStatusDTO(status=ArticleStatus.PUBLISHED),
-            root_user,
-            req,
-        )
-        created_articles.append(generated_article)
+    root_user = created_users[0]
+    record_presence(root_user)
+    subscriptions = [["observability"], [], ["event-driven"], ["databases", "reliability"]]
+    subscriptions += [rng.sample(fixture_topic_names, count) for count in (1, 2, 3, 0)]
+    for user, topics in zip(created_users, subscriptions):
+        if topics:
+            create_topic_subscription(TopicSubscriptionDTO(topics=topics), user, req=req)
 
-    for topic_slug, image_filename in [
-        ("distributed-systems", "f1f76e3c-1e14-46a5-ac93-4318e28c462c_960x540.webp"),
-        ("event-driven", "bf170c2e-8569-464e-bd60-52007808d166_540x960.webp"),
-    ]:
-        topic = find_topic(topic_slug)
-        update_topic(topic, UpdateTopicDTO(
-            image_action="replace",
-            image_filename=image_filename,
-        ), root_user, req)
-        topic.image_filename = image_filename
+    # Leave another page after the two distinct 40-card homepage feeds.
+    published_target = len(fixture_topic_names) + 3 if minimal else 96
+    # Cover both the indexing threshold and pagination for the featured guides.
+    featured_count = 3 if minimal else 10
+    categories = ["distributed-systems"] * featured_count + variations(category_slugs, published_target - featured_count)
+    primary_topics = ["event-driven"] * featured_count + variations(fixture_topic_names, published_target - featured_count)
+    rng.shuffle(categories)
+    rng.shuffle(primary_topics)
+    authors = []
+    while len(authors) < published_target:
+        authors.extend(rng.sample(created_users, len(created_users)))
+    media = variations([None, None, *generated_image_filenames], published_target)
+    clips = variations([*videos, *([None] * 10)], published_target)
+    metadata = variations(["plain", "source", "dated", "generated", "both"], published_target)
+    selection = ["inherit", "hidden", "selected"]
+    rng.shuffle(selection)
+    for index in range(published_target + 6):
+        published = index < published_target
+        owner = authors[index] if published else rng.choice(created_users)
+        topic = primary_topics[index] if published else rng.choice(fixture_topic_names)
+        topics = [topic, *rng.sample([t for t in fixture_topic_names if t != topic], rng.randrange(3))]
+        title = unique_article_title()
+        variant = metadata[index % published_target]
+        source = generation = None
+        if variant in ("source", "dated", "both"):
+            source = {"url": f"https://example.com/notes/{index}"}
+            if variant != "source":
+                source["published_at"] = rng.randint(1704067200000, 1735689600000)
+        if variant in ("generated", "both"):
+            generation = {"model": "local-example"}
+            if variant == "both":
+                generation.update(version="1.0", reasoning_effort=rng.choice(["low", "medium", "high"]))
+        mode = selection[(index // len(created_users)) % len(selection)]
+        providers = wallets = None
+        if mode == "hidden":
+            providers, wallets = [], []
+        elif mode == "selected":
+            providers = [owner.support_links[-1].id] if owner.support_links else []
+            wallets = [owner.crypto_wallets[-1]["id"]] if owner.crypto_wallets else []
+        article = create_article(ArticleDTO(
+            title=title, topics=topics, category=categories[index] if published else rng.choice(category_slugs),
+            content=article_content(title, media[index % published_target], clips[index % published_target], index % 2),
+            source=source, generation=generation, support_providers=providers, support_wallets=wallets,
+        ), owner)
+        if published:
+            update_article_status(article, UpdateArticleStatusDTO(status=ArticleStatus.PUBLISHED), root_user, req)
+            created_articles.append(get_article(article.id))
+        elif index >= published_target + 3:
+            update_article_status(article, UpdateArticleStatusDTO(
+                status=ArticleStatus.REJECTED, comment=rng.choice([
+                    "Please include a worked example.", "Please cite the original measurement.",
+                    "Explain the recovery steps before resubmitting.",
+                ])), root_user, req, manual=True)
 
-    # Publication creates topic records; enrich them through the same admin service as the editor.
-    for slug in fixture_topic_names:
+    full_topics = rng.sample(fixture_topic_names, len(fixture_topic_names) // 2)
+    covers = variations([None, None, *generated_image_filenames], len(fixture_topic_names))
+    for (slug, description), cover in zip(FIXTURE_TOPIC_DESCRIPTIONS.items(), covers):
         topic = find_topic(slug)
         if not topic:
-            continue
-        label = {'api-design': 'API Design', 'devops': 'DevOps'}.get(slug, slug.replace('-', ' ').title())
-        copy = {"description": FIXTURE_TOPIC_DESCRIPTIONS[slug],
-                "meta_description": f"Explore {label} articles. {FIXTURE_TOPIC_DESCRIPTIONS[slug]}."}
+            raise RuntimeError(f"Missing published fixture topic {slug}")
+        label = {"api-design": "API Design", "devops": "DevOps"}.get(slug, slug.replace("-", " ").title())
         if slug == "event-driven":
-            copy.update(FIXTURE_EVENT_DRIVEN_GUIDE)
-        changes = {key: value for key, value in copy.items() if not getattr(topic, key, '')}
+            cover = generated_image_filenames[2]
+        elif slug == "distributed-systems":
+            cover = generated_image_filenames[3]
+        fields = catalog_fields(slug, label, description, FIXTURE_EVENT_DRIVEN_GUIDE if slug == "event-driven" else None,
+                                slug in full_topics, cover)
+        missing = {key: value for key, value in fields.items() if not getattr(topic, key, None)}
         if topic.name == slug:
-            changes['name'] = label
-        if changes:
-            update_topic(topic, UpdateTopicDTO(**changes, image_action="keep"), root_user, req)
+            missing["name"] = label
+        if missing:
+            action = "replace" if "image_filename" in missing else "keep"
+            update_topic(topic, UpdateTopicDTO(**missing, image_action=action), root_user, req)
 
-    comment_texts = [
+    _seed_activity(created_users, created_articles, rng, req)
+    for notification in get_site_notifications(root_user, limit=6)["notifications"][1::2]:
+        mark_site_notification_read(root_user, notification["id"])
+
+    # Standalone status examples have no queue entry or real account to erase.
+    for state in ("pending", "complete"):
+        code = token_urlsafe(32)
+        receipt = {"state": state, "created_at": utc_now()}
+        if state == "pending":
+            receipt.update(phase="finish", user_id=f"fixture-{uuid4()}", version=uuid4().hex)
+        else:
+            receipt["completed_at"] = utc_now()
+        writes = []
+        add_dynamodb_put_transact(writes, (DELETION_PREFIX + code, "META"), receipt, new_pk_only=True)
+        dynamodb_transact_write(writes)
+        print(state, get_url(None, "account-deletion-status", code=code, absolute=True))
+
+    for duration in BAN_DURATIONS_MS:
+        identity = f"local-ban-{duration}"
+        token = get_dummy_user_token(sub=identity, email=f"{identity}@example.com", name=f"Ban example {duration}")
+        user = upsert_user_by_user_token(token, req=req)
+        update_user_status(user, UpdateUserStatusDTO(
+            status=UserStatus.BANNED, comment="Local moderation example", ban_duration=duration,
+        ), root_user, req)
+
+
+def _seed_activity(users, articles, rng, req):
+    comments = [
         "This helped clarify the trade-offs. Thanks for writing it.",
-        "Good walkthrough. I would like to see more examples around scaling this design.",
+        "How would you scale this design across regions?",
         "The section about operational limits is especially useful.",
-        "Nice article. The diagrams and constraints make the approach easier to follow.",
+        "What would you measure before rolling this out?",
     ]
-    for article_index, article in enumerate(created_articles):
-        commenters = [user for user in created_users if user.id != article.owner_id]
-        for comment_index, user in enumerate(commenters[:2]):
-            text = comment_texts[(article_index + comment_index) % len(comment_texts)]
-            create_article_comment(article, ArticleCommentDTO(text=text), user, req)
+    root, *peers = users
+    rng.shuffle(peers)
+    record_presence(peers[0])
+    rng.shuffle(articles)
+    owners = {user.id: user for user in users}
+    for index, article in enumerate(articles):
+        owner = owners[article.owner_id]
+        readers = [user for user in users if user.id != owner.id]
+        rng.shuffle(readers)
+        count = index % 5
+        for position, text in enumerate(rng.sample(comments, count)):
+            comment = create_article_comment(article, ArticleCommentDTO(text=text), readers[position], req)
+            if count >= 3 and position == 0:
+                create_article_comment(article, ArticleCommentDTO(
+                    text="Thanks for reading. I would start with a small traffic sample.", reply_to_id=comment.id,
+                ), owner, req)
+        for position, voter in enumerate(readers[:index % 4]):
+            action = ArticleImpressionAction.LIKE if (index + position) % 3 else ArticleImpressionAction.DISLIKE
+            update_article_impression(article, UpdateArticleImpressionDTO(action=action), voter, req)
+        if index % 3 == 1:
+            set_bookmark(root if owner.id != root.id else readers[0], article.id, True, req)
+        if owner.support_links and article.support_providers != []:
+            link_id = article.support_providers[0] if article.support_providers else owner.support_links[0].id
+            record_creator_link_click(owner, link_id, article)
+    record_creator_link_click(root, root.support_links[0].id)
 
-    # Seed article feedback through the same impression flow used by the API.
-    # Each article gets a random, unique subset of the available users as voters.
-    for article in created_articles:
-        voters = random.sample(created_users, k=random.randint(0, len(created_users)))
-        for user in voters:
-            update_article_impression(article, UpdateArticleImpressionDTO(
-                action=random.choice([
-                    ArticleImpressionAction.LIKE,
-                    ArticleImpressionAction.DISLIKE,
-                ])), user, req)
+    # Exercise local history and counters without contacting any publishing provider.
+    channels = sorted(SHARE_CHANNELS)
+    for channel, article in zip(channels, rng.sample(articles, len(channels))):
+        publish = channel in PUBLISH_CHANNELS
+        actor = owners[article.owner_id] if publish else rng.choice([None, *users])
+        record_article_share(article, actor, channel, str(uuid4()), req,
+                             published_at=utc_now() if publish else None,
+                             post_url=f"https://example.com/demo/{channel}" if publish else None)
 
-    for user in created_users:
-        for user2 in created_users:
-            if user.id != user2.id:
-                update_user_impression(user, UpdateUserImpressionDTO(
-                    action=UserImpressionAction.FOLLOW if random.random() < .5 else UserImpressionAction.BLOCK), user2,
-                                       req)
-    unpublished_articles = [
-        ArticleDTO(
-            title=unique_article_title(),
-            content=random_article_content("Unpublished fixture article"),
-            topics=random_article_topics(),
-            category=random.choice(category_slugs),
-        ),
-        ArticleDTO(
-            title=unique_article_title(),
-            content=random_article_content("Unpublished fixture article"),
-            topics=random_article_topics(),
-            category=random.choice(category_slugs),
-        ),
-        ArticleDTO(
-            title=unique_article_title(),
-            content=random_article_content("Unpublished fixture article"),
-            topics=random_article_topics(),
-            category=random.choice(category_slugs),
-        ),
-    ]
-    for article in unpublished_articles:
-        create_article(article, user2)
-    rejected_articles = [
-        ArticleDTO(
-            title=unique_article_title(),
-            content=random_article_content("Rejected fixture article"),
-            topics=random_article_topics(),
-            category=random.choice(category_slugs),
-        ),
-        ArticleDTO(
-            title=unique_article_title(),
-            content=random_article_content("Rejected fixture article"),
-            topics=random_article_topics(),
-            category=random.choice(category_slugs),
-        ),
-        ArticleDTO(
-            title=unique_article_title(),
-            content=random_article_content("Rejected fixture article"),
-            topics=random_article_topics(),
-            category=random.choice(category_slugs),
-        ),
-    ]
-    for article in rejected_articles:
-        created_article = create_article(article, user3)
-        update_article_status(created_article,
-                              UpdateArticleStatusDTO(status=ArticleStatus.REJECTED, comment="Some rejection reason"),
-                              root_user, req)
+    reporter = next(user for user in peers[1:] if user.id != articles[0].owner_id)
+    for target in (None, peers[0], articles[0]):
+        create_contact_message(ContactMessageDTO(
+            name=reporter.name, email=reporter.email, message="Local example for the moderation queue.",
+        ), reporter if target else None, req=req, report_target=target)
+
+    for index, peer in enumerate(peers[:3]):
+        send_direct_message(root, peer.id, DirectMessageDTO(text=rng.choice(comments), message_id=str(uuid4())))
+        last = send_direct_message(peer, root.id, DirectMessageDTO(
+            text="Thanks for the feedback!\nI will add a worked example.", message_id=str(uuid4())))
+        if index == 0:
+            mark_direct_messages_read(root, peer.id, last["sk"])
+    for actor in users:
+        blocked = rng.choice([user for user in peers[3:] if user.id != actor.id])
+        targets = [user for user in users if user.id not in (actor.id, blocked.id)]
+        rng.shuffle(targets)
+        for target in targets[:rng.randint(1, 3)]:
+            update_user_impression(target, UpdateUserImpressionDTO(action=UserImpressionAction.FOLLOW), actor, req)
+        update_user_impression(blocked, UpdateUserImpressionDTO(action=UserImpressionAction.BLOCK), actor, req)
 
 
 if __name__ == "__main__":
-    create_dummy_fixtures()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Generate local catalog and community fixtures.")
+    parser.add_argument("--minimal", action="store_true", help="Skip extra pagination volume")
+    parser.add_argument("--seed", type=int, help="Reproduce fixture choices on a fresh table")
+    args = parser.parse_args()
+    create_dummy_fixtures(minimal=args.minimal, seed=args.seed)

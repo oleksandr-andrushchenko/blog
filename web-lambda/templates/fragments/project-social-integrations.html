@@ -19,9 +19,9 @@
                         <h3 class="h6 mb-2"><i class="bi bi-{{ icon }} me-1" aria-hidden="true"></i>Project {{ label }}</h3>
                         <p class="small mb-2" role="status" data-project-status>Checking connection…</p>
                         <div class="d-flex flex-wrap gap-2">
-                            <button type="button" class="btn btn-outline-dark btn-sm" data-project-connect disabled>Connect</button>
-                            <button type="button" class="btn btn-outline-dark btn-sm" data-project-disconnect disabled>Disconnect</button>
-                            <a class="btn btn-outline-dark btn-sm d-none" data-project-open target="_blank"
+                            <button type="button" class="btn btn-light btn-sm" data-project-connect disabled>Connect</button>
+                            <button type="button" class="btn btn-light btn-sm" data-project-disconnect disabled>Disconnect</button>
+                            <a class="btn btn-light btn-sm d-none" data-project-open target="_blank"
                                rel="nofollow noopener noreferrer">Open in Telegram</a>
                         </div>
                         {% if provider == 'pinterest' %}
@@ -69,7 +69,7 @@
       function controls() {
         connect.disabled = busy || !connection?.configured
         connect.classList.toggle("btn-dark", Boolean(connection?.connected))
-        connect.classList.toggle("btn-outline-dark", !connection?.connected)
+        connect.classList.toggle("btn-light", !connection?.connected)
         connect.textContent = connection?.connected || connection?.reconnect_required ? "Reconnect" : "Connect"
         disconnect.disabled = busy || !(connection?.connected || connection?.pending || connection?.reconnect_required)
         if (board) board.disabled = busy || !connection?.connected || !boardsLoaded

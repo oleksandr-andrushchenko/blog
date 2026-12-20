@@ -1,8 +1,8 @@
+{% from "fragments/empty-state.html" import empty_state %}
 <section id="my-articles">
-    <h2 class="h5 mb-0">
+    <h2 class="h5 mb-3">
         {{ articles_title }}
     </h2>
-    <p class="text-secondary mb-3 small">Explore this author's articles about architecture, databases, distributed systems, and production practices</p>
 
     {% if cur_user and check_auth(cur_user, Permission.READ_NON_PUBLISHED_ARTICLE, user) %}
         <div class="filter-toolbar d-flex flex-wrap align-items-center gap-2 gap-md-3 mb-3">
@@ -47,10 +47,10 @@
     {% endif %}
 
     {% if articles %}
-        <div id="articles" class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3"
+        <div id="articles" data-article-grid class="{{ {"def": 1, "sm": 2, "lg": 4} | row_classes }} g-1"
              data-masonry-options='{"percentPosition": true }'>
-            {% with article_img_sizes={"1400px": "196px", "1200px": "166px", "992px": "96px", "768px": "156px", "default": "100vw"}, eager_article_images=1 %}
-                {% include "fragments/articles.html" %}
+            {% with first_row=true, eager_article_images=1 %}
+                {% include "fragments/catalog-articles.html" %}
             {% endwith %}
         </div>
 
@@ -62,6 +62,8 @@
         {% endwith %}
 
     {% else %}
-        <div>N/A</div>
+        {{ empty_state("No articles found", "There are no articles to show in this view.",
+                       "View published articles", user_url(user) ~ "#my-articles" if article_query.status != ArticleStatus.PUBLISHED else none,
+                       heading_level=3) }}
     {% endif %}
 </section>

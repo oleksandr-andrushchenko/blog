@@ -1,10 +1,10 @@
-{% macro directory_filter_fields(kind, grid_id, placeholder, prefix) %}
-    <button type="button" class="btn btn-light btn-sm collapsed"
+{% macro directory_filter_fields(kind, grid_id, placeholder, prefix, reset_url) %}
+    <button type="button" class="btn btn-light btn-sm{% if not prefix %} collapsed{% endif %}"
             data-bs-toggle="collapse" data-bs-target="#{{ kind }}-filter-fields"
-            aria-expanded="false" aria-controls="{{ kind }}-filter-fields">
-        <i class="bi bi-filter" aria-hidden="true"></i> Filters
+            aria-expanded="{{ 'true' if prefix else 'false' }}" aria-controls="{{ kind }}-filter-fields">
+        <i class="bi bi-filter" aria-hidden="true"></i> Filters<span id="{{ kind }}-filter-count">{% if prefix %} (1){% endif %}</span>
     </button>
-    <div id="{{ kind }}-filter-fields" class="filter-fields collapse">
+    <div id="{{ kind }}-filter-fields" class="filter-fields collapse{% if prefix %} show{% endif %}">
         <div class="filter-controls d-flex flex-wrap align-items-center gap-2">
             <label for="{{ kind }}-prefix" class="small text-secondary bi bi-search"> Filter by prefix:</label>
             <div class="position-relative d-inline-block">
@@ -21,6 +21,9 @@
                 </div>
             </div>
             <span id="{{ kind }}-search-status" class="small text-danger visually-hidden" role="status"></span>
+            <a id="{{ kind }}-filter-reset" href="{{ reset_url }}" class="btn btn-light btn-sm"{% if not prefix %} hidden{% endif %}>
+                <i class="bi bi-x-lg" aria-hidden="true"></i> Reset
+            </a>
             <noscript><button type="submit" class="btn btn-light btn-sm">Search</button></noscript>
         </div>
     </div>

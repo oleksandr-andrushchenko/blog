@@ -1,75 +1,76 @@
+{% from "fragments/catalog-guide.html" import accordion_item %}
+
 {% macro guide_card(icon, title) %}
     <div class="col">
-        <div class="h-100 rounded text-bg-light p-3">
-            <h3 class="h6 mb-2">
-                <i class="bi bi-{{ icon }} text-secondary me-1" aria-hidden="true"></i>{{ title }}
+        <div class="h-100 bg-body-tertiary border rounded-3 p-3">
+            <h3 class="h6 d-flex align-items-center gap-2 mb-2">
+                <i class="bi bi-{{ icon }} fs-5 flex-shrink-0" aria-hidden="true"></i>
+                {{ title }}
             </h3>
-            <p class="mb-0">{{ caller() }}</p>
+            <p class="small text-body-secondary mb-0">{{ caller() }}</p>
         </div>
     </div>
 {% endmacro %}
 
 <section class="mb-4" aria-labelledby="homepage-how-it-works">
-    <h2 id="homepage-how-it-works" class="h5 mb-0">How to use SysDesPro</h2>
-    <p class="small text-secondary mb-3">Find and apply system design ideas to a project or interview</p>
-    <div class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3">
-        {% call guide_card('search', 'Start with a design problem') %}
-            Browse <a href="{{ url('categories') }}">engineering categories</a> for a broad area or search
-            <a href="{{ url('topics') }}">topics</a> for a technique such as rate limiting or database replication.
+    <h2 id="homepage-how-it-works" class="h5">How it works</h2>
+    <div class="{{ {"def": 1, "sm": 2, "lg": 4} | row_classes }} g-2">
+        {% call guide_card('search', 'Find a problem') %}
+            Browse <a class="link-secondary" href="{{ url('categories') }}">categories</a> or pick a
+            <a class="link-secondary" href="{{ url('topics') }}">topic</a> such as caching or API design.
         {% endcall %}
-        {% call guide_card('diagram-3', 'Compare your options') %}
-            Read articles that address the same problem. Compare their assumptions about traffic, consistency,
-            and failure recovery against your requirements.
+        {% call guide_card('sliders', 'Set your constraints') %}
+            Estimate how much traffic to expect and how long a request can take.
         {% endcall %}
-        {% call guide_card('bookmark', 'Save what you can reuse') %}
-            Bookmark useful articles and subscribe to topics to keep up with new coverage.
+        {% call guide_card('diagram-3', 'Compare designs') %}
+            Check how each approach handles a traffic spike or a failed dependency.
+        {% endcall %}
+        {% call guide_card('bookmark', 'Save and follow') %}
+            Bookmark useful articles and subscribe to topics for new examples.
         {% endcall %}
     </div>
 </section>
 
 <section class="mb-4" aria-labelledby="homepage-learning">
-    <h2 id="homepage-learning" class="h5 mb-0">What you can learn</h2>
-    <p class="small text-secondary mb-3">Explore the decisions behind scalable and reliable software</p>
-    <div class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3">
+    <h2 id="homepage-learning" class="h5">What you can learn</h2>
+    <div class="{{ {"def": 1, "md": 3} | row_classes }} g-2">
         {% call guide_card('database', 'Data and scale') %}
-            Understand when indexes, caches, and replicas help, and what they cost in writes, memory, or consistency.
+            Compare the read and write costs of indexes, caches, and replicas.
         {% endcall %}
         {% call guide_card('activity', 'Reliability in production') %}
-            Explore how timeouts, bounded retries, and monitoring help teams contain failures and diagnose slow requests.
+            Learn when retries help a service recover and when they add to the load.
         {% endcall %}
         {% call guide_card('chat-dots', 'Architecture trade-offs') %}
-            Compare designs for synchronous APIs and asynchronous messaging. Use article discussions to ask about
-            constraints or share what worked on your team.
+            Decide when to wait for an API response and when to queue work for later.
         {% endcall %}
     </div>
 </section>
 
 <section class="mb-4" aria-labelledby="homepage-faq">
-    <h2 id="homepage-faq" class="h5 mb-0">Frequently asked questions</h2>
-    <p class="small text-secondary mb-3">Answers about reading, following topics, and contributing articles</p>
-    <div class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3">
-        {% call guide_card('person-check', 'Do I need an account to read articles?') %}
+    <h2 id="homepage-faq" class="h5">Frequently asked questions</h2>
+    <div class="accordion" id="home-faq">
+        {% call accordion_item('home-faq', 'person-check', 'Do I need an account to read articles?', icon='person-check') %}
             Published articles are open to everyone. Sign in to bookmark articles, leave comments, subscribe to topics,
             or write your own article.
         {% endcall %}
-        {% call guide_card('tags', 'How are categories and topics different?') %}
+        {% call accordion_item('home-faq', 'tags', 'How are categories and topics different?', icon='tags') %}
             A category groups articles by a broad engineering area. Topics describe specific ideas, tools, or patterns
             and can connect articles across categories.
         {% endcall %}
-        {% call guide_card('bell', 'How do I follow a topic?') %}
-            Sign in, open a topic from the <a href="{{ url('topics') }}">topic directory</a>, and select Subscribe
+        {% call accordion_item('home-faq', 'bell', 'How do I follow a topic?', icon='bell') %}
+            Sign in, open a topic from the <a class="link-secondary" href="{{ url('topics') }}">topic directory</a>, and select Subscribe
             to get updates about new articles on that subject.
         {% endcall %}
-        {% call guide_card('clipboard-check', 'Can I use SysDesPro to prepare for interviews?') %}
+        {% call accordion_item('home-faq', 'clipboard-check', 'Can I use SysDesPro to prepare for interviews?', icon='clipboard-check') %}
             Yes. Pick a system, write down its requirements, and sketch a design before reading an article.
             Then compare how each design handles load, data growth, and partial failures.
         {% endcall %}
-        {% call guide_card('book', 'Where should I start with system design?') %}
+        {% call accordion_item('home-faq', 'book', 'Where should I start with system design?', icon='book') %}
             Start with a service you know. Trace one request through the API, application, and database,
             then decide what you would measure before adding a cache or splitting the service.
         {% endcall %}
-        {% call guide_card('pencil', 'Can I contribute an article?') %}
-            Yes. <a href="{{ url('new-article') if cur_user else url('login', redirect_url=url('new-article')) }}"{% if not cur_user %} rel="nofollow"{% endif %}>Start an article</a>
+        {% call accordion_item('home-faq', 'pencil', 'Can I contribute an article?', icon='pencil') %}
+            Yes. <a class="link-secondary" href="{{ url('new-article') if cur_user else url('login', redirect_url=url('new-article')) }}"{% if not cur_user %} rel="nofollow"{% endif %}>Start an article</a>
             about an engineering problem, the options you considered, and the reasoning behind your design.
         {% endcall %}
     </div>

@@ -796,6 +796,7 @@ Resources:
               - suffix: .jpg
               - suffix: .jpeg
               - suffix: .avif
+              - suffix: .webp
       Targets:
         - Id: ImageVariantsFunction
           Arn: !GetAtt ImageVariantsFunction.Arn
@@ -1411,6 +1412,7 @@ Resources:
         DefaultTTL: 31536000 # 1 year
         ParametersInCacheKeyAndForwardedToOrigin:
           EnableAcceptEncodingGzip: true
+          EnableAcceptEncodingBrotli: true
           QueryStringsConfig:
             QueryStringBehavior: whitelist
             QueryStrings:
@@ -1454,6 +1456,7 @@ Resources:
     Type: AWS::CloudFront::Distribution
     Properties:
       DistributionConfig:
+        HttpVersion: http2and3
         Aliases: [ !Sub "static.${DomainName}" ]
         Enabled: true
         Origins:
@@ -1463,6 +1466,7 @@ Resources:
               OriginAccessIdentity: !Sub "origin-access-identity/cloudfront/${CloudFrontOAI}"
         DefaultCacheBehavior:
           TargetOriginId: s3Origin
+          Compress: true
           ViewerProtocolPolicy: redirect-to-https
           AllowedMethods: [ GET, HEAD ]
           CachedMethods: [ GET, HEAD ]
@@ -1487,6 +1491,7 @@ Resources:
     DependsOn: WebGatewayMapping
     Properties:
       DistributionConfig:
+        HttpVersion: http2and3
         Aliases: [ !Ref DomainName ]
         Enabled: true
         Origins:

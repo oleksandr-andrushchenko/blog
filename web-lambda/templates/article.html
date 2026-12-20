@@ -107,26 +107,26 @@
 {% endblock %}
 
 {% block breadcrumbs %}
-    {% with breadcrumbs = {"Home": url("index"), "Articles": articles_url(), (article.title): None} %}
-        {% include "fragments/breadcrumbs.html" %}
-    {% endwith %}
+    <div class="article-page-breadcrumbs">
+        {% with breadcrumbs=[("Home", url("index")), ("Articles", articles_url()), (article.title, none)] %}
+            {% include "fragments/breadcrumbs.html" %}
+        {% endwith %}
+    </div>
 {% endblock %}
 
 {% block content %}
-    <div class="row">
-        <div class="{{ {"def": 12, "lg": 8} | col_classes }} overflow-auto article-content">
-            <article class="mb-4" data-article-id="{{ article.id }}">
-                <header class="mb-3">
-                    {% with extended=True, badges_class="mb-2" %}
-                        {% include "fragments/article-badges.html" %}
-                    {% endwith %}
-
-                    <h1 class="mb-3">{{ article.title }}</h1>
-
-                    {% with star_size=4, rating_extended=True, rating_class='mb-3' %}
+    <div class="row g-4 mb-4">
+        <div class="{{ {"def": 12, "lg": 8} | col_classes }}">
+            <article data-article-id="{{ article.id }}">
+                {% with extended=true, badges_class="mb-2 article-page-badges" %}
+                    {% include "fragments/article-badges.html" %}
+                {% endwith %}
+                <header class="bg-light p-3 rounded-3 mb-3">
+                    <h1 class="text-break">{{ article.title }}</h1>
+                    {% with star_size=3, rating_extended=false, rating_class="mb-2" %}
                         {% include "fragments/article-rating.html" %}
                     {% endwith %}
-                    {% with extended=True, meta_class="mb-2" %}
+                    {% with extended=true %}
                         {% include "fragments/article-meta.html" %}
                     {% endwith %}
                 </header>
@@ -135,55 +135,31 @@
                     {% include "fragments/article-control.html" %}
                 {% endif %}
 
-                {{ render_article_content(article.content) | safe }}
-            </article>
-
-            <section class="article-comments mb-4" aria-labelledby="article-comments-heading">
-                <h2 id="article-comments-heading" class="h5 mb-0">Comments{% if article.comments_count %} &mdash; {{ '{:,}'.format(article.comments_count) }}{% endif %}</h2>
-                <p class="small text-secondary mb-3">Ask a question, share your experience, or discuss the article</p>
-
-                <div class="d-flex flex-column gap-4">
-                    {% if not banned_session %}
-                        {% include "fragments/article-comment-form.html" %}
-                    {% endif %}
-
-                    {% if focused_comment %}
-                        <div data-focused-comment="{{ focused_comment.id | replace('#', '-') }}">
-                            {% with article_comment=focused_comment %}
-                                {% include "fragments/article-comment.html" %}
-                            {% endwith %}
-                        </div>
-                    {% elif unavailable_comment %}
-                        <p id="comment-{{ unavailable_comment }}" class="small text-secondary">This comment is unavailable.</p>
-                    {% endif %}
-                    {% if comments %}
-                        <div id="article-comments" class="{{ {"def": 1} | row_classes }} g-2 mb-2">
-                            {% with article_comments=comments %}
-                                {% include "fragments/article-comments.html" %}
-                            {% endwith %}
-                        </div>
-
-                        {% with limit=comments_query.limit,
-                            offset=comments[-1].offset,
-                            url=url("article-comments-fragment", article_id=article.id, absolute=True, **comments_query.get_dict()),
-                            container="#article-comments" %}
-                            {% include "fragments/load-more-button.html" %}
-                        {% endwith %}
-                    {% endif %}
+                <div class="article-content overflow-auto">
+                    {{ render_article_content(article.content) | safe }}
                 </div>
-            </section>
+            </article>
         </div>
 
         <div class="{{ {"def": 12, "lg": 4} | col_classes }}">
-            <aside class="sticky-lg-top" style="top:1rem">
+            <aside class="sticky-lg-top d-flex flex-column gap-4" style="top:1rem; bottom:1rem">
                 {% if not banned_session %}
                     {% include "fragments/article-sharing.html" %}
                 {% endif %}
 
-                <section class="mb-4">
-                    <h2 class="h5 mb-0">Author</h2>
-                    <p class="small text-secondary mb-3">Visit the author's profile for their background and other work</p>
-                    {% with user=author, h_tag_size=3 %}
+                {% if category %}
+                    <section id="article-category" aria-labelledby="article-category-heading">
+                        <h2 class="h5" id="article-category-heading">Category</h2>
+                        {% with category_heading_tag="h3" %}
+                            {% include "fragments/category.html" %}
+                        {% endwith %}
+                    </section>
+                {% endif %}
+
+                <section>
+                    <h2 class="h5">Author</h2>
+                    {% with user=author, h_tag_size=3,
+                            user_avatar_img_sizes={"1400px": "51px", "992px": "43px", "768px": "123px", "576px": "87px", "default": "calc(20vw - 21px)"} %}
                         {% include "fragments/user.html" %}
                     {% endwith %}
                     {% with integration_links=creator_integration_links(author, "articles_pages") %}
@@ -200,31 +176,80 @@
         </div>
     </div>
 
-    {% if author_articles %}
-        <section class="mb-4" id="author-article-section">
-            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-0">
-                <h2 class="h5 mb-0">More articles from this author</h2>
-                <a href="{{ user_url(author) }}#my-articles" class="btn btn-light btn-sm">
-                    <i class="bi bi-grid" aria-hidden="true"></i> View all
-                </a>
-            </div>
-            <p class="small text-secondary mb-3">Visit {{ author.name }}’s profile for the full article archive</p>
-            <div id="author-articles" class="{{ {"def": 1, "sm": 2, "lg": 3, "xl": 4} | row_classes }} g-2"
-                 data-masonry-options='{"percentPosition": true}'>
-                {% with articles=author_articles %}{% include "fragments/articles.html" %}{% endwith %}
+    {% if article_topics %}
+        <section id="article-topics" class="mb-4" aria-labelledby="article-topics-heading">
+            <h2 class="h5 mb-3" id="article-topics-heading">Topics</h2>
+            <div class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3 align-items-start">
+                {% with topics=article_topics, topic_heading_level=3 %}
+                    {% include "fragments/topics.html" %}
+                {% endwith %}
             </div>
         </section>
     {% endif %}
 
+    <section id="comments" class="article-comments mb-4" aria-labelledby="article-comments-heading">
+        <h2 id="article-comments-heading" class="h5 mb-3">Comments{% if article.comments_count %} &mdash; {{ '{:,}'.format(article.comments_count) }}{% endif %}</h2>
+
+        <div class="d-flex flex-column gap-2">
+            {% if not banned_session %}
+                {% include "fragments/article-comment-form.html" %}
+            {% endif %}
+
+            {% if focused_comment %}
+                <div data-focused-comment="{{ focused_comment.id | replace('#', '-') }}">
+                    {% with article_comment=focused_comment %}
+                        {% include "fragments/article-comment.html" %}
+                    {% endwith %}
+                </div>
+            {% elif unavailable_comment %}
+                <p id="comment-{{ unavailable_comment }}" class="small text-secondary">This comment is unavailable.</p>
+            {% endif %}
+            {% if comments %}
+                <div id="article-comments" class="{{ {"def": 1} | row_classes }} g-2 mb-2">
+                    {% with article_comments=comments %}
+                        {% include "fragments/article-comments.html" %}
+                    {% endwith %}
+                </div>
+
+                {% with limit=comments_query.limit,
+                    offset=comments[-1].offset,
+                    url=url("article-comments-fragment", article_id=article.id, absolute=True, **comments_query.get_dict()),
+                    container="#article-comments" %}
+                    {% include "fragments/load-more-button.html" %}
+                {% endwith %}
+            {% endif %}
+        </div>
+    </section>
+
+    {% if author_articles %}
+        <section class="mb-4" id="author-article-section" aria-labelledby="author-articles-heading">
+            <h2 class="h5 mb-2" id="author-articles-heading">More articles from this author</h2>
+            <div id="author-articles" data-article-grid class="{{ {"def": 1, "sm": 2, "lg": 3, "xl": 4} | row_classes }} g-1"
+                 data-masonry-options='{"percentPosition": true}'>
+                {% with articles=author_articles %}{% include "fragments/related-articles.html" %}{% endwith %}
+            </div>
+            {% if author_articles[-1].offset %}
+                <div class="d-flex gap-2 mt-2">
+                    {% with limit=8, offset=author_articles[-1].offset, container="#author-articles", auto_click=false,
+                            url=url("user-articles-fragment", user_id=author.id, exclude_article=article.id, absolute=true) %}
+                        {% include "fragments/load-more-button.html" %}
+                    {% endwith %}
+                    <a href="{{ user_url(author) }}#my-articles" class="btn btn-light btn-sm">
+                        <i class="bi bi-grid" aria-hidden="true"></i> View all
+                    </a>
+                </div>
+            {% endif %}
+        </section>
+    {% endif %}
+
     {% if related_articles %}
-        <section class="mb-4">
-            <h2 class="h5 mb-0">Related articles</h2>
-            <p class="small text-secondary mb-3">Explore articles that share a topic with this one</p>
-            <div id="related-articles" class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3 mb-2"
+        <section class="mb-4" id="related-article-section" aria-labelledby="related-articles-heading">
+            <h2 class="h5 mb-0" id="related-articles-heading">Related articles</h2>
+            <p class="small text-secondary mb-2">These articles share a topic with this one.</p>
+            <div id="related-articles" data-article-grid class="{{ {"def": 1, "sm": 2, "lg": 3, "xl": 4} | row_classes }} g-1 mb-2"
                  data-masonry-options='{"percentPosition": true }'>
-                {% with articles=related_articles,
-                            article_img_sizes={"1400px": "306px", "1200px": "261px", "992px": "296px", "768px": "336px", "576px": "246px", "default": "calc(100vw - 26px)"}, eager_article_images=1 %}
-                    {% include "fragments/articles.html" %}
+                {% with articles=related_articles %}
+                    {% include "fragments/related-articles.html" %}
                 {% endwith %}
             </div>
             {% with limit=10,

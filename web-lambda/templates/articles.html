@@ -1,6 +1,5 @@
 {% extends "layout.html" %}
-{% set layout_assets = {"masonry": true, "tagify": true} %}
-{% set categories = get_categories() %}
+{% set layout_assets = {"masonry": true, "tagify": true, "defer_tagify_css": true} %}
 
 
 {% set topic_labels = namespace(values=[]) %}
@@ -12,7 +11,7 @@
 {% set category_label = category.name if category else (article_query.category | title if article_query.category else None) %}
 {% set subject_label = topic_label or category_label %}
 {% set title = page_metadata.heading %}
-{% set meta_robots = "noindex, follow" if article_query.offset or article_query.status != ArticleStatus.PUBLISHED or not articles else "index, follow" %}
+{% set meta_robots = page_metadata.robots %}
 {% set subtitle = page_metadata.subtitle %}
 {% set meta_title = page_metadata.title %}
 {% set meta_canonical_url = articles_url(query=article_query, topics=article_query.topics|unique|sort, offset=None, absolute=True) %}
@@ -109,10 +108,10 @@
     </script>
 
     {% if articles %}
-        <section id="articles" class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3"
+        <section id="articles" data-article-grid class="{{ {"def": 1, "sm": 2, "lg": 3, "xl": 4} | row_classes }} g-1"
                  data-masonry-options='{"percentPosition": true }'>
             {% with h_tag_size=2,
-                article_img_sizes={"1400px": "196px", "1200px": "166px", "992px": "96px", "768px": "156px", "default": "100vw"}, eager_article_images=1 %}
+                first_row=true, eager_article_images=1 %}
                 {% include "fragments/articles.html" %}
             {% endwith %}
 
@@ -134,7 +133,7 @@
             <h2 class="h5">No articles found</h2>
             {% if article_query.topics or article_query.category %}
                 <p>Try a different topic or category, or clear the current filters.</p>
-                <a class="btn btn-outline-dark align-self-center" href="{{ articles_url() }}">Clear filters</a>
+                <a class="btn btn-light align-self-center" href="{{ articles_url() }}">Clear filters</a>
             {% else %}
                 <p class="mb-0">Articles will appear here when available.</p>
             {% endif %}

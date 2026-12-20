@@ -49,3 +49,14 @@ def test_the_same_family_is_not_downloaded_twice():
     doc = pq(render(fonts={'body': ' Lato ', 'headings': 'Lato'}))
     query = parse_qs(urlsplit(doc('link[rel="stylesheet"]').attr('href')).query)
     assert query['family'] == ['Lato:wght@400;700']
+
+
+def test_rethink_sans_reuses_local_preload_and_other_families_stay_configurable():
+    doc = pq(render(fonts={'body': 'Rethink Sans', 'headings': 'Montserrat'},
+                    static_url=lambda filename: '/static/' + filename))
+    preload = doc('link[rel="preload"]').attr('href')
+    stylesheet = doc('link[rel="stylesheet"][href^="/static/"]').attr('href')
+    assert (ROOT / preload.lstrip('/')).is_file()
+    assert Path(preload).name in (ROOT / stylesheet.lstrip('/')).read_text()
+    remote = doc('link[href^="https://fonts.googleapis.com/css2"]').attr('href')
+    assert parse_qs(urlsplit(remote).query)['family'] == ['Montserrat:wght@400;700']

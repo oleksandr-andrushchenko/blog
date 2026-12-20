@@ -56,7 +56,7 @@ def account(monkeypatch, tmp_path):
     put('USER#' + other, id=other, name='Other creator', status='active', created_at=1,
         post_comments_count=1, article_comments_given_count=1, article_likes_given_count=1,
         article_likes_received_count=1, followers_count=1, following_count=1,
-        article_comments_received_count=1, comment_likes_given_count=1)
+        article_comments_received_count=1)
     yield uid, other, put, dynamodb_table, tmp_path
     for key in keys:
         dynamodb_table.delete_item(Key=key)
@@ -105,8 +105,9 @@ def test_large_erasure_removes_contributions_aliases_relations_and_repairs_count
     put('POST#' + other_pid, 'COMMENT#own-comment', user_id=uid, post_id=other_pid, id='own-comment', text='Own comment')
     put('POST#' + pid, 'IMP#' + other, post_id=pid, user_id=other, action='like')
     put('POST#' + other_pid, 'IMP#' + uid, post_id=other_pid, user_id=uid, action='like')
-    put('POST#' + other_pid, 'COMMENT_IMP#own-comment#' + other,
-        post_id=other_pid, comment_id='own-comment', user_id=other, owner_id=uid, action='like')
+    # Historical votes must still be erased as references to the deleted user's comment.
+    legacy_vote = put('POST#' + other_pid, 'COMMENT_IMP#own-comment#' + other,
+                      post_id=other_pid, comment_id='own-comment', user_id=other, owner_id=uid, action='like')
     put('USER#' + uid, 'REL#' + other, user_id=uid, target_user_id=other, action='follow')
     put('USER#' + other, 'REL#' + uid, user_id=other, target_user_id=uid, action='follow')
     put('PROVIDER_USER#pool#' + uid, user_id=uid)
@@ -148,9 +149,10 @@ def test_large_erasure_removes_contributions_aliases_relations_and_repairs_count
     assert table.get_item(Key={'pk': 'USER_REDIRECT#old-' + uid, 'sk': 'META'}).get('Item') is None
     assert table.get_item(Key={'pk': 'USER_ACTIVITY#' + other, 'sk': 'ACTIVITY#comment'}).get('Item') is None
     assert table.get_item(Key={'pk': 'IMPORTED#test', 'sk': uid})['Item']['created_at'] == 1
+    assert 'Item' not in table.get_item(Key={'pk': legacy_vote['pk'], 'sk': legacy_vote['sk']})
     survivor = table.get_item(Key={'pk': 'USER#' + other, 'sk': 'META'})['Item']
     for field in ('post_comments_count', 'article_comments_given_count', 'article_comments_received_count',
-                  'article_likes_given_count', 'article_likes_received_count', 'comment_likes_given_count',
+                  'article_likes_given_count', 'article_likes_received_count',
                   'followers_count', 'following_count'):
         assert survivor[field] == 0, (field, survivor)
     remaining = table.get_item(Key={'pk': 'POST#' + other_pid, 'sk': 'META'})['Item']

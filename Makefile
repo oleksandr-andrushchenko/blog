@@ -437,7 +437,8 @@ drop-local-dynamodb: ## Drop DynamoDB table in local DynamoDB
 .PHONY: create-local-dynamodb-dummy-fixtures
 create-local-dynamodb-dummy-fixtures: scripts-up ## Populate local DynamoDB with dummy data
 	@echo "📦 Populating local DynamoDB table app with dummy data..."
-	$(SCRIPTS_DC) exec $(SCRIPTS_CONTAINER) python3 scripts/generate_dummy_fixtures.py
+	$(SCRIPTS_DC) exec $(SCRIPTS_CONTAINER) python3 scripts/generate_dummy_fixtures.py \
+		$(if $(filter minimal,$(FIXTURES)),--minimal) $(if $(FIXTURE_SEED),--seed "$(FIXTURE_SEED)")
 
 .PHONY: recreate-local-dynamodb
 recreate-local-dynamodb: ## Recreate DynamoDB table in local DynamoDB & populate dummy data

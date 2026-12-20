@@ -16,7 +16,7 @@ for directory in ('shared', 'api-lambda'):
 import api_utils
 import engagement_service as service
 import shared_utils
-from article_dtos import ArticleCommentDTO, UpdateArticleCommentImpressionDTO, UpdateArticleImpressionDTO
+from article_dtos import ArticleCommentDTO, UpdateArticleImpressionDTO
 from shared_utils import article_from_dynamodb, user_from_dynamodb
 from user_dtos import UpdateUserImpressionDTO
 from web import HTTPException
@@ -105,16 +105,62 @@ def test_comments_count_both_directions_and_allow_comments_on_own_article(record
     assert api_utils._send_account_notification.call_count == 1
 
 
-def test_comment_reactions_toggle_both_directions(records):
-    table, owner, actor, article = records
-    comment = api_utils.create_article_comment(article, ArticleCommentDTO('A useful comment.'), actor, None)
-    for action, likes, dislikes in [('like', 1, 0), ('dislike', 0, 1), ('dislike', 0, 0)]:
-        api_utils.update_article_comment_impression(article, comment, UpdateArticleCommentImpressionDTO(action), owner, None)
-        for user, direction in ((actor, 'received'), (owner, 'given')):
-            saved = read(table, 'USER', user.id)
-            assert saved.get(f'comment_likes_{direction}_count', 0) == likes
-            assert saved.get(f'comment_dislikes_{direction}_count', 0) == dislikes
+def test_category_label_refresh_preserves_article_and_guards_rename(records):
+    from category_snapshots import label_updates
 
+    table, _, _, article = records
+    slug = article.id
+    key = {'pk': 'CATEGORY', 'sk': slug}
+    table.put_item(Item={**key, 'name': 'Current'})
+    try:
+        table.update_item(Key={'pk': 'POST#' + article.id, 'sk': 'META'},
+                          UpdateExpression='SET #category = :slug', ExpressionAttributeNames={'#category': 'category'},
+                          ExpressionAttributeValues={':slug': slug})
+        before = read(table, 'POST', article.id)
+        with pytest.raises(shared_utils.DynamoDBTransactionError):
+            shared_utils.dynamodb_transact_write(label_updates([before], slug, 'Stale'))
+        shared_utils.dynamodb_transact_write(label_updates([before], slug, 'Current'))
+        after = read(table, 'POST', article.id)
+        assert after == dict(before, category_name='Current')
+        assert label_updates([after], slug, 'Current') == []
+    finally:
+        table.delete_item(Key=key)
+
+
+def test_discussion_refresh_guards_sources_and_preserves_comment(records):
+    from comment_snapshots import plan_comment_page, queue_comments, sync_comment_page
+
+    table, owner, actor, article = records
+    comment = api_utils.create_article_comment(article, ArticleCommentDTO('Keep this text.'), actor, None)
+    key = {'pk': 'POST#' + article.id, 'sk': 'COMMENT#' + comment.id}
+
+    def card():
+        return table.get_item(Key=key, ConsistentRead=True)['Item']
+
+    original = card()
+    assert original['post_user_id'] == owner.id
+    assert original['user_id'] == actor.id
+    assert original['post_comment_pk'] == 'POST_COMMENT'
+    assert 'post_slug' not in original
+    assert plan_comment_page([original]) == []
+    table.update_item(Key={'pk': key['pk'], 'sk': 'META'}, UpdateExpression='SET title = :title',
+                      ExpressionAttributeValues={':title': 'New title'})
+    stale = plan_comment_page([original])
+    table.update_item(Key={'pk': 'USER#' + owner.id, 'sk': 'META'}, UpdateExpression='SET username = :slug',
+                      ExpressionAttributeValues={':slug': 'updated-owner'})
+    with pytest.raises(shared_utils.DynamoDBTransactionError):
+        shared_utils.dynamodb_transact_write(stale)
+    assert card() == original
+    writes = []
+    queue_comments(writes, article.id)
+    shared_utils.dynamodb_transact_write(writes)
+    assert not sync_comment_page(article.id)
+    assert card() == dict(original, post_title='New title', post_user_slug='updated-owner')
+    assert plan_comment_page([card()]) == []
+    table.update_item(Key={'pk': 'USER#' + actor.id, 'sk': 'META'}, UpdateExpression='SET deletion_id = :id',
+                      ExpressionAttributeValues={':id': 'pending'})
+    shared_utils.dynamodb_transact_write(plan_comment_page([card()]))
+    assert 'post_comment_pk' not in card()
 
 
 def test_sharing_counts_owner_guest_and_other_user_with_idempotency(records):
@@ -146,14 +192,6 @@ def test_share_notification_failure_preserves_committed_event(records):
     assert service.record_article_share(article, actor, 'telegram_publish', 'remote-post',
                                        article_url='https://catalog.example/article')
     assert read(table, 'USER', owner.id)['article_shares_received_counts'] == {'telegram_publish': 1}
-
-
-def test_comment_recipient_lookup_failure_preserves_committed_reaction(records, monkeypatch):
-    table, owner, actor, article = records
-    comment = api_utils.create_article_comment(article, ArticleCommentDTO('A useful comment.'), actor, None)
-    monkeypatch.setattr(api_utils, 'get_user', Mock(side_effect=RuntimeError('Lookup unavailable')))
-    api_utils.update_article_comment_impression(article, comment, UpdateArticleCommentImpressionDTO('like'), owner, None)
-    assert read(table, 'USER', actor.id)['comment_likes_received_count'] == 1
 
 
 def test_removing_unbackfilled_legacy_reactions_does_not_make_totals_negative(records):

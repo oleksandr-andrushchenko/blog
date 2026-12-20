@@ -1,11 +1,13 @@
 {% extends "layout.html" %}
-{% set title = "Categories" %}
+{% from "fragments/empty-state.html" import empty_state %}
+{% set title = page_metadata.heading %}
 {% set meta_title = page_metadata.title %}
 {% set meta_desc = page_metadata.description %}
 {% set category_prefix = category_query.prefix if category_query is defined else "" %}
 {% set category_sort = category_query.type if category_query is defined else "alphabetical" %}
 {% set meta_robots = "noindex, follow" if category_prefix else "index, follow" %}
-{% set meta_canonical_url = url("categories", absolute=True) %}
+{% set popular = category_sort == "popular" %}
+{% set meta_canonical_url = url("categories", absolute=True, type="popular" if popular and not category_prefix else none) %}
 
 {% block meta_schema %}
     {% set items = namespace(values=[]) %}
@@ -24,23 +26,35 @@
         "url": meta_canonical_url,
         "name": title,
         "description": meta_desc,
+        "breadcrumb": {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": 1, "name": "Home", "item": url("index", absolute=True)},
+                {"@type": "ListItem", "position": 2, "name": "Categories", "item": url("categories", absolute=True)}
+            ] + ([{"@type": "ListItem", "position": 3, "name": "Popular",
+                   "item": url("categories", absolute=True, type="popular")}] if popular else [])
+        },
         "mainEntity": {"@type": "ItemList", "numberOfItems": items.values|length,
                        "itemListElement": items.values}
     } | tojson | safe -}}
 {% endblock %}
 
 {% block breadcrumbs %}
-    {% with breadcrumbs = {"Home": url("index"), "Categories": None} %}
+    {% with breadcrumbs = [("Home", url("index")), ("Categories", url("categories"))] + ([("Popular", none)] if popular else []) %}
         {% include "fragments/breadcrumbs.html" %}
     {% endwith %}
 {% endblock %}
 
 {% block content %}
     <h1>{{ title }}</h1>
-    <p class="small text-secondary">{{ page_metadata.subtitle }}</p>
+    {% if popular %}
+        <p class="small text-secondary">{{ page_metadata.subtitle }}</p>
+    {% endif %}
     {% include "fragments/category-filters.html" %}
     <div class="{{ {"def": 1, "lg": 3} | row_classes }} g-3" id="categories">
         {% include "fragments/categories.html" %}
     </div>
-    <p id="category-empty" {% if categories %}class="d-none"{% endif %}>{{ "No categories match this prefix." if category_prefix else "No categories available yet." }}</p>
+    {{ empty_state("No categories found",
+        "No categories match this prefix. Try a different search." if category_prefix else "Check back as more categories are added.",
+        id="category-empty", hidden=categories, description_id="category-empty-description") }}
 {% endblock %}

@@ -138,7 +138,6 @@
 
                     {% if not banned_session %}
                         {% include "fragments/engagement-statistics.html" %}
-                        {% include "fragments/user-control.html" %}
                     {% endif %}
                 </div>
             </div>
@@ -146,13 +145,17 @@
     </section>
 
     <div class="container">
+        {% if not banned_session %}
+            <div class="mb-4">
+                {% include "fragments/user-control.html" %}
+            </div>
+        {% endif %}
         <div id="profile-blocks" class="row g-3 mb-4"
              data-masonry-options='{"percentPosition": true, "columnWidth": ".profile-grid-sizer", "itemSelector": ".profile-block"}'>
             <div class="profile-grid-sizer position-absolute {{ {"def": 12, "md": 6, "lg": 4} | col_classes }}" aria-hidden="true"></div>
             {% if user.about %}
                 <section class="profile-block {{ {"def": 12, "md": 6, "lg": 4} | col_classes }} mb-4">
-                    <h2 class="h5 mb-0">About</h2>
-                    <p class="small text-secondary mb-3">Learn more about this author</p>
+                    <h2 class="h5 mb-3">About</h2>
                     <p class="mb-0">{{ user.about }}</p>
                 </section>
             {% endif %}

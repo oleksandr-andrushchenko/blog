@@ -1,5 +1,7 @@
 from typing import Annotated, Optional
 
+from thread_utils import to_thread
+
 from query_dtos import ArticleListingQueryDTO, ArticleQueryDTO, BaseQueryDTO, CategoryQueryDTO, decode_query_offset
 from shared_utils import (
     User,
@@ -68,30 +70,30 @@ CurUserDep = Annotated[User, Depends(get_cur_user)]
 OptCurUserDep = Annotated[Optional[User], Depends(get_opt_cur_user)]
 
 
-def get_article_by_id(article_id: str, cur_user: OptCurUserDep = None) -> Article:
+async def get_article_by_id(article_id: str, cur_user: OptCurUserDep = None) -> Article:
     try:
-        return get_article(article_id, cur_user)
+        return await to_thread(get_article, article_id, cur_user)
     except ArticleNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
 
-def get_topic_by_slug(slug: str, cur_user: CurUserDep) -> Topic:
+async def get_topic_by_slug(slug: str, cur_user: CurUserDep) -> Topic:
     try:
-        return get_topic(slug, cur_user)
+        return await to_thread(get_topic, slug, cur_user)
     except TopicNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
 
-def get_user_by_id(user_id: str, cur_user: OptCurUserDep = None) -> User:
+async def get_user_by_id(user_id: str, cur_user: OptCurUserDep = None) -> User:
     try:
-        return get_user(user_id, cur_user)
+        return await to_thread(get_user, user_id, cur_user)
     except UserNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
 
-def get_category_by_slug(slug: str) -> Category:
+async def get_category_by_slug(slug: str) -> Category:
     try:
-        return get_category(slug)
+        return await to_thread(get_category, slug)
     except CategoryNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
 

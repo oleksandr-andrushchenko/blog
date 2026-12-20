@@ -16,7 +16,7 @@ import shared_utils
 import related_articles
 import web_utils
 from article_dtos import ArticleDTO, UpdateArticleDTO
-from query_dtos import ArticleCommentQueryDTO, ArticleListingQueryDTO, ArticleQueryDTO
+from query_dtos import ArticleListingQueryDTO, ArticleQueryDTO
 from validation import normalize_slug
 os.chdir(previous_cwd)
 
@@ -29,32 +29,86 @@ def test_article_html_sanitizer_keeps_allowed_elements_and_drops_unsafe_markup()
     )
 
 
+def test_homepage_directory_counts_resume_and_cache_complete_totals(monkeypatch):
+    monkeypatch.setattr(web_utils, "_directory_totals", {})
+    clock = [0.0]
+    monkeypatch.setattr(web_utils, "monotonic", lambda: clock[0])
+    calls = []
+
+    def query(**kwargs):
+        assert kwargs["Select"] == "COUNT"
+        assert kwargs["ScanIndexForward"] is False
+        calls.append(kwargs["ExclusiveStartKey"])
+        clock[0] += 0.3
+        if len(calls) == 1:
+            return {"Count": 20, "LastEvaluatedKey": {"pk": "next"}}
+        return {"Count": 5}
+
+    monkeypatch.setattr(web_utils, "get_dynamodb_table", lambda: SimpleNamespace(query=query))
+    preview = [SimpleNamespace(offset=shared_utils.encode_offset({"pk": "first"}))]
+    assert web_utils._directory_count(preview, "topics", None) is None
+    assert web_utils._directory_count(preview, "topics", None) == 26
+    assert web_utils._directory_count(preview, "topics", None) == 26
+    assert calls == [{"pk": "first"}, {"pk": "next"}]
+    clock[0] += 301
+    assert web_utils._directory_count(preview, "topics", None) == 6
+    assert calls[-1] == {"pk": "first"}
+    assert web_utils._directory_count([], "topics", None) == 0
+    assert web_utils._directory_count([SimpleNamespace(offset=None)], "topics", None) == 1
+    assert len(calls) == 3
+
+
 def test_homepage_popular_preview_refills_after_excluding_latest_articles(monkeypatch):
     latest = [SimpleNamespace(id="new"), SimpleNamespace(id="also-new")]
     cursor = shared_utils.encode_offset({"pk": "POST#new", "sk": "META", "post_status_pk": "POST#published",
                                          "rating_sk": 123})
+    continuation = shared_utils.encode_offset({"pk": "POST#next-popular", "sk": "META",
+                                               "post_status_pk": "POST#published", "rating_sk": 100})
     candidates = [SimpleNamespace(id="popular"), SimpleNamespace(id="new", offset=cursor)]
     calls = []
 
-    def get_more(query):
+    def get_more(query, *, cards_only):
+        assert cards_only
         calls.append((query.limit, query.offset, query.type))
-        return [SimpleNamespace(id="next-popular", offset=None)]
+        return [SimpleNamespace(id="next-popular", offset=continuation)]
 
     monkeypatch.setattr(web_utils, "get_popular_articles", get_more)
     result = web_utils.get_distinct_popular_articles(latest, candidates, 2)
     assert [article.id for article in result] == ["popular", "next-popular"]
-    assert calls == [(2, cursor, "popular")]
+    assert [article.offset for article in result] == [None, continuation]
+    assert calls == [(1, cursor, "popular")]
 
 
 def test_catalog_preview_excludes_private_stale_and_duplicate_articles(monkeypatch):
     def article(article_id, status="published", topics=("sample",)):
         return SimpleNamespace(id=article_id, category="data", topics=topics, status=status, offset=None)
 
-    candidates = [article("duplicate"), article("private", status="unpublished"),
+    candidates = [article("public"), article("private", status="unpublished"),
                   article("stale", topics=("other",)), article("public")]
-    monkeypatch.setattr(web_utils, "get_articles", lambda query: candidates)
-    preview = web_utils.get_catalog_article_preview(ArticleQueryDTO(topics=["sample"]), [article("duplicate")])
+    monkeypatch.setattr(shared_utils, "get_articles", lambda query, *, cards_only: candidates)
+    preview = shared_utils.get_catalog_article_page(ArticleQueryDTO(topics=["sample"], type="popular"))
     assert [entry.id for entry in preview] == ["public"]
+
+
+def test_catalog_recent_topic_page_preserves_read_cursor_after_ranking(monkeypatch):
+    def article(identifier, rating, offset=None, status="published"):
+        return SimpleNamespace(id=identifier, rating=rating, topics=["sample"], status=status, offset=offset)
+
+    calls = []
+
+    def read(query, *, cards_only):
+        assert cards_only
+        calls.append((query.limit, query.offset))
+        if query.offset is None:
+            return [article("recent", 1), article("draft", 2, "refill", "unpublished")]
+        return [article("popular", 4, "next")]
+
+    monkeypatch.setattr(shared_utils, "get_articles", read)
+    query = ArticleQueryDTO(topics=["sample"], limit=2)
+    page = shared_utils.get_catalog_article_page(query)
+    assert calls == [(2, None), (1, "refill")]
+    assert [(item.id, item.offset) for item in page] == [("popular", None), ("recent", "next")]
+    assert query.offset is None
 
 
 def test_article_category_uses_valid_slug():
@@ -167,40 +221,45 @@ def test_popular_topic_filter_clears_consumed_page_cursors(monkeypatch):
     assert offsets == [None, "next-page", "last-page"]
 
 
-def test_homepage_comments_skip_nonpublic_articles_and_fill_sparse_pages(monkeypatch):
-    public = SimpleNamespace(id="public", status="published", title="Current title")
-    articles = {
-        "public": public,
-        "draft": SimpleNamespace(status="unpublished"),
-        "rejected": SimpleNamespace(status="rejected"),
-        "deleted": None,
-    }
-    pages = {
-        None: {"Items": [{"post_id": key} for key in ("draft", "rejected", "deleted", "draft")],
-               "LastEvaluatedKey": {"pk": "next"}},
-        "next": {"Items": [], "LastEvaluatedKey": {"pk": "last"}},
-        "last": {"Items": [{"post_id": "public", "id": str(i)} for i in range(3)]},
-    }
+def test_catalog_entries_batch_cards_in_caller_order_and_resolve_old_slugs(monkeypatch):
+    calls = []
+
+    def batch(keys, **kwargs):
+        calls.append(keys)
+        return [
+            {"pk": "CATEGORY", "sk": "data", "name": "Data"},
+            {"pk": "POST_TAG#db", "sk": "META", "tag_name_sk": "db", "rating_sk": 1},
+        ]
+
+    monkeypatch.setattr(web_utils, "batch_read_items", batch)
+    monkeypatch.setattr(web_utils, "find_topic", lambda slug: SimpleNamespace(slug="new") if slug == "old" else None)
+    topics, categories = web_utils.get_catalog_entries(["old", "missing", "db", "db"], ["deleted", "data"])
+    assert len(calls) == 1 and len(calls[0]) == 5
+    assert [topic.slug if topic else None for topic in topics] == ["new", None, "db", "db"]
+    assert [category.name for category in categories] == ["Data"]
+
+
+def test_homepage_comments_use_one_projected_query(monkeypatch):
     queries = []
-    lookups = []
+    row = {"id": "comment", "user_id": "reader", "user_username": "reader-slug", "user_name": "Reader",
+           "post_id": "article", "post_user_id": "owner", "post_user_slug": "owner-slug",
+           "post_title": "Title", "comment_post_slug": "title", "text": "Hello", "created_at": 1}
 
     def query(**kwargs):
-        offset = kwargs["exclusive_start_key"]
-        queries.append(offset)
-        return pages[offset["pk"] if offset else None]
-
-    def find(article_id):
-        lookups.append(article_id)
-        return articles[article_id]
+        queries.append(kwargs)
+        return {"Items": [row, dict(row, post_user_id=None)], "LastEvaluatedKey": {"pk": "next"}}
 
     monkeypatch.setattr(web_utils, "query_dynamodb_table", query)
-    monkeypatch.setattr(web_utils, "find_article", find)
-    monkeypatch.setattr(web_utils, "article_comment_from_dynamodb", lambda item: item["id"])
-    result = web_utils.get_latest_article_comments(ArticleCommentQueryDTO(limit=2))
-
-    assert result == [{"comment": "0", "article": public}, {"comment": "1", "article": public}]
-    assert queries == [None, {"pk": "next"}, {"pk": "last"}]
-    assert lookups == ["draft", "rejected", "deleted", "public"]
+    comment, = web_utils.get_latest_article_comments()
+    assert len(queries) == 1
+    assert queries[0]["index_name"] == "POST_COMMENTS_BY_CREATED_AT"
+    assert queries[0]["limit"] == 3
+    assert queries[0]["scan_index_forward"] is False
+    assert set(row) <= set(queries[0]["projection_names"].values())
+    assert comment.get_user().username == "reader-slug"
+    assert comment.get_article().user_slug == "owner-slug"
+    assert comment.get_article().owner_id == "owner"
+    assert comment.get_article().status is None
 
 
 def test_related_articles_query_each_topic_and_batch_load_candidates(monkeypatch):
@@ -442,3 +501,25 @@ def test_sparse_popular_topic_query_loads_matching_metadata_only(monkeypatch):
     assert [value.id for value in current] == [value.id for value in previous]
     assert loaded == {"global": 4000, "topic": 100}
     print(f"Sparse topic benchmark: {loaded['global']} global metadata records vs {loaded['topic']} matching records")
+
+
+def test_public_cards_project_metadata_and_skip_deleting_owners(monkeypatch):
+    calls = []
+
+    def read(keys, *, consistent_read=True, projection):
+        assert consistent_read
+        calls.append(keys)
+        if keys[0]['pk'].startswith('USER#'):
+            return [{'pk': 'USER#a'}, {'pk': 'USER#b', 'deletion_id': 'pending'}]
+        fields = set(projection['ExpressionAttributeNames'].values())
+        assert {'id', 'status', 'preview', 'tags', 'user_slug', 'image_filename'} <= fields
+        assert fields.isdisjoint({'content', 'source', 'generation'})
+        return [{'id': key, 'user_id': key, 'title': key, 'post_slug': key, 'rating_sk': 0,
+                 'created_at': 1, 'status': 'unpublished' if key == 'c' else 'published'}
+                for key in ('c', 'b', 'a')]
+
+    monkeypatch.setattr(shared_utils, 'batch_read_items', read)
+    cards = shared_utils.get_public_article_cards(['a', 'b', 'c', 'a'])
+    assert [card.id for card in cards] == ['a']
+    assert len(calls[0]) == 3
+    assert len(calls[1]) == 2

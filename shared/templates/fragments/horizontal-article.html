@@ -1,3 +1,4 @@
+{% set card_url = article_url(article) %}
 {% set image = article.image_filename %}
 {% set preview = preview | default(True) and article.preview %}
 {% set vert_gap = vert_gap | default(1) %}

@@ -1,20 +1,16 @@
-<section class="card shadow-sm text-bg-warning">
+<section class="card shadow-sm bg-light">
     <div class="card-body">
-        <h2 class="h4 card-title">
+        <h3 class="h4 card-title">
             <i class="bi bi-star-fill"></i>
             Become an Author
-        </h2>
-
-        <p class="card-text">
-            Share your ideas and earn money from your content.
-        </p>
+        </h3>
 
         <div class="d-flex flex-wrap align-items-center gap-2">
             <a href="{{ url('new-article') if cur_user else url('login', redirect_url=url('new-article')) }}"
-               class="btn btn-dark bi bi-pencil"{% if not cur_user %} rel="nofollow"{% endif %}>
+               class="btn btn-light border bi bi-pencil"{% if not cur_user %} rel="nofollow"{% endif %}>
                 Write an article
             </a>
-            <a href="{{ url("earn") }}" class="btn btn-dark btn-sm bi bi-stars">
+            <a href="{{ url("earn") }}" class="btn btn-light border btn-sm bi bi-stars">
                 Explore creator tools
             </a>
         </div>

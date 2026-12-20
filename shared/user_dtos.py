@@ -34,7 +34,6 @@ class UpdateUserDTO(BaseDTO):
     notify_article_impressions: bool | object = UNSET
     notify_topic_articles: bool | object = UNSET
     notify_article_comments: bool | object = UNSET
-    notify_comment_impressions: bool | object = UNSET
     notify_article_shares: bool | object = UNSET
     notify_article_bookmarks: bool | object = UNSET
 
@@ -49,7 +48,7 @@ class UpdateUserDTO(BaseDTO):
             self.crypto_wallets = validate_crypto_wallets(self.crypto_wallets)
         if self.support_links is not UNSET:
             self.support_links = validate_support_links(self.support_links)
-        for field in ('notify_direct_messages', 'notify_article_status', 'notify_user_impressions', 'notify_article_impressions', 'notify_topic_articles', 'notify_article_comments', 'notify_comment_impressions', 'notify_article_shares', 'notify_article_bookmarks'):
+        for field in ('notify_direct_messages', 'notify_article_status', 'notify_user_impressions', 'notify_article_impressions', 'notify_topic_articles', 'notify_article_comments', 'notify_article_shares', 'notify_article_bookmarks'):
             value = getattr(self, field)
             if value is not UNSET and type(value) is not bool:
                 raise ValueError(f'{field} must be true or false')

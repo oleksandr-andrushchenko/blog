@@ -10,6 +10,12 @@ def handler(event, context):
     if task == 'expire-user-ban':
         from user_ban_scheduler import run_event
         return run_event(event)
+    if task == 'sync-category':
+        from category_snapshots import run_category_sync_event
+        return run_category_sync_event(event)
+    if task == 'sync-comments':
+        from comment_snapshots import run_comment_sync_event
+        return run_comment_sync_event(event)
     if task == 'sync-profile':
         from profile_sync_service import run_profile_sync_event
         return run_profile_sync_event(event)

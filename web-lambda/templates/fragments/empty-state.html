@@ -1,0 +1,14 @@
+{% macro empty_state(title, description, action_text=none, action_url=none,
+                     heading_level=2, id=none, hidden=false, description_id=none) %}
+    <div role="status" class="card card-body text-center py-4 py-md-5{% if hidden %} d-none{% endif %}"{% if id %} id="{{ id }}"{% endif %}>
+        <i class="bi bi-search fs-2 text-body-secondary mb-2" aria-hidden="true"></i>
+        <h{{ heading_level }} class="{{ 'h5' if heading_level == 2 else 'h6' }} mb-0">{{ title }}</h{{ heading_level }}>
+        <p class="small text-secondary{% if action_url %} mb-2{% else %} mb-0{% endif %}"
+           {% if description_id %}id="{{ description_id }}"{% endif %}>{{ description }}</p>
+        {% if action_url %}
+            <a class="btn btn-light btn-sm align-self-center" href="{{ action_url }}">
+                <i class="bi bi-arrow-right" aria-hidden="true"></i> {{ action_text }}
+            </a>
+        {% endif %}
+    </div>
+{% endmacro %}

@@ -1,0 +1,163 @@
+/*!
+ * Bootstrap Icons v1.13.1 (https://icons.getbootstrap.com/)
+ * Copyright 2019-2024 The Bootstrap Authors
+ * Licensed under MIT (https://github.com/twbs/icons/blob/main/LICENSE)
+ */
+
+@font-face {
+  font-display: swap;
+  font-family: "bootstrap-icons";
+  src: url("./bootstrap-icons.woff2?_=ac0a38b0d2e74415") format("woff2");
+}
+
+.bi::before,
+[class^="bi-"]::before,
+[class*=" bi-"]::before {
+  display: inline-block;
+  font-family: bootstrap-icons !important;
+  font-style: normal;
+  font-weight: normal !important;
+  font-variant: normal;
+  text-transform: none;
+  line-height: 1;
+  vertical-align: -.125em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.bi-activity::before{content:"\f66b"}
+.bi-apple::before{content:"\f65b"}
+.bi-arrow-clockwise::before{content:"\f116"}
+.bi-arrow-left::before{content:"\f12f"}
+.bi-arrow-left-short::before{content:"\f12c"}
+.bi-arrow-right::before{content:"\f138"}
+.bi-arrow-right-circle::before{content:"\f134"}
+.bi-bar-chart::before{content:"\f17e"}
+.bi-bell::before{content:"\f18a"}
+.bi-bell-slash::before{content:"\f631"}
+.bi-bluesky::before{content:"\f7f9"}
+.bi-book::before{content:"\f194"}
+.bi-bookmark::before{content:"\f1a2"}
+.bi-bookmark-fill::before{content:"\f199"}
+.bi-bookmarks::before{content:"\f1a4"}
+.bi-bootstrap::before{content:"\f1a8"}
+.bi-box-arrow-in-right::before{content:"\f1be"}
+.bi-box-arrow-right::before{content:"\f1c3"}
+.bi-box-arrow-up-right::before{content:"\f1c5"}
+.bi-bug::before{content:"\f1dc"}
+.bi-calendar2::before{content:"\f20c"}
+.bi-card-text::before{content:"\f228"}
+.bi-chat::before{content:"\f268"}
+.bi-chat-dots::before{content:"\f24a"}
+.bi-chat-left-text::before{content:"\f252"}
+.bi-chat-square-text::before{content:"\f264"}
+.bi-chat-text::before{content:"\f267"}
+.bi-check::before{content:"\f26e"}
+.bi-check-circle::before{content:"\f26b"}
+.bi-check-circle-fill::before{content:"\f26a"}
+.bi-check-lg::before{content:"\f633"}
+.bi-check2::before{content:"\f272"}
+.bi-check2-all::before{content:"\f26f"}
+.bi-chevron-down::before{content:"\f282"}
+.bi-chevron-right::before{content:"\f285"}
+.bi-chevron-up::before{content:"\f286"}
+.bi-clipboard-check::before{content:"\f28b"}
+.bi-clock::before{content:"\f293"}
+.bi-clock-fill::before{content:"\f291"}
+.bi-code::before{content:"\f2c8"}
+.bi-coin::before{content:"\f634"}
+.bi-collection::before{content:"\f2cc"}
+.bi-compass::before{content:"\f2d1"}
+.bi-copy::before{content:"\f759"}
+.bi-css::before{content:"\f917"}
+.bi-cup-hot::before{content:"\f7eb"}
+.bi-currency-bitcoin::before{content:"\f635"}
+.bi-currency-dollar::before{content:"\f636"}
+.bi-cursor::before{content:"\f2e3"}
+.bi-database::before{content:"\f8c4"}
+.bi-diagram-3::before{content:"\f2ee"}
+.bi-envelope::before{content:"\f32f"}
+.bi-envelope-arrow-up::before{content:"\f7be"}
+.bi-envelope-at::before{content:"\f84c"}
+.bi-exclamation-circle::before{content:"\f333"}
+.bi-exclamation-triangle-fill::before{content:"\f33a"}
+.bi-facebook::before{content:"\f344"}
+.bi-file::before{content:"\f3c0"}
+.bi-files::before{content:"\f3c2"}
+.bi-filter::before{content:"\f3ca"}
+.bi-flag::before{content:"\f3cc"}
+.bi-gear::before{content:"\f3e5"}
+.bi-geo::before{content:"\f3ea"}
+.bi-github::before{content:"\f3ed"}
+.bi-google::before{content:"\f3f0"}
+.bi-grid::before{content:"\f3fc"}
+.bi-hand-thumbs-down::before{content:"\f405"}
+.bi-hand-thumbs-down-fill::before{content:"\f404"}
+.bi-hand-thumbs-up::before{content:"\f407"}
+.bi-hand-thumbs-up-fill::before{content:"\f406"}
+.bi-heart::before{content:"\f417"}
+.bi-heart-fill::before{content:"\f415"}
+.bi-image::before{content:"\f42a"}
+.bi-instagram::before{content:"\f437"}
+.bi-javascript::before{content:"\f918"}
+.bi-journal::before{content:"\f446"}
+.bi-journal-check::before{content:"\f43e"}
+.bi-journal-x::before{content:"\f445"}
+.bi-key::before{content:"\f44f"}
+.bi-lightbulb::before{content:"\f46b"}
+.bi-link-45deg::before{content:"\f470"}
+.bi-linkedin::before{content:"\f472"}
+.bi-medium::before{content:"\f661"}
+.bi-megaphone::before{content:"\f484"}
+.bi-option::before{content:"\f4ad"}
+.bi-patch-check::before{content:"\f4b6"}
+.bi-pencil::before{content:"\f4cb"}
+.bi-pencil-square::before{content:"\f4ca"}
+.bi-people::before{content:"\f4d0"}
+.bi-person::before{content:"\f4e1"}
+.bi-person-badge::before{content:"\f4d3"}
+.bi-person-check::before{content:"\f4d6"}
+.bi-person-circle::before{content:"\f4d7"}
+.bi-person-heart::before{content:"\f77a"}
+.bi-person-lock::before{content:"\f8a8"}
+.bi-person-plus::before{content:"\f4dd"}
+.bi-person-slash::before{content:"\f8a9"}
+.bi-pinterest::before{content:"\f663"}
+.bi-plug::before{content:"\f4f7"}
+.bi-plus-lg::before{content:"\f64d"}
+.bi-question::before{content:"\f50c"}
+.bi-question-circle::before{content:"\f505"}
+.bi-reddit::before{content:"\f650"}
+.bi-reply::before{content:"\f520"}
+.bi-save::before{content:"\f525"}
+.bi-search::before{content:"\f52a"}
+.bi-send::before{content:"\f6c0"}
+.bi-share::before{content:"\f52e"}
+.bi-shield-lock::before{content:"\f538"}
+.bi-sliders::before{content:"\f56b"}
+.bi-sort-alpha-down::before{content:"\f571"}
+.bi-sort-down::before{content:"\f575"}
+.bi-star::before{content:"\f588"}
+.bi-star-fill::before{content:"\f586"}
+.bi-star-half::before{content:"\f587"}
+.bi-stars::before{content:"\f589"}
+.bi-table::before{content:"\f5aa"}
+.bi-tags::before{content:"\f5b2"}
+.bi-telegram::before{content:"\f5b3"}
+.bi-telephone-outbound::before{content:"\f5bc"}
+.bi-textarea::before{content:"\f5cc"}
+.bi-threads::before{content:"\f8d9"}
+.bi-toggle2-on::before{content:"\f5d8"}
+.bi-tools::before{content:"\f5db"}
+.bi-trash::before{content:"\f5de"}
+.bi-trash3::before{content:"\f78b"}
+.bi-twitter::before{content:"\f5ef"}
+.bi-twitter-x::before{content:"\f8db"}
+.bi-type::before{content:"\f5f7"}
+.bi-typescript::before{content:"\f919"}
+.bi-wallet2::before{content:"\f615"}
+.bi-whatsapp::before{content:"\f618"}
+.bi-window::before{content:"\f620"}
+.bi-x::before{content:"\f62a"}
+.bi-x-circle::before{content:"\f623"}
+.bi-x-lg::before{content:"\f659"}

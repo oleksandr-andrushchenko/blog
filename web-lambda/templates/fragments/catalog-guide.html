@@ -1,39 +1,77 @@
-{% for heading, text in [
-    ("About this " ~ entry_type, entity.long_description),
-    ("Use cases", entity.use_cases),
-    ("Engineering tips", entity.engineering_tips)
-] if text %}
-    <section class="mb-4">
-        <h2 class="h5 mb-2">{{ heading }}</h2>
-        {% for paragraph in text.splitlines() if paragraph.strip() %}
-            <p class="small mb-2">{{ paragraph }}</p>
-        {% endfor %}
-    </section>
-{% endfor %}
-{% if entity.faq %}
-    <section class="mb-4">
-        <h2 class="h5 mb-0">Frequently asked questions</h2>
-        <p class="small text-secondary mb-3">Answers to common questions about {{ entity.name }}</p>
-        {% for entry in entity.faq %}
-            <h3 class="h6">{{ entry.question }}</h3>
-            {% for paragraph in entry.answer.splitlines() if paragraph.strip() %}
-                <p class="small">{{ paragraph }}</p>
-            {% endfor %}
-        {% endfor %}
-    </section>
-{% endif %}
-{% if entity.resources %}
-    <section class="mb-4">
-        <h2 class="h5 mb-0">Helpful resources</h2>
-        <p class="small text-secondary mb-3">References for learning more about {{ entity.name }}</p>
-        <ul class="mb-0">
-            {% for resource in entity.resources %}
-                <li>
-                    <a href="{{ resource.url }}" rel="nofollow noopener noreferrer" target="_blank">
-                        {{ resource.title }} <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
-                    </a>
-                </li>
-            {% endfor %}
-        </ul>
-    </section>
-{% endif %}
+{% macro accordion_item(group, key, heading, icon=none) %}
+    <div class="accordion-item">
+        <h3 class="accordion-header h6 mb-0">
+            <button type="button" class="accordion-button collapsed gap-2 p-3 fw-semibold"
+                    data-bs-toggle="collapse" data-bs-target="#{{ group }}-{{ key }}"
+                    aria-expanded="false" aria-controls="{{ group }}-{{ key }}">
+                {% if icon %}
+                    <i class="bi bi-{{ icon }} fs-5 flex-shrink-0" aria-hidden="true"></i>
+                {% endif %}
+                {{ heading }}
+            </button>
+        </h3>
+        <div id="{{ group }}-{{ key }}" class="accordion-collapse collapse" data-bs-parent="#{{ group }}">
+            <div class="accordion-body p-3">{{ caller() }}</div>
+        </div>
+    </div>
+{% endmacro %}
+
+{% macro paragraphs(text) %}
+    {% for paragraph in text.splitlines() if paragraph.strip() %}
+        <p class="{{ 'mb-0' if loop.last else 'mb-2' }}">{{ paragraph }}</p>
+    {% endfor %}
+{% endmacro %}
+
+{% macro guide(entity) %}
+    {% if entity.long_description or entity.use_cases or entity.engineering_tips %}
+        <section id="guide" class="mt-3" aria-labelledby="guide-heading">
+            <h2 class="visually-hidden" id="guide-heading">Guide to {{ entity.name }}</h2>
+            <div class="accordion" id="catalog-guide">
+                {% if entity.long_description %}
+                    {% call accordion_item("catalog-guide", "about", "About " ~ entity.name) %}
+                        {{ paragraphs(entity.long_description) }}
+                    {% endcall %}
+                {% endif %}
+                {% for key, heading, text in [
+                    ("cases", "Use cases", entity.use_cases),
+                    ("tips", "Engineering tips", entity.engineering_tips)
+                ] if text %}
+                    {% call accordion_item("catalog-guide", key, heading) %}
+                        <ul class="mb-0">
+                            {% for line in text.splitlines() if line.strip() %}<li>{{ line }}</li>{% endfor %}
+                        </ul>
+                    {% endcall %}
+                {% endfor %}
+            </div>
+        </section>
+    {% endif %}
+{% endmacro %}
+
+{% macro references(entity) %}
+    {% if entity.faq %}
+        <section class="mb-4" aria-labelledby="guide-questions-heading">
+            <h2 class="h5 mb-3" id="guide-questions-heading">Frequently asked questions</h2>
+            <div class="accordion" id="guide-questions">
+                {% for entry in entity.faq %}
+                    {% call accordion_item("guide-questions", loop.index, entry.question) %}
+                        {{ paragraphs(entry.answer) }}
+                    {% endcall %}
+                {% endfor %}
+            </div>
+        </section>
+    {% endif %}
+    {% if entity.resources %}
+        <section class="mb-4">
+            <h2 class="h5 mb-3">Helpful resources</h2>
+            <ul class="mb-0">
+                {% for resource in entity.resources %}
+                    <li>
+                        <a href="{{ resource.url }}" rel="nofollow noopener noreferrer" target="_blank">
+                            {{ resource.title }} <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+                        </a>
+                    </li>
+                {% endfor %}
+            </ul>
+        </section>
+    {% endif %}
+{% endmacro %}

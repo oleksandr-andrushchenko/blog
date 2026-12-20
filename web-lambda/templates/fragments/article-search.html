@@ -14,13 +14,13 @@
                aria-describedby="home-search-help"
                data-categories="{{ search_categories.items | tojson | forceescape }}"
                data-topics-url="{{ url('api-topics', absolute=True) }}">
-        <a href="{{ articles_url() }}" class="btn btn-dark d-flex align-items-center gap-2">
+        <a href="{{ articles_url() }}" class="btn btn-secondary d-flex align-items-center gap-2">
             <i class="bi bi-compass d-none d-sm-inline-block" aria-hidden="true"></i>
             <span class="d-sm-none">Browse</span>
             <span class="d-none d-sm-inline">Browse all articles</span>
         </a>
         <a href="{{ url('new-article') if cur_user else url('login', redirect_url=url('new-article')) }}"
-           class="btn btn-warning d-flex align-items-center gap-2"{% if not cur_user %} rel="nofollow"{% endif %}>
+           class="btn btn-dark d-flex align-items-center gap-2"{% if not cur_user %} rel="nofollow"{% endif %}>
             <i class="bi bi-pencil d-none d-sm-inline-block" aria-hidden="true"></i>
             <span class="d-sm-none">Write</span>
             <span class="d-none d-sm-inline">Write an article</span>
@@ -68,6 +68,7 @@
     })
     const finder = new Tagify(input, {
       mode: "select",
+      pasteAsTags: false,
       enforceWhitelist: true,
       tagTextProp: "name",
       whitelist: [],
@@ -93,8 +94,11 @@
 
     let timer
     let controller
-    finder.on("input", event => {
-      const query = event.detail.value.trim()
+    finder.on("input", event => search(event.detail.value))
+    finder.on("paste", () => search(finder.DOM.input.textContent))
+
+    function search(value) {
+      const query = value.trim()
       clearTimeout(timer)
       controller?.abort()
       finder.loading(false)
@@ -139,7 +143,7 @@
           if (!signal.aborted) finder.loading(false)
         }
       }, 250)
-    })
+    }
     finder.on("add", event => {
       const item = event.detail.data
       if (!["category", "topics"].includes(item.param)) return

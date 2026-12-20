@@ -1,0 +1,4 @@
+{% with h_tag_size=3, four_column_grid=true, eager_article_images=1 if first_row | default(false) else 0,
+        article_img_sizes={"1400px": "259px", "992px": "229px", "768px": "344px", "576px": "254px", "default": "calc(100vw - 26px)"} %}
+    {% include "fragments/articles.html" %}
+{% endwith %}

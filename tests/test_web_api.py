@@ -347,6 +347,8 @@ def check_latest_article_comments(doc, comments_count: int, comment_texts: list[
 
 
 def check_index(doc):
+    assert doc("#home-articles-count").text().strip() == "0"
+    assert doc("#home-users-count").text().strip() == "3"
     check_articles(doc, articles_count=0, unpublished_control=False, rejected_control=False, topics_control=False,
                    popular_control=False, article_aliases=list(article_ids.keys()), css_id="articles")
     check_articles(doc, articles_count=0, unpublished_control=False, rejected_control=False, topics_control=False,
@@ -484,6 +486,20 @@ def test_root_user_get_users(root_user_client):
                 css_id="users")
 
 
+@pytest.mark.parametrize("encoding", ["gzip", "identity", "br, gzip;q=0"])
+def test_public_html_compression(guest_client, encoding):
+    response = guest_client.get(f"{WEB_TEST_BASE_URL}/topics", headers={"Accept-Encoding": encoding}, timeout=30)
+    assert response.status_code == 200
+    assert pq(response.text)("#topics")
+    assert "Cookie" in response.headers["Vary"]
+    if encoding == "gzip":
+        assert response.headers["Content-Encoding"] == "gzip"
+        assert "Accept-Encoding" in response.headers["Vary"]
+        assert int(response.headers["Content-Length"]) < len(response.content)
+    else:
+        assert "Content-Encoding" not in response.headers
+
+
 def test_guest_user_get_articles(guest_client):
     doc = get_articles(guest_client)
     check_articles(doc, articles_count=0, unpublished_control=False, rejected_control=False, topics_control=True,
@@ -578,13 +594,25 @@ def test_regular_user_can_create_article_comment():
     assert resp.json().endswith(f"/articles/{article_id}")
 
 
-def test_index_shows_latest_article_comments(guest_client):
+def test_index_shows_latest_article_comments(guest_client, monkeypatch):
+    root = Path(os.environ.get("PROJECT_ROOT", Path(__file__).resolve().parents[1]))
+    for folder in ("shared", "api-lambda", "scripts"):
+        monkeypatch.syspath_prepend(str(root / folder))
+    import shared_utils
+    from backfill_comment_snapshots import refresh_comments
+
+    monkeypatch.setattr(shared_utils, "get_dynamodb_table", lambda: dynamodb_table)
+    monkeypatch.setattr(shared_utils, "get_dynamodb_table_name", lambda: dynamodb_table.name)
+
     article_id = str(uuid.uuid4())
     user_id = str(uuid.uuid4())
     now = int(time.time() * 1000)
     article_title = "Latest comments test article"
     article_ids["latest_comments"] = article_id
 
+    dynamodb_table.put_item(Item={
+        "pk": f"USER#{user_id}", "sk": "META", "id": user_id, "name": "Comment Author", "created_at": now,
+    })
     dynamodb_table.put_item(Item={
         "pk": f"POST#{article_id}",
         "sk": "META",
@@ -622,13 +650,23 @@ def test_index_shows_latest_article_comments(guest_client):
         })
         comment_texts.append(comment_text)
 
+    refresh_comments(dynamodb_table, article_id=article_id)
+    assert comment_texts[-1] not in get_index(guest_client)("#latest-article-comments").text()
+    refresh_comments(dynamodb_table, article_id=article_id, apply=True)
     doc = get_index(guest_client)
     check_latest_article_comments(doc, comments_count=3, comment_texts=list(reversed(comment_texts[-3:])))
     sections = doc('#latest-article-comments').closest('section').next_all('section')
     assert [section('h2').text() for section in sections.items()] == [
-        'How to use SysDesPro', 'What you can learn', 'Frequently asked questions',
+        'How it works', 'What you can learn', 'Frequently asked questions',
     ]
-    assert len(doc('section[aria-labelledby="homepage-faq"] h3')) == 6
+    assert len(doc('#homepage-how-it-works + .row h3')) == 4
+    assert len(doc('#home-faq .accordion-button.collapsed')) == 6
+    for button in doc('#home-faq .accordion-button').items():
+        target = button.attr('data-bs-target')
+        assert target == '#' + button.attr('aria-controls')
+        assert doc(target).attr('data-bs-parent') == '#home-faq'
+    assert doc('#articles[data-article-grid]').has_class('row-cols-xl-4')
+    assert doc('#articles').next_all('a.btn').text() == 'View all articles'
 
     comments = [pq(el).text() for el in doc("#latest-article-comments .article-comment").items()]
     assert comment_texts[5] in comments[0]
@@ -644,6 +682,7 @@ def test_index_shows_latest_article_comments(guest_client):
         UpdateExpression="SET title = :title",
         ExpressionAttributeValues={":title": "Updated discussion article title"},
     )
+    refresh_comments(dynamodb_table, article_id=article_id, apply=True)
     updated = get_index(guest_client)("#latest-article-comments").text()
     assert "Updated discussion article title" in updated
     assert article_title not in updated
@@ -656,6 +695,7 @@ def test_index_shows_latest_article_comments(guest_client):
                 ExpressionAttributeNames={"#status": "status"},
                 ExpressionAttributeValues={":status": status},
             )
+            refresh_comments(dynamodb_table, article_id=article_id, apply=True)
             hidden = get_index(guest_client)("#latest-article-comments").text()
             assert not any(text in hidden for text in comment_texts)
     finally:
@@ -665,6 +705,8 @@ def test_index_shows_latest_article_comments(guest_client):
             ExpressionAttributeNames={"#status": "status"},
             ExpressionAttributeValues={":status": "published"},
         )
+        refresh_comments(dynamodb_table, article_id=article_id, apply=True)
+    assert comment_texts[-1] in get_index(guest_client)("#latest-article-comments").text()
 
 
 @pytest.mark.parametrize(("legacy_path", "article_path"), [
@@ -961,7 +1003,7 @@ def test_user_edit_update_and_fragment_endpoints_success_and_failure(root_user_c
     ]
     assert edit_doc('#delete-account #delete-account-form')
     assert not form('#delete-account-form')
-    assert len(form('#notifications input[type="checkbox"]:checked')) == 9
+    assert len(form('#notifications input[type="checkbox"]:checked')) == 8
     assert form('.tab-pane.active').attr('id') == 'personal-info'
     assert form('#personal-info [name="name"]') and form('#personal-info [name="avatar_action"]')
     assert form('#links [name="website"]') and form('#links [name="github_username"]')
@@ -1069,7 +1111,7 @@ def test_article_create_and_new_page_endpoints_success_and_failure(guest_client)
     assert new_failure.status_code == 401
     check_auth_links_are_nofollow(pq(new_failure.text))
 
-    create_success = post(root_client, "/articles", json={
+    create_success = post(root_client, "/articles?return_to=edit", json={
         "title": "Functional endpoint coverage article",
         "content": ARTICLE_CONTENT,
         "topics": ["functional-topic", "coverage-topic"],
@@ -1080,6 +1122,7 @@ def test_article_create_and_new_page_endpoints_success_and_failure(guest_client)
         item for item in dynamodb_table.scan()["Items"]
         if item.get("title") == "Functional endpoint coverage article"
     )
+    assert create_success.json() == f"/articles/{article_item['id']}/edit"
     functional_state["article_id"] = article_item["id"]
     functional_state["article_slug"] = article_item["post_slug"]
     assert article_item["content"].endswith(
@@ -1416,13 +1459,18 @@ def test_categories_page_and_admin_update_endpoints(guest_client):
     assert category_entry.status_code == 200, category_entry.text
     category_entry = pq(category_entry.text)
     assert category_entry("main h1").text() == name
+    assert not category_entry("main h1").parent().has_class("border")
     assert category_entry("title").text().startswith("Distributed Architecture Guide |")
     assert category_entry('meta[name="description"]').attr("content") == collection('meta[name="description"]').attr("content")
     assert category_entry('meta[name="robots"]').attr("content") == "noindex, follow"
     assert urlsplit(category_entry('link[rel="canonical"]').attr("href")).path == "/categories/distributed-systems"
-    assert "Measure failure recovery time." in category_entry("main").text()
+    assert "Measure failure recovery time." in category_entry("#catalog-guide").text()
+    assert len(category_entry("#catalog-guide .accordion-button.collapsed")) == 3
+    assert category_entry("nav + #guide")
+    assert category_entry("#popular-articles ~ section #guide-questions")
+    assert category_entry('#guide-questions').closest('section').next('section')('a[href="https://example.com/architecture"]')
     assert category_entry('a[href="https://example.com/architecture"]').attr("rel") == "nofollow noopener noreferrer"
-    assert category_entry('a[href="/categories/distributed-systems#latest-articles"]')
+    assert category_entry('a[href="/categories/distributed-systems#popular-articles"]')
     assert not category_entry(f'a[href="{category_edit_path}"]')
 
     filtered = get(guest_client, "/categories?prefix=DISTRIBUTED%20AR")
@@ -1460,7 +1508,7 @@ def test_categories_page_and_admin_update_endpoints(guest_client):
     topic_entry = pq(topic_entry.text)
     assert topic_entry("title").text().startswith("Service Contracts Guide |")
     assert topic_entry('meta[property="og:description"]').attr("content") == topic_summary
-    assert topic_entry("main h3").eq(0).text() == "What is a service contract?"
+    assert topic_entry("#guide-questions h3").eq(0).text() == "What is a service contract?"
     assert topic_entry('[data-auth-action="subscribe"]')
     assert not topic_entry('a[href="/topics/functional-topic/edit"]')
     directory_response = guest_client.get(f"{WEB_TEST_BASE_URL}/topics?prefix=functional-topic", timeout=30)
@@ -1519,7 +1567,17 @@ def test_article_impression_comment_and_comment_update_endpoints_success_and_fai
     comment_failure = post(regular_client, f"/articles/{article_id}/comments", json={"text": ""})
     assert comment_failure.status_code == 422
 
-    update_success = patch(regular_client, f"/articles/{article_id}/comments/{encoded_comment_id}", json={
+    comment_path = f"/articles/{article_id}/comments/{encoded_comment_id}"
+    retired = guest_client.post(os.environ["API_TEST_BASE_URL"] + comment_path + "/impression",
+                                json={"action": "like"}, timeout=30)
+    assert retired.status_code == 404
+    # A legacy comment stays editable even if the record contains old vote totals.
+    dynamodb_table.update_item(
+        Key={"pk": comment_item["pk"], "sk": comment_item["sk"]},
+        UpdateExpression="SET likes_count = :one, dislikes_count = :one",
+        ExpressionAttributeValues={":one": 1},
+    )
+    update_success = patch(regular_client, comment_path, json={
         "text": "Updated functional endpoint comment",
     })
     assert update_success.status_code == 200, update_success.text
@@ -1534,13 +1592,15 @@ def test_article_impression_comment_and_comment_update_endpoints_success_and_fai
     assert len(comments_schema["comment"]) == 1
     assert comments_schema["comment"][0]["text"] == "Updated functional endpoint comment"
     comment_id_fragment = comments_schema["comment"][0]["@id"].rsplit("#", 1)[-1]
-    assert comments_doc(f"article#{comment_id_fragment}")
+    assert comments_doc(f"article#{comment_id_fragment} [data-reply-to]")
+    assert not comments_doc(".article-comment .comment-impressions")
     assert comments_doc(f'time[datetime="{comments_schema["comment"][0]["datePublished"]}"]')
 
     comments_fragment = get(regular_client, f"/articles/{article_id}/comments-fragment?limit=1")
     assert comments_fragment.status_code == 200, comments_fragment.text
     assert "Updated functional endpoint comment" in comments_fragment.text
     assert "article-comment" in comments_fragment.text
+    assert not pq(comments_fragment.text)(".comment-impressions")
     missing_fragment = get(guest_client, "/articles/missing-article/comments-fragment")
     assert missing_fragment.status_code == 404
 
@@ -2060,6 +2120,11 @@ def test_related_articles_autoload_pages_are_public_unique_and_source_scoped(gue
     page = get(guest_client, f'/articles/{source_id}')
     assert page.status_code == 200, page.text
     doc = pq(page.text)
+    assert doc('aside #article-category')
+    assert len(doc('#article-topics .topic')) == 2
+    assert doc('#article-topics + #comments')
+    assert doc('#comments ~ #author-article-section')
+    assert doc('#author-article-section ~ section #related-articles')
     cards = doc('#related-articles > .article')
     assert len(cards) == 10
     seen = [urlsplit(card('.card-title').parent().attr('href')).path for card in cards.items()]
@@ -2107,6 +2172,8 @@ def test_guest_article_controls_preserve_return_url_and_keep_support_public(gues
         response = get(guest_client, f"/articles/{article_id}?source=controls&ref=guest")
         assert response.status_code == 200, response.text
         doc = pq(response.text)
+        assert doc("article[data-article-id] > .article-badges + header.bg-light:not(.border) h1")
+        assert doc("header.bg-light + #article-controls + .article-content")
         assert len(doc("#article-controls .article-impressions")) == 1
         assert len(doc("#article-controls .share")) == 1
         assert not doc("#article-controls .btn-article-like, #article-controls .btn-article-dislike")
@@ -2399,15 +2466,6 @@ def test_engagement_endpoints_and_notifications_end_to_end(guest_client):
     seen |= set(directory.glob('*.eml'))
     comment_response = post(actor, path + '/comments', json={'text': 'A useful discussion.'})
     assert comment_response.status_code == 200, comment_response.text
-    records = dynamodb_table.query(KeyConditionExpression='pk = :pk',
-                                   ExpressionAttributeValues={':pk': 'POST#' + item['id']})['Items']
-    comment = next(record for record in records if record['sk'].startswith('COMMENT#'))
-    reaction_path = path + '/comments/' + quote(comment['id'], safe='') + '/impression'
-    assert post(guest_client, reaction_path, json={'action': 'like'}).status_code == 401
-    for action, likes, dislikes in [('like', 1, 0), ('dislike', 0, 1), ('dislike', 0, 0)]:
-        result = post(owner, reaction_path, json={'action': action})
-        assert result.status_code == 200, result.text
-        assert result.json() == {'likes_count': likes, 'dislikes_count': dislikes}
     assert get_dynamodb_user(owner_id)['article_comments_received_count'] == 1
     assert get_dynamodb_user(actor_id)['article_comments_given_count'] == 1
     event = {'channel': 'email_share_click', 'event_id': str(uuid.uuid4())}
@@ -3254,11 +3312,15 @@ def test_home_article_finder_uses_public_categories_topics_and_existing_listings
     }
     assert draft_category not in categories
     assert all(item['published_articles_count'] > 0 for item in categories.values())
-    article_count = homepage('#homepage-article-count')
+    statistics = homepage('dl[aria-label="Catalog statistics"]')
     total = sum(item['published_articles_count'] for item in categories.values())
-    assert article_count('.badge').text() == f'{total:,}'
-    assert 'published articles to explore' in article_count.text()
-    assert 'Meet the community' in article_count.parent().text()
+    assert statistics('#home-articles-count').text().strip() == f'{total:,}'
+    for route, label in [('articles', 'Articles'), ('categories', 'Categories'),
+                         ('topics', 'Topics'), ('users', 'Members')]:
+        link = statistics(f'a[aria-describedby="home-{route}-count"]')
+        assert link.text().strip() == label
+        assert urlsplit(link.attr('href')).path == f'/{route}'
+        assert statistics(f'#home-{route}-count').text().strip()
     listing_path = urlsplit(form.attr('action')).path
     assert listing_path == '/articles'
     assert form(f'a[href="{form.attr("action")}"]')

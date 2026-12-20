@@ -2,7 +2,7 @@
 import re
 
 from app_config import config, get_publisher_enabled
-from catalog_content import MIN_INDEXABLE_ARTICLES
+from catalog_content import index_article_archive, index_catalog_entry
 from query_dtos import ArticleStatus, ArticleQueryType, TopicQueryType, UserQueryType, UserStatus
 from shared_utils import get_html_content, html_to_text
 
@@ -62,7 +62,13 @@ def get_topics_page_metadata(query):
     return result
 
 
-def get_categories_page_metadata():
+def get_categories_page_metadata(query=None):
+    if query and query.type == "popular":
+        result = simple_metadata("Popular Categories",
+            subtitle="Browse engineering areas ranked by published article count",
+            description="Find the most active system design categories by the number of published articles in each area.")
+        result["title"] = metadata_title("Popular System Design Categories")
+        return result
     result = simple_metadata('Categories',
         subtitle='Choose an engineering area to explore architecture, databases, distributed systems, and production practices',
         description='Find system design articles by category, including architecture, databases, distributed systems, cloud infrastructure, and reliability.')
@@ -122,6 +128,8 @@ def get_articles_page_metadata(context):
             count = getattr(category, 'published_articles_count', None)
         elif topic and len(query.topics) == 1 and not query.category:
             count = getattr(topic, 'articles_count', None)
+    published = len(context.get("articles") or []) if query.status == ArticleStatus.PUBLISHED else 0
+    result["robots"] = "index, follow" if index_article_archive(published, offset=query.offset) else "noindex, follow"
     result['title'] = metadata_title(heading, count=count)
     return result
 
@@ -132,13 +140,13 @@ def page_metadata_for(template, context):
     if template == 'topics.html':
         return get_topics_page_metadata(context.get('topics_query'))
     if template == 'categories.html':
-        return get_categories_page_metadata()
+        return get_categories_page_metadata(context.get("category_query"))
     if template == "catalog-entry.html":
         entity = context["entity"]
         return {
             "title": f"{entity.meta_title or entity.name + ' — System Design'} | {config['site_name']}",
             "description": entity.meta_description or entity.description or f"Explore system design articles about {entity.name}.",
-            "robots": "index, follow" if context["article_count"] >= MIN_INDEXABLE_ARTICLES else "noindex, follow",
+            "robots": "index, follow" if index_catalog_entry(context["article_count"]) else "noindex, follow",
         }
     if template == 'articles.html':
         return get_articles_page_metadata(context)

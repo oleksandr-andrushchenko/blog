@@ -9,7 +9,8 @@
 {% set topics_active = current_route in ["topics", "topic", "edit-topic"] %}
 {% set users_active = current_route in ["users", "users-by-slugs", "user", "edit-user", "user-by-slug"] %}
 {% set css_filenames = [
-    "https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/css/bootstrap.min.css",
+    static_url('vendor/bootstrap-5.3.7/bootstrap.min.css'),
+    static_url('vendor/bootstrap-icons-1.13.1/bootstrap-icons.css', _=css_cache_counter),
     static_url('styles.css', _=css_cache_counter),
 ] %}
 
@@ -17,16 +18,35 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
-    {% if layout_assets.tagify | default(false) %}
-        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@yaireo/tagify/dist/tagify.css">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    {% if static_base_url %}
+        <link rel="preconnect" href="{{ static_base_url }}" crossorigin>
     {% endif %}
-    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-    <link rel="preconnect" href="https://unpkg.com" crossorigin>
+    {% for css_filename in css_filenames %}
+        <link rel="stylesheet" href="{{ css_filename }}" crossorigin="anonymous">
+    {% endfor %}
+    {% include "fragments/fonts.html" %}
+    {% include "fragments/icon-font-preload.html" %}
+    {% if layout_assets.tagify %}
+        <link rel="stylesheet" href="{{ static_url('vendor/tagify-4.39.0/tagify.css') }}"
+              {% if layout_assets.defer_tagify_css %}media="print" onload="this.media='all'"{% endif %}>
+    {% endif %}
+    <script>
+      let showCookieAlert = true
+      try { showCookieAlert = !localStorage.getItem("cookiesAccepted") } catch {}
+      if (showCookieAlert) {
+        document.documentElement.classList.add("show-cookie-alert")
+        document.addEventListener("click", function acceptCookies(event) {
+          if (!event.target.closest("#accept-cookies")) return
+          try { localStorage.setItem("cookiesAccepted", "true") } catch {}
+          document.getElementById("cookie-alert").remove()
+          document.removeEventListener("click", acceptCookies)
+        })
+      }
+    </script>
 
     {% if app_stage == "prod" and google_analytics_id %}
         <!-- Google tag (gtag.js) -->
-        <script async src="https://www.googletagmanager.com/gtag/js?id={{ google_analytics_id | urlencode }}"></script>
         <script>
           window.dataLayer = window.dataLayer || []
 
@@ -38,8 +58,6 @@
           gtag("config", {{ google_analytics_id | tojson }})
         </script>
     {% endif %}
-
-    <meta name="viewport" content="width=device-width, initial-scale=1">
 
     <title>{{ meta_title or site_title }}</title>
     <meta name="description" content="{{ meta_desc }}"/>
@@ -122,10 +140,9 @@
         <link rel="manifest" href="{{ static_url("site.webmanifest") }}"/>
     {% endif %}
 
-    {% for css_filename in css_filenames %}
-        <link rel="stylesheet" href="{{ css_filename }}" crossorigin="anonymous">
-    {% endfor %}
-    {% include "fragments/fonts.html" %}
+    {% if app_stage == "prod" and google_analytics_id %}
+        <script async fetchpriority="low" src="https://www.googletagmanager.com/gtag/js?id={{ google_analytics_id | urlencode }}"></script>
+    {% endif %}
 </head>
 
 <body class="d-flex flex-column min-vh-100">
@@ -277,11 +294,11 @@
     {% endif %}
 
     <!-- Cookie alert -->
-    <div class="alert alert-secondary alert-dismissible fade fixed-bottom m-0" role="alert" id="cookie-alert">
-        <div class="container d-flex justify-content-between align-items-center">
+    <div class="alert bg-light border-top shadow fixed-bottom rounded-0 m-0 small" role="alert" id="cookie-alert">
+        <div class="container d-flex gap-3 justify-content-between align-items-center">
             <div>
-                This website uses cookies to ensure you get the best experience.
-                <a href="{{ url('policy') }}" class="alert-link">Learn more</a>.
+                This site uses cookies for sign-in and analytics.
+                <a href="{{ url('policy') }}" class="link-dark fw-semibold">Privacy policy</a>.
             </div>
             <button type="button" class="btn btn-dark btn-sm bi bi-check2-all" id="accept-cookies"> Accept</button>
         </div>
@@ -295,30 +312,30 @@
         <nav aria-label="Footer navigation">
             <ul class="nav justify-content-center row-gap-2 column-gap-4">
                 <li class="nav-item">
-                    <a class="nav-link p-0 link-secondary{% if categories_active %} active{% endif %}"
+                    <a class="nav-link p-0 link-dark{% if categories_active %} active{% endif %}"
                        href="{{ url("categories") }}"{% if categories_active %}
                        aria-current="page"{% endif %}>Categories</a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link p-0 link-secondary{% if articles_active %} active{% endif %}" href="{{ articles_url() }}"
+                    <a class="nav-link p-0 link-dark{% if articles_active %} active{% endif %}" href="{{ articles_url() }}"
                             {% if articles_active %} aria-current="page"{% endif %}>Articles</a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link p-0 link-secondary{% if topics_active %} active{% endif %}"
+                    <a class="nav-link p-0 link-dark{% if topics_active %} active{% endif %}"
                        href="{{ url("topics") }}"{% if topics_active %}
                        aria-current="page"{% endif %}>Topics</a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link p-0 link-secondary{% if users_active %} active{% endif %}" href="{{ users_url() }}"
+                    <a class="nav-link p-0 link-dark{% if users_active %} active{% endif %}" href="{{ users_url() }}"
                             {% if users_active %} aria-current="page"{% endif %}>Community</a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link p-0 link-secondary" href="{{ url("earn") }}">
+                    <a class="nav-link p-0 link-dark" href="{{ url("earn") }}">
                         <i class="bi bi-stars" aria-hidden="true"></i> Creators
                     </a>
                 </li>
                 <li class="nav-item">
-                    <a class="nav-link p-0 link-secondary" href="{{ url("contacts") }}">Contacts</a>
+                    <a class="nav-link p-0 link-dark" href="{{ url("contacts") }}">Contacts</a>
                 </li>
             </ul>
         </nav>
@@ -334,33 +351,32 @@
         <div class="mt-4 pt-3 border-top d-flex flex-column flex-lg-row justify-content-between align-items-center gap-3">
             <nav aria-label="Legal and privacy">
                 <ul class="nav justify-content-center small row-gap-2 column-gap-3">
-                    <li class="nav-item"><a class="nav-link p-0 link-secondary" href="{{ url('policy') }}">Privacy</a></li>
-                    <li class="nav-item"><a class="nav-link p-0 link-secondary" href="{{ url('rules') }}">Rules</a></li>
-                    <li class="nav-item"><a class="nav-link p-0 link-secondary" href="{{ url('terms') }}">Terms</a></li>
-                    <li class="nav-item"><a class="nav-link p-0 link-secondary" href="{{ url('terms') }}#content-reuse">Content reuse</a></li>
-                    <li class="nav-item"><a class="nav-link p-0 link-secondary" href="{{ url('account-deletion') }}">Account deletion</a></li>
+                    <li class="nav-item"><a class="nav-link p-0 link-dark" href="{{ url('policy') }}">Privacy</a></li>
+                    <li class="nav-item"><a class="nav-link p-0 link-dark" href="{{ url('rules') }}">Rules</a></li>
+                    <li class="nav-item"><a class="nav-link p-0 link-dark" href="{{ url('terms') }}">Terms</a></li>
+                    <li class="nav-item"><a class="nav-link p-0 link-dark" href="{{ url('terms') }}#content-reuse">Content reuse</a></li>
+                    <li class="nav-item"><a class="nav-link p-0 link-dark" href="{{ url('account-deletion') }}">Account deletion</a></li>
                 </ul>
             </nav>
-            <span class="text-secondary small text-nowrap">&copy; {{ footer_current_year }} {{ site_name }}</span>
+            <span class="text-body-secondary small text-nowrap">&copy; {{ footer_current_year }} {{ site_name }}</span>
         </div>
     </div>
 </footer>
 
 <!--bs-->
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/js/bootstrap.bundle.min.js"
+<script src="{{ static_url('vendor/bootstrap-5.3.7/bootstrap.bundle.min.js') }}"
         integrity="sha384-ndDqU0Gzau9qJ1lfW4pNLlhNTkCfHzAVBReH9diLvGRem5+R9g2FzA8ZGN954O5Q"
         crossorigin="anonymous" defer></script>
 <!--form validation-->
 {% if layout_assets.validation | default(false) %}
-    <script src="https://unpkg.com/just-validate@latest/dist/just-validate.production.min.js" defer></script>
+    <script src="{{ static_url('vendor/just-validate-4.3.0/just-validate.production.min.js') }}" defer></script>
 {% endif %}
 {% if layout_assets.tagify | default(false) %}
     <!-- topics input -->
-    <script src="https://cdn.jsdelivr.net/npm/@yaireo/tagify" defer></script>
-    <script src="https://cdn.jsdelivr.net/npm/@yaireo/tagify/dist/tagify.polyfills.min.js" defer></script>
+    <script src="{{ static_url('vendor/tagify-4.39.0/tagify.js') }}" defer></script>
 {% endif %}
 <!--jquery-->
-<script src="https://code.jquery.com/jquery-3.7.1.min.js"
+<script src="{{ static_url('vendor/jquery-3.7.1/jquery.min.js') }}"
         integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous" defer></script>
 <!--editor-->
 {% if tinymce_api_key and layout_assets.editor | default(false) %}
@@ -405,11 +421,20 @@
     </noscript>
 {% endif %}
 {% if layout_assets.masonry | default(false) %}
-    <script src="https://cdn.jsdelivr.net/npm/masonry-layout@4.2.2/dist/masonry.pkgd.min.js"
+    <script src="{{ static_url('vendor/masonry-layout-4.2.2/masonry.pkgd.min.js') }}"
             integrity="sha384-GNFwBvfVxBkLMJpYMOABq3c+d3KnQxudP/mGPkzpZSTYykLBNsZEnG2D9G/X/+7D"
             crossorigin="anonymous" defer></script>
 {% endif %}
 <script src="{{ static_url('scripts.js', _=js_cache_counter) }}" defer></script>
+{% if layout_assets.validation or layout_assets.forms %}
+    <script src="{{ static_url('forms.js', _=js_cache_counter) }}" defer></script>
+{% endif %}
+{% if layout_assets.tagify and current_route not in ["index", "utils"] %}
+    <script src="{{ static_url('topic-input.js', _=js_cache_counter) }}" defer></script>
+{% endif %}
+{% if cur_user and cur_user.status == UserStatus.ACTIVE %}
+    <script src="{{ static_url('notifications.js', _=js_cache_counter) }}" defer></script>
+{% endif %}
 {% if cur_user %}
     <div class="modal fade" id="registration-welcome" tabindex="-1" aria-labelledby="registration-welcome-title" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">

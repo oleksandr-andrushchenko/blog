@@ -3,10 +3,10 @@
     <p class="mb-0">Connect another login method to use it with this profile and keep access to your articles.</p>
     <div id="login-method-status" role="status" aria-live="polite"></div>
     <details class="align-self-start" id="connect-login-method">
-        <summary class="btn btn-outline-dark">Connect another login method</summary>
+        <summary class="btn btn-light">Connect another login method</summary>
         <div class="d-flex flex-wrap gap-2 mt-2" id="login-provider-choices">
             {% for provider, label, icon in login_providers %}
-                <button type="button" class="btn btn-outline-dark" data-login-provider="{{ provider }}" disabled>
+                <button type="button" class="btn btn-light" data-login-provider="{{ provider }}" disabled>
                     <i class="bi bi-{{ icon }} me-1" aria-hidden="true"></i>Continue with {{ label }}
                 </button>
             {% endfor %}

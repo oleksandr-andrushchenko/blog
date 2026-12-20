@@ -35,7 +35,8 @@ def test_sitemap_escapes_urls_paginates_topics_and_uses_real_dates(monkeypatch):
         return [topic] if query.offset is None else [last_topic]
 
     monkeypatch.setattr(api_utils, "verify_authorization", lambda *a: None)
-    monkeypatch.setattr(api_utils, "get_url", lambda req, name, absolute, slug=None:
+    monkeypatch.setattr(api_utils, "get_url", lambda req, name, absolute, slug=None, **kw:
+                        f"https://example.com/{name}?type={kw['type']}" if "type" in kw else
                         f"https://example.com/{name}/{slug}" if slug else f"https://example.com/{name}?a=1&b=2")
     monkeypatch.setattr(api_utils, "get_articles_url", lambda req, **kw:
                         f"https://example.com/{kw['type']}/{kw.get('category') or '/'.join(kw['topics'])}/articles")
@@ -44,7 +45,7 @@ def test_sitemap_escapes_urls_paginates_topics_and_uses_real_dates(monkeypatch):
     monkeypatch.setattr(api_utils, "get_categories", lambda: [
         SimpleNamespace(slug="architecture", published_articles_count=3),
         SimpleNamespace(slug="empty", published_articles_count=0)])
-    monkeypatch.setattr(api_utils, "get_latest_articles", lambda query: [
+    monkeypatch.setattr(api_utils, "get_latest_articles", lambda query, *, cards_only: [
         SimpleNamespace(updated_at=1_700_000_000_000, published_at=1_650_000_000_000, created_at=1_600_000_000_000, offset=None)])
     monkeypatch.setattr(api_utils, "get_article_url", lambda *a, **kw: "https://example.com/@author/article")
     monkeypatch.setattr(api_utils, "get_latest_users", lambda query: [])
@@ -61,6 +62,8 @@ def test_sitemap_escapes_urls_paginates_topics_and_uses_real_dates(monkeypatch):
     assert count == len(urls) == len(set(urls))
     assert queries == [None, topic_cursor]
     assert "https://example.com/policy?a=1&b=2" in urls
+    for directory in ("topics", "categories"):
+        assert f"https://example.com/{directory}?type=popular" in urls
     assert "https://example.com/latest/queues/articles" in urls
     assert "https://example.com/topic/queues" in urls
     assert "https://example.com/topic/cache" not in urls
@@ -172,7 +175,7 @@ def test_category_topic_filter_fills_page_and_keeps_scanned_cursor(monkeypatch, 
         "page-two": [SimpleNamespace(id="skip-again", topics=[], offset="page-three")],
         "page-three": [] if empty_final_page else [SimpleNamespace(id="second", topics=["queues"], offset="page-four")],
     }
-    def fetch(page_query, user):
+    def fetch(page_query, user, *, cards_only=False):
         calls.append((page_query.limit, page_query.offset))
         return pages[page_query.offset]
     monkeypatch.setattr(shared_utils, "get_latest_articles", fetch)
@@ -196,7 +199,8 @@ def test_sitemap_consumes_article_and_profile_pages_with_real_fallback_dates(mon
     user_cursor = shared_utils.encode_offset({"pk": "USER#first", "sk": "META", "user_status_pk": "USER#active", "created_at": 1})
     saved = {}
     article_offsets, user_offsets = [], []
-    def articles(query):
+    def articles(query, *, cards_only):
+        assert cards_only
         article_offsets.append(query.offset)
         return [SimpleNamespace(id="first" if query.offset is None else "second",
                                 updated_at=None, published_at=1_700_000_000_000,
@@ -208,7 +212,7 @@ def test_sitemap_consumes_article_and_profile_pages_with_real_fallback_dates(mon
                                 updated_at=None, created_at=1_600_000_000_000,
                                 offset=user_cursor if query.offset is None else None)]
     monkeypatch.setattr(api_utils, "verify_authorization", lambda *a: None)
-    monkeypatch.setattr(api_utils, "get_url", lambda req, route, absolute: f"https://example.com/{route}")
+    monkeypatch.setattr(api_utils, "get_url", lambda req, route, absolute, **kw: f"https://example.com/{route}")
     monkeypatch.setattr(api_utils, "get_articles_url", lambda req, **kw: f"https://example.com/{kw['type']}/articles")
     monkeypatch.setattr(api_utils, "get_users_url", lambda req, **kw: f"https://example.com/{kw['type']}/users")
     monkeypatch.setattr(api_utils, "get_article_url", lambda req, article, **kw: f"https://example.com/articles/{article.id}")

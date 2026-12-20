@@ -41,13 +41,12 @@
     {% set setup_url = url("edit-user", user_id=cur_user.id) ~ "#earn" if cur_user else url("login", redirect_url=url("earn")) %}
     {% set integrations_url = url("edit-user", user_id=cur_user.id) ~ "#integrations" if cur_user else url("login", redirect_url=url("earn")) %}
     <article class="d-flex flex-column gap-5">
-        <header class="bg-primary-subtle rounded-3 p-4 p-lg-5">
-            <p class="text-primary-emphasis fw-semibold">For creators</p>
+        <header class="bg-dark-subtle rounded-3 p-4 p-lg-5">
+            <p class="fw-semibold">For creators</p>
             <h1 class="display-5 fw-bold">{{ h1 }}</h1>
-            <p class="lead mt-3">Give your ideas a home and help readers discover your expertise.</p>
             <p>Publish system design guides, explain your decisions, and build a portfolio of useful articles.
                 Invite readers to support your next piece and bring your work to your Telegram and Threads audiences.</p>
-            <div class="d-flex flex-wrap gap-3 text-primary-emphasis">
+            <div class="d-flex flex-wrap gap-3">
                 <span><i class="bi bi-cup-hot me-1" aria-hidden="true"></i> Reader support</span>
                 <span><i class="bi bi-people me-1" aria-hidden="true"></i> Community feedback</span>
                 <span><i class="bi bi-megaphone me-1" aria-hidden="true"></i> Tools to grow your audience</span>
@@ -56,7 +55,7 @@
                 <a href="{{ share_url }}" class="btn btn-dark"{% if not cur_user %} rel="nofollow"{% endif %}>
                     <i class="bi bi-pencil" aria-hidden="true"></i> Write an article
                 </a>
-                <a href="{{ url('earn') }}#creator-tools" class="btn btn-dark">
+                <a href="{{ url('earn') }}#creator-tools" class="btn btn-secondary">
                     <i class="bi bi-grid" aria-hidden="true"></i> Explore creator tools
                 </a>
             </div>
@@ -90,7 +89,7 @@
                 Earnings are not guaranteed.</p>
         </section>
 
-        <section class="bg-primary-subtle rounded-3 p-4 p-lg-5" aria-labelledby="start-sharing">
+        <section class="bg-dark-subtle rounded-3 p-4 p-lg-5" aria-labelledby="start-sharing">
             <h2 id="start-sharing" class="h3">Your next article could start a conversation</h2>
             <ol class="ps-3 mb-4">
                 <li class="mb-2"><strong>Make it yours.</strong> Add your bio, website, and support links to your profile.</li>
@@ -103,7 +102,7 @@
                 <a href="{{ share_url }}" class="btn btn-dark"{% if not cur_user %} rel="nofollow"{% endif %}>
                     <i class="bi bi-pencil" aria-hidden="true"></i> Write an article
                 </a>
-                <a href="{{ articles_url() }}" class="btn btn-dark">
+                <a href="{{ articles_url() }}" class="btn btn-secondary">
                     <i class="bi bi-compass" aria-hidden="true"></i> Browse articles
                 </a>
             </div>

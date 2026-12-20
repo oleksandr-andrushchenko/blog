@@ -24,7 +24,7 @@
         {% set crumbs.items = crumbs.items + [{"@type": "ListItem", "position": loop.index, "name": label, "item": url}] %}
     {% endfor %}
     {% set preview = namespace(items=[]) %}
-    {% for article in latest_articles + popular_articles %}
+    {% for article in popular_articles %}
         {% set preview.items = preview.items + [{"@type": "ListItem", "position": loop.index,
             "name": article.title, "url": article_url(article, absolute=True)}] %}
     {% endfor %}
@@ -51,52 +51,48 @@
 {% endblock %}
 
 {% block content %}
+    {% from "fragments/catalog-guide.html" import guide, references %}
     {% set show_subscription = is_topic and (not cur_user or cur_user.status == UserStatus.ACTIVE) %}
     {% set show_sidebar = entity.image_filename or show_subscription %}
-    <div class="row g-3 align-items-start mb-4">
+    <div class="row g-4 align-items-start mb-4">
         <div class="{{ ({"def": 12, "lg": 8} if show_sidebar else {"def": 12}) | col_classes }}">
-            <h1>{{ entity.name }}</h1>
-            {% if entity.description %}
-                <p>{{ entity.description }}</p>
-            {% endif %}
-            <div class="mb-3">
+            <header class="bg-light p-3 rounded-3 mb-3 d-flex flex-column gap-2">
+                <h1 class="mb-0">{{ entity.name }}</h1>
+                {% if entity.description %}
+                    <p class="mb-0">{{ entity.description }}</p>
+                {% endif %}
                 {% with count=article_count %}
                     {% include "fragments/catalog-article-count.html" %}
                 {% endwith %}
-            </div>
-            <nav class="d-flex flex-wrap gap-2 mb-4" aria-label="{{ entity.name }} sections">
-                <a class="btn btn-outline-dark btn-sm" href="{{ canonical_path }}#latest-articles">
-                    <i class="bi bi-clock" aria-hidden="true"></i> Latest articles
+            </header>
+            <nav class="d-flex flex-wrap gap-2" aria-label="{{ entity.name }} sections">
+                <a class="btn btn-light btn-sm" href="{{ canonical_path }}#popular-articles">
+                    <i class="bi bi-stars" aria-hidden="true"></i> Popular articles
                 </a>
-                {% if popular_articles %}
-                    <a class="btn btn-outline-dark btn-sm" href="{{ canonical_path }}#popular-articles">
-                        <i class="bi bi-stars" aria-hidden="true"></i> Popular articles
-                    </a>
-                {% endif %}
                 {% if related_topics %}
-                    <a class="btn btn-outline-dark btn-sm" href="{{ canonical_path }}#related-topics">
+                    <a class="btn btn-light btn-sm" href="{{ canonical_path }}#related-topics">
                         <i class="bi bi-tags" aria-hidden="true"></i> Related topics
                     </a>
                 {% endif %}
                 {% if related_categories %}
-                    <a class="btn btn-outline-dark btn-sm" href="{{ canonical_path }}#related-categories">
+                    <a class="btn btn-light btn-sm" href="{{ canonical_path }}#related-categories">
                         <i class="bi bi-collection" aria-hidden="true"></i> Related categories
                     </a>
                 {% endif %}
                 {% if entity.official_url %}
-                    <a class="btn btn-outline-dark btn-sm" href="{{ entity.official_url }}" rel="nofollow noopener noreferrer" target="_blank">
+                    <a class="btn btn-light btn-sm" href="{{ entity.official_url }}" rel="nofollow noopener noreferrer" target="_blank">
                         <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i> Official website
                     </a>
                 {% endif %}
                 {% if cur_user and cur_user.status == UserStatus.ACTIVE and (
                     (is_topic and check_auth(cur_user, Permission.READ_TOPIC, entity) and check_auth(cur_user, Permission.UPDATE_TOPIC, entity))
                     or (not is_topic and check_auth(cur_user, Permission.UPDATE_CATEGORY))) %}
-                    <a class="btn btn-outline-dark btn-sm" href="{{ url(edit_route, slug=entity.slug) }}">
+                    <a class="btn btn-light btn-sm" href="{{ url(edit_route, slug=entity.slug) }}">
                         <i class="bi bi-pencil-square" aria-hidden="true"></i> Edit {{ entry_type }}
                     </a>
                 {% endif %}
             </nav>
-            {% include "fragments/catalog-guide.html" %}
+            {{ guide(entity) }}
         </div>
         {% if show_sidebar %}
             <aside class="{{ {"def": 12, "lg": 4} | col_classes }}">
@@ -107,7 +103,8 @@
                 {% elif entity.image_filename %}
                     <div class="ratio ratio-1x1 rounded overflow-hidden">
                         {% with filename=entity.image_filename, alt=entity.name, img_class="w-100 h-100 object-fit-cover",
-                                img_sizes={"992px": "420px", "default": "100vw"}, decoding="async" %}
+                                img_sizes={"1400px": "336px", "992px": "296px", "default": "100vw"},
+                                loading="eager", fetchpriority="high", decoding="async" %}
                             {% include "fragments/image.html" %}
                         {% endwith %}
                     </div>
@@ -115,23 +112,10 @@
             </aside>
         {% endif %}
     </div>
-    {% with section_id="latest-articles", heading="Latest articles", articles=latest_articles,
-            article_sort="latest", has_more=more_latest %}
-        {% include "fragments/catalog-article-preview.html" %}
-    {% endwith %}
-    {% if popular_articles %}
-        {% with section_id="popular-articles", heading="Popular articles", articles=popular_articles,
-                article_sort="popular", has_more=more_popular %}
-            {% include "fragments/catalog-article-preview.html" %}
-        {% endwith %}
-    {% endif %}
+    {% include "fragments/catalog-article-preview.html" %}
     {% if related_topics %}
         <section id="related-topics" class="mb-4">
-            <h2 class="h5 mb-0">Related topics</h2>
-            <p class="small text-secondary mb-3">
-                {% if is_topic %}Find topics covered alongside {{ entity.name }}
-                {% else %}Explore topics covered by articles in this category{% endif %}
-            </p>
+            <h2 class="h5 mb-3">Related topics</h2>
             <div class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3">
                 {% with topics=related_topics, topic_heading_level=3 %}
                     {% include "fragments/topics.html" %}
@@ -141,15 +125,16 @@
     {% endif %}
     {% if related_categories %}
         <section id="related-categories" class="mb-4">
-            <h2 class="h5 mb-0">Related categories</h2>
-            <p class="small text-secondary mb-3">Browse categories with articles about {{ entity.name }}</p>
-            <div class="{{ {"def": 1, "lg": 2, "xl": 3} | row_classes }} g-3">
+            <h2 class="h5 mb-3">Related categories</h2>
+            <div class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3">
                 {% for category in related_categories %}
-                    {% with category_heading_tag="h3" %}
+                    {% with category_heading_tag="h3",
+                            category_img_sizes={"1400px": "113px", "992px": "100px", "768px": "113px", "576px": "83px", "default": "calc((100vw - 26px) / 3)"} %}
                         {% include "fragments/category.html" %}
                     {% endwith %}
                 {% endfor %}
             </div>
         </section>
     {% endif %}
+    {{ references(entity) }}
 {% endblock %}

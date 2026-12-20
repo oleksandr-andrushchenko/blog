@@ -17,21 +17,14 @@
             {"id": "membership", "name": "Membership", "text": "Become a member"},
         ] %}
     {% endif %}
-    <div class="creator-support-link mb-4">
-        <section class="card shadow-sm{% if support_preview %} opacity-50{% endif %}">
+    <div class="creator-support-link{% if not support_article | default(false) %} mb-4{% endif %}">
+        <section class="card bg-dark-subtle shadow-sm{% if support_preview %} opacity-50{% endif %}">
             <div class="card-body">
                 <div class="h4 card-title">
                     <i class="bi bi-lightbulb" aria-hidden="true"></i>
                     {{ "Support the author" if support_article | default(false) else "Support " ~ user.name ~ "’s work" }}
                 </div>
-                <p class="card-text">
-                    {% if support_article | default(false) %}
-                        Show your appreciation for {{ user.name }}.
-                    {% else %}
-                        Help them bring more ideas to the community.
-                    {% endif %}
-                </p>
-                <div class="d-flex flex-wrap gap-2 mb-2">
+                <div class="d-flex flex-wrap gap-2">
                     {% for link in support.links %}
                         {% set label = link.text or ('Support on ' ~ link.name) %}
                         {% if support_preview %}
@@ -56,17 +49,10 @@
                     {% endif %}
                 </div>
                 {% if support_owner_view and support_article | default(false) and support.links and not support_preview %}
-                    <p class="small mb-2">Reader clicks on this article:
+                    <p class="small mt-2 mb-0">Reader clicks on this article:
                         {% for link in support.links %}{{ link.name }}: {{ article.support_link_click_counts.get(link.id, 0) }}{% if not loop.last %}, {% endif %}{% endfor %}
                     </p>
                 {% endif %}
-                <p class="card-text mb-0">
-                    {% if support_article | default(false) %}
-                        Your support helps them keep creating and sharing.
-                    {% else %}
-                        Every contribution supports their next creation.
-                    {% endif %}
-                </p>
             </div>
         </section>
         {% if support_preview %}

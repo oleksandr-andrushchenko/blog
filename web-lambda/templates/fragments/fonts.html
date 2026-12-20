@@ -3,9 +3,17 @@
 {% set heading_font = font_config.headings | default('', true) | trim %}
 {% set font_families = ([body_font] if body_font else []) + ([heading_font] if heading_font else []) %}
 {% if font_families %}
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?{% for family in font_families | unique %}{% if not loop.first %}&amp;{% endif %}family={{ (family ~ ':wght@400;700') | urlencode }}{% endfor %}&amp;display=swap" crossorigin="anonymous">
+    {% if "Rethink Sans" in font_families %}
+        <link rel="preload" as="font" type="font/woff2" crossorigin
+              href="{{ static_url('vendor/rethink-sans-5.3.1/rethink-sans-latin-wght-normal.woff2') }}">
+        <link rel="stylesheet" href="{{ static_url('vendor/rethink-sans-5.3.1/index.css') }}">
+    {% endif %}
+    {% set remote = font_families | reject("equalto", "Rethink Sans") | unique | list %}
+    {% if remote %}
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?{% for family in remote %}{% if not loop.first %}&amp;{% endif %}family={{ (family ~ ':wght@400;700') | urlencode }}{% endfor %}&amp;display=swap" crossorigin="anonymous">
+    {% endif %}
     <style id="site-fonts">
         :root {
             {% if body_font %}

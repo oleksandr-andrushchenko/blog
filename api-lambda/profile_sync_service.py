@@ -8,6 +8,8 @@ import boto3
 from boto3.dynamodb.conditions import Key
 
 from app_config import config
+from category_snapshots import run_category_sync_event
+from comment_snapshots import queue_comments, run_comment_sync_event
 from query_dtos import ArticleStatus
 from shared_utils import (
     DynamoDBTransactionError, add_dynamodb_delete_transact, add_dynamodb_put_transact,
@@ -16,7 +18,7 @@ from shared_utils import (
 )
 
 SYNC_KEY = 'PROFILE_SYNC'
-PAGE_SIZE = 50
+PAGE_SIZE = 48  # Two writes per article plus the profile guard and cursor.
 _local_workers = ThreadPoolExecutor(max_workers=1, thread_name_prefix='profile-sync')
 
 
@@ -30,18 +32,23 @@ def add_profile_sync(transacts, user_id):
 def dispatch_profile_sync(user_id):
     if not get_dynamodb_item(f'USER#{user_id}', SYNC_KEY, consistent_read=True):
         return
-    event = {'task': 'sync-profile', 'payload': {'user_id': user_id}}
+    dispatch_sync({'task': 'sync-profile', 'payload': {'user_id': user_id}})
+
+
+def dispatch_sync(event):
     function_name = config.get('background_function_name')
     if function_name:
         response = boto3.client('lambda').invoke(
             FunctionName=function_name, InvocationType='Event', Payload=json.dumps(event).encode(),
         )
         if response['StatusCode'] != 202:
-            raise RuntimeError('Profile worker did not accept the request')
+            raise RuntimeError('Snapshot worker did not accept the request')
     elif config.get('app_stage') == 'local':
-        _local_workers.submit(run_profile_sync_event, event)
+        worker = {'sync-comments': run_comment_sync_event, 'sync-category': run_category_sync_event,
+                  'sync-profile': run_profile_sync_event}[event['task']]
+        _local_workers.submit(worker, event)
     else:
-        raise RuntimeError('BACKGROUND_FUNCTION_NAME is required for profile updates')
+        raise RuntimeError('BACKGROUND_FUNCTION_NAME is required for snapshot updates')
 
 
 def _sync_page(user_id, state):
@@ -80,8 +87,14 @@ def _sync_page(user_id, state):
     guard.update(ConditionExpression='#version = :version',
                  ExpressionAttributeNames={'#version': 'version'},
                  ExpressionAttributeValues={':version': state['version']})
+    discussions = []
     for item in page.get('Items', []):
         add_dynamodb_update_transact(transacts, (item['pk'], item['sk']), changes=changes, add_updated_at=False)
+        transacts[-1]['Update']['ConditionExpression'] = 'attribute_exists(pk)'
+        if not comments and item.get('comments_count') and item.get('user_slug') != profile.get('username'):
+            article_id = item['pk'].removeprefix('POST#')
+            queue_comments(transacts, article_id)
+            discussions.append(article_id)
     from account_guard import add_account_guard
     add_account_guard(transacts, user_id)
     # Identity snapshots and the cursor advance atomically. This intentionally
@@ -92,6 +105,9 @@ def _sync_page(user_id, state):
         if not error.is_conditional():
             raise
         # Another edit or worker advanced the checkpoint. Reload before writing.
+        return
+    for article_id in discussions:
+        dispatch_sync({'task': 'sync-comments', 'payload': {'article_id': article_id}})
 
 
 def run_profile_sync_event(event, *, budget_seconds=600):

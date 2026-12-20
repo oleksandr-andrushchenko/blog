@@ -222,16 +222,3 @@ class UpdateArticleCommentDTO(BaseDTO):
             if self.text is None:
                 raise ValueError("text must contain between 1 and 5000 characters")
             _validate_comment_text(self.text)
-
-
-class ArticleCommentImpressionAction(StrEnum):
-    LIKE = "like"
-    DISLIKE = "dislike"
-
-
-@dataclass(slots=True)
-class UpdateArticleCommentImpressionDTO(BaseDTO):
-    action: ArticleCommentImpressionAction
-
-    def __post_init__(self):
-        self.action = ArticleCommentImpressionAction(self.action)

@@ -4,6 +4,7 @@ import re
 from dataclasses import asdict, fields, is_dataclass
 from decimal import Decimal
 from enum import Enum
+from functools import cached_property
 from typing import Annotated, get_args, get_origin, get_type_hints
 from urllib.parse import quote
 
@@ -156,9 +157,18 @@ class Application(Starlette):
         self.router.redirect_slashes = False
         self.url_routes = []
 
+    @cached_property
+    def routes_by_name(self):
+        # Match the router's first registered handler before URL-only metadata.
+        routes = {}
+        for route in (*self.routes, *self.url_routes):
+            routes.setdefault(route.name, route)
+        return routes
+
     def add_url_route(self, path, name):
         """Register route metadata for URL generation without a request handler."""
         self.url_routes.append(Route(path, lambda request: Response(status_code=404), name=name))
+        self.__dict__.pop("routes_by_name", None)
 
     def middleware(self, middleware_type):
         def register(function):
@@ -174,7 +184,7 @@ class Application(Starlette):
 
         return register
 
-    def _route(self, path, methods, name, response_class, status_code):
+    def _route(self, path, methods, name, response_class, status_code, middleware=None):
         def register(endpoint):
             async def dispatch(request):
                 request.scope["route_name"] = name
@@ -186,13 +196,14 @@ class Application(Starlette):
                 if response_class is HTMLResponse: return HTMLResponse(result, status_code=status_code)
                 return json_response(result, status_code)
 
-            self.router.routes.append(Route(path, dispatch, methods=methods, name=name))
+            self.router.routes.append(Route(path, dispatch, methods=methods, name=name, middleware=middleware))
+            self.__dict__.pop("routes_by_name", None)
             return endpoint
 
         return register
 
-    def get(self, path, *, name=None, response_class=None, status_code=200):
-        return self._route(path, ["GET"], name, response_class, status_code)
+    def get(self, path, *, name=None, response_class=None, status_code=200, middleware=None):
+        return self._route(path, ["GET"], name, response_class, status_code, middleware)
 
     def post(self, path, *, name=None, response_class=None, status_code=200):
         return self._route(path, ["POST"], name, response_class, status_code)
