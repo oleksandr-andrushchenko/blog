@@ -1,9 +1,9 @@
 import asyncio
 import re
+from pathlib import Path
 from urllib.parse import urlencode
 
 from thread_utils import to_thread
-from topic_compat import legacy_topic_location
 
 from app_config import (
     get_allowed_origins, get_config, get_indexnow_key, get_static_base_url, get_static_files_dir, is_prod,
@@ -12,9 +12,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware import Middleware
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.responses import PlainTextResponse
-from starlette.routing import Match
 
-from notifications import get_access_log, get_request_log_context
+from notifications import get_request_log_context, log_request
 from account_metadata import (
     get_account_deletion_page_metadata, get_account_deletion_status_page_metadata, get_auth_complete_page_metadata,
     get_bookmarks_page_metadata, get_direct_conversation_page_metadata, get_direct_messages_page_metadata,
@@ -50,7 +49,7 @@ from shared_deps import (
     CategoryQueryDep,
 )
 from shared_utils import (
-    get_html_content, template_request, get_catalog_article_page, topic_listing_index_ready,
+    get_html_content, inject_template_global_vars, get_catalog_article_page, topic_listing_index_ready,
     find_user, get_other_author_articles, find_category, find_topic,
     get_article_comments, get_latest_articles, get_popular_articles,
     find_article, find_article_by_slug_follow_redirects, find_user_by_username_follow_redirects,
@@ -71,7 +70,7 @@ from web import (
     CORSMiddleware,
     FileResponse,
 )
-from web import TrailingSlashMiddleware
+from web import TrailingSlashMiddleware, register_legacy_routes
 from web_deps import (
     UserBySlugDep,
     UserQueryBySlugsDep,
@@ -108,6 +107,7 @@ async def restrict_banned_session(request: Request, route_name: str):
 
 app = Application(request_policy=restrict_banned_session)
 app.add_middleware(TrailingSlashMiddleware)
+register_legacy_routes(app)
 
 
 @app.get("/ads.txt", name="web-ads")
@@ -130,12 +130,23 @@ async def robots_txt(request: Request):
     )
 
 
+def static_file_response(request: Request):
+    path = request.url.path
+    if base_url := get_static_base_url():
+        return redirect_with_query(base_url.rstrip("/") + path, request.url.query)
+    if not is_prod() and (directory := get_static_files_dir()):
+        root = Path(directory).resolve()
+        file = (root / path.lstrip("/")).resolve()
+        if file.is_relative_to(root) and file.is_file():
+            return FileResponse(file)
+    return None
+
+
 @app.get("/sitemap.xml", name="web-sitemap")
-async def sitemap_xml(request: Request):
-    return RedirectResponse(
-        url=get_static_url(request, "sitemap.xml"),
-        status_code=301,
-    )
+@app.get("/favicon.ico", name="web-favicon")
+async def static_asset(request: Request):
+    response = await to_thread(static_file_response, request)
+    return response or get_error_response(404, request=request)
 
 
 indexnow_key = get_indexnow_key()
@@ -143,14 +154,6 @@ if indexnow_key:
     @app.get(f"/{indexnow_key}.txt", name="indexnow-key")
     async def indexnow_key_file():
         return PlainTextResponse(indexnow_key)
-
-
-@app.get("/favicon.ico", name="web-favicon")
-async def favicon_ico(request: Request):
-    return RedirectResponse(
-        url=get_static_url(request, "favicon.ico"),
-        status_code=301,
-    )
 
 
 from api_route_metadata import API_URL_ROUTES
@@ -189,37 +192,6 @@ def route(method, name, **kwargs):
 for _name, _path in API_URL_ROUTES.items():
     app.add_url_route(_path, _name)
 
-if not is_prod():
-    import os
-
-
-    @app.middleware("http")
-    async def serve_static(request: Request, call_next):
-        path = request.url.path.lstrip("/")
-        if "." in path and path not in {"ads.txt", f"{indexnow_key}.txt"}:
-            static_dir = get_static_files_dir()
-            file_path = os.path.join(static_dir, path)
-            if os.path.isfile(file_path):
-                return FileResponse(file_path)
-        return await call_next(request)
-
-
-@app.middleware("http")
-async def redirect_legacy_static_files(request: Request, call_next):
-    path = request.url.path
-    static_base_url = get_static_base_url()
-    if (
-            static_base_url
-            and request.method in {"GET", "HEAD"}
-            and "." in path
-            and path not in {"/robots.txt", "/ads.txt"}
-            and path != f"/{indexnow_key}.txt"
-    ):
-        url = f"{static_base_url.rstrip('/')}{path}"
-        return redirect_with_query(url, request.url.query)
-    return await call_next(request)
-
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_allowed_origins(),
@@ -229,55 +201,36 @@ app.add_middleware(
 )
 
 
-@app.middleware("http")
-async def redirect_legacy_web_endpoints(request: Request, call_next):
-    if location := legacy_topic_location(request):
-        return RedirectResponse(url=location, status_code=308)
+async def legacy_content_redirect(request: Request):
     path = request.url.path
-    if "/posts-fragment" in path:
-        return redirect_with_query(path.replace("/posts-fragment", "/articles-fragment", 1), request.url.query)
-
-    if request.method in {"GET", "HEAD"} and not any(
-            candidate_route.matches(request.scope)[0] == Match.FULL for candidate_route in app.routes):
-        slugs = [part for part in path.split("/") if part]
-        url = None
-        if len(slugs) == 1:
-            legacy_user = await to_thread(find_user_by_username_follow_redirects, slugs[0])
-            if legacy_user:
-                url = get_user_url(request, legacy_user)
-        elif len(slugs) == 2 or (len(slugs) == 3 and slugs[1] in ("posts", slugs[0])):
-            lookup = find_article if len(slugs) == 3 and slugs[1] == "posts" else find_article_by_slug_follow_redirects
-            legacy_user, legacy_article = await asyncio.gather(
-                to_thread(find_user_by_username_follow_redirects, slugs[0]),
-                to_thread(lookup, slugs[-1]),
-            )
-            if legacy_user and legacy_article and legacy_article.user_slug == legacy_user.username:
-                url = get_article_url(request, legacy_article)
-        if url:
-            return redirect_with_query(url, request.url.query)
-    return await call_next(request)
+    slugs = [part for part in path.split("/") if part]
+    url = None
+    if len(slugs) == 1:
+        legacy_user = await to_thread(find_user_by_username_follow_redirects, slugs[0])
+        if legacy_user:
+            url = get_user_url(request, legacy_user)
+    elif len(slugs) == 2 or (len(slugs) == 3 and slugs[1] in ("posts", slugs[0])):
+        lookup = find_article if len(slugs) == 3 and slugs[1] == "posts" else find_article_by_slug_follow_redirects
+        legacy_user, legacy_article = await asyncio.gather(
+            to_thread(find_user_by_username_follow_redirects, slugs[0]),
+            to_thread(lookup, slugs[-1]),
+        )
+        if legacy_user and legacy_article and legacy_article.user_slug == legacy_user.username:
+            url = get_article_url(request, legacy_article)
+    if url:
+        return redirect_with_query(url, request.url.query)
 
 
-@app.middleware("http")
-async def inject_template_global_vars(request: Request, call_next):
-    token = template_request.set(request)
-    try:
-        return await call_next(request)
-    finally:
-        template_request.reset(token)
-
-
-@app.middleware("http")
-async def redirect_web_pagination(request: Request, call_next):
-    if request.method in {"GET", "HEAD"} and "offset" in request.query_params:
-        query = urlencode([(key, value) for key, value in request.query_params.multi_items() if key != "offset"])
-        return RedirectResponse(str(request.url.replace(query=query)), status_code=308)
-    return await call_next(request)
+app.middleware("http")(inject_template_global_vars)
 
 
 @app.middleware("http")
 async def add_private_page_headers(request: Request, call_next):
-    response = await call_next(request)
+    if request.method in {"GET", "HEAD"} and "offset" in request.query_params:
+        query = urlencode([(key, value) for key, value in request.query_params.multi_items() if key != "offset"])
+        response = RedirectResponse(str(request.url.replace(query=query)), status_code=308)
+    else:
+        response = await call_next(request)
     path = request.url.path.rstrip("/")
     cur_user = getattr(request.state, "cur_user", None)
     banned = cur_user and cur_user.status == UserStatus.BANNED
@@ -289,9 +242,8 @@ async def add_private_page_headers(request: Request, call_next):
                                  "X-Robots-Tag": "noindex, nofollow"})
     elif banned or private_page:
         response.headers.update({"Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow"})
-    elif cur_user or path.startswith(("/auth/actions", "/auth/welcome")) or path == "/presence":
-        if "no-store" not in response.headers.get("Cache-Control", "").lower():
-            response.headers["Cache-Control"] = "private, no-store"
+    elif cur_user and "no-store" not in response.headers.get("Cache-Control", "").lower():
+        response.headers["Cache-Control"] = "private, no-store"
 
     if route_name in PUBLIC_HTML_ROUTES or banned:
         vary = {value.strip().lower() for value in response.headers.get("Vary", "").split(",")}
@@ -303,18 +255,19 @@ async def add_private_page_headers(request: Request, call_next):
 
 @app.middleware("http")
 async def access_log_middleware(request: Request, call_next):
-    status = 500
-    try:
-        response = await call_next(request)
-        status = response.status_code
-        return response
-    finally:
-        logger.log(*get_access_log(request, status), extra={"context": get_request_log_context(request)})
+    return await log_request(request, call_next, logger)
 
 
 @app.exception_handler(StarletteHTTPException)
 async def custom_http_exception_handler(request: Request, exc: StarletteHTTPException):
-    if exc.status_code == 404 and request.method in {"GET", "HEAD"} and "." not in request.url.path:
+    if exc.status_code == 404 and request.method in {"GET", "HEAD"}:
+        if "." in request.url.path:
+            if "endpoint" not in request.scope:
+                return await static_asset(request)
+            return get_error_response(404, exc.detail, request=request)
+        if "endpoint" not in request.scope:
+            if response := await legacy_content_redirect(request):
+                return response
         redirect = await to_thread(find_redirect, request.url.path, request.url.query)
         if redirect:
             query = request.url.query if redirect.path == request.url.path else ""
@@ -331,21 +284,12 @@ async def unhandled_exception_handler(_request: Request, exc: Exception):
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(_request: Request, exc: RequestValidationError):
-    details = {}
-    for error in exc.errors():
-        field = error["loc"][-1] if len(error["loc"]) > 1 else error["loc"][0]
-        details[field] = error["msg"]
-    return get_error_response(422, details, request=_request)
+    return get_error_response(422, exc.details, request=_request)
 
 
 @app.exception_handler(NotAuthenticatedError)
 async def not_authenticated_error_handler(_request: Request, _exc: NotAuthenticatedError):
     return get_error_response(401, request=_request)
-
-
-@app.exception_handler(UserBannedError)
-async def user_banned_error_handler(_request: Request, _exc: UserBannedError):
-    raise NotAuthorizedError("BANNED")
 
 
 @app.exception_handler(NotAuthorizedError)

@@ -722,9 +722,9 @@ def test_index_shows_latest_article_comments(guest_client, monkeypatch):
     ("/latest/python/posts", "/latest/python/articles"),
 ])
 def test_legacy_article_page_urls_redirect_to_articles(guest_client, legacy_path, article_path):
-    response = get(guest_client, f"{legacy_path}?limit=5", allow_redirects=False)
+    response = get(guest_client, f"{legacy_path}?limit=5&topics=a&topics=b", allow_redirects=False)
     assert response.status_code == 308
-    assert response.headers["location"] == f"{article_path}?limit=5"
+    assert response.headers["location"] == f"{article_path}?limit=5&topics=a&topics=b"
 
 
 @pytest.mark.parametrize(("method", "legacy_path", "article_path"), [
@@ -743,9 +743,9 @@ def test_legacy_article_endpoint_urls_preserve_method_and_redirect(
     kwargs = {"allow_redirects": False}
     if method != "get":
         kwargs["json"] = {}
-    response = request(guest_client, f"{legacy_path}?limit=5", **kwargs)
+    response = request(guest_client, f"{legacy_path}?limit=5&topics=a&topics=b", **kwargs)
     assert response.status_code == 308
-    assert response.headers["location"] == f"{article_path}?limit=5"
+    assert response.headers["location"] == f"{article_path}?limit=5&topics=a&topics=b"
 
 
 @pytest.mark.parametrize("path", [
@@ -1859,14 +1859,17 @@ def test_admin_page_sitemap_and_cache_endpoints_success_and_failure(guest_client
     sitemap_failure = post(regular_client, "/generate-sitemap", json={})
     assert sitemap_failure.status_code == 403
 
-    cache_success = post(root_client, "/drop-cdn-cache", json={})
+    for payload in ({}, {"paths": None}, {"paths": []}, {"paths": ["/styles.css", ""]},
+                    {"paths": ["/*"]}, {"paths": ["/topics/*"]}, {"paths": ["/%2A"]},
+                    {"paths": ["/assets/"]}, {"paths": ["/../styles.css"]}, {"paths": ["//other/file.js"]},
+                    {"paths": ["/file.js?version=1"]}, {"paths": ["/file.js#fragment"]}):
+        assert post(root_client, "/drop-cdn-cache", json=payload).status_code == 422
+    files = {"paths": ["/scripts.js", "/vendor/styles.css", "/scripts.js"]}
+    cache_success = post(root_client, "/drop-cdn-cache", json=files)
     assert cache_success.status_code == 200, cache_success.text
     assert cache_success.json()["success"] is True
-    assert cache_success.json()["items_count"] == 1
-    cache_paths = post(root_client, "/drop-cdn-cache", json={"paths": ["/articles", "/topics/*"]})
-    assert cache_paths.status_code == 200, cache_paths.text
-    assert cache_paths.json()["items_count"] == 2
-    cache_failure = post(regular_client, "/drop-cdn-cache", json={})
+    assert cache_success.json()["items_count"] == 2
+    cache_failure = post(regular_client, "/drop-cdn-cache", json=files)
     assert cache_failure.status_code == 403
 
 

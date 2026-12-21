@@ -60,9 +60,7 @@ def get_logout_redirect_url(callback_url: str) -> str:
         return (
             f"https://{get_cognito_domain()}/logout"
             f"?client_id={get_cognito_client_id()}"
-            # f"&response_type=code"
             f"&logout_uri={quote(callback_url, safe='')}"
-            # f"&scope=openid+email+profile"
         )
 
     return callback_url

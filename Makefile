@@ -285,7 +285,7 @@ generate-site-files: scripts-up ## Run content generator inside Docker container
 	@echo "📦 Generating Site files..."
 	mkdir -p $(SITE_BUILD_DIR)
 	rm -rf $(SITE_BUILD_DIR)/*
-	$(SCRIPTS_DC) exec $(SCRIPTS_CONTAINER) python3 scripts/generate_site_build.py
+	$(SCRIPTS_DC) exec --user $(HOST_UID):$(HOST_GID) $(SCRIPTS_CONTAINER) python3 scripts/generate_site_build.py
 	@echo "✅ Site files saved to $(SITE_BUILD_DIR) successfully"
 
 .PHONY: generate-web-lambda-code-files

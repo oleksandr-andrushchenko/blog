@@ -78,8 +78,7 @@ class ExceptionHandlerTests(unittest.TestCase):
         app = Application()
         app.exception_handlers.update(module.app.exception_handlers)
         app.middleware("http")(module.access_log_middleware)
-        if hasattr(module, "inject_template_global_vars"):
-            app.middleware("http")(module.inject_template_global_vars)
+        app.middleware("http")(module.inject_template_global_vars)
         app.url_routes = [*module.app.routes, *module.app.url_routes]
 
         @app.get("/failure", name="failure")
@@ -113,16 +112,15 @@ class ExceptionHandlerTests(unittest.TestCase):
                                  (b"authorization", b"Bearer private-token"),
                                  (b"x-forwarded-for", b"spoofed-ip")],
                      "aws_request_id": "request-123"}
-            # The harness includes only access logging middleware; supply the renderer with
-            # the template paths and request context normally set by the web app.
             with patch.dict(app_config, {
                 "function_templates_dir": str(project_root / "web-lambda/templates"),
             }):
                 templates = shared_utils.get_jinja2_env()
-            templates.globals["request"] = Request(scope)
             redirect_lookup = patch.object(module, "find_redirect", return_value=redirect) \
                 if hasattr(module, "find_redirect") else nullcontext()
-            with patch.object(shared_utils, "jinja2_env", return_value=templates), redirect_lookup:
+            profile_lookup = patch.object(module, "find_user_by_username_follow_redirects", return_value=None) \
+                if hasattr(module, "find_user_by_username_follow_redirects") else nullcontext()
+            with patch.object(shared_utils, "jinja2_env", return_value=templates), redirect_lookup, profile_lookup:
                 try:
                     await app(scope, receive, send)
                 except Exception as raised:
@@ -161,6 +159,13 @@ class ExceptionHandlerTests(unittest.TestCase):
             self.assertTrue(headers[b"content-type"].startswith(b"text/html"))
             self.assertIn(f"<h1>{status} - ".encode(), body)
             self.assertIn(b"Back home", body)
+
+    def test_banned_user_errors_return_forbidden(self):
+        for module in self.modules:
+            with self.subTest(module=module.__name__):
+                messages = self.invoke(module, shared_utils.UserBannedError())
+                self.assertEqual(messages[0]["status"], 403)
+                self.assert_response_format(module, messages, 403)
 
     def test_http_exceptions_log_access_once_at_status_level(self):
         for module in self.modules:
@@ -226,27 +231,11 @@ class ExceptionHandlerTests(unittest.TestCase):
     def test_web_legacy_static_files_redirect_to_static_domain(self):
         module = next(module for module in self.modules if module.__name__.startswith("web_"))
 
-        async def invoke(path, query_string=b""):
-            request = Request({
-                "type": "http", "method": "GET", "path": path, "root_path": "",
-                "query_string": query_string, "scheme": "https", "server": ("example.com", 443),
-                "client": ("192.0.2.10", 12345), "headers": [(b"host", b"example.com")],
-            })
-
-            async def call_next(_request):
-                return Response("OK")
-
-            return await module.redirect_legacy_static_files(request, call_next)
-
         with patch.object(module, "get_static_base_url", return_value="https://static.example.com"):
-            response = asyncio.run(invoke("/styles.css", b"_=42"))
-            self.assertEqual(response.status_code, 308)
-            self.assertEqual(response.headers["location"], "https://static.example.com/styles.css?_=42")
-            self.assertEqual(asyncio.run(invoke("/robots.txt")).status_code, 200)
-            self.assertEqual(asyncio.run(invoke("/ads.txt")).status_code, 200)
-            sitemap = asyncio.run(invoke("/sitemap.xml"))
-            self.assertEqual(sitemap.status_code, 308)
-            self.assertEqual(sitemap.headers["location"], "https://static.example.com/sitemap.xml")
+            messages = self.invoke(module, None, path="/styles.css")
+            self.assertEqual(messages[0]["status"], 308)
+            self.assertEqual(dict(messages[0]["headers"])[b"location"],
+                             b"https://static.example.com/styles.css?token=private-query")
 
     def test_ads_txt_requires_a_valid_production_publisher(self):
         module = next(module for module in self.modules if module.__name__.startswith("web_"))
@@ -272,10 +261,11 @@ class ExceptionHandlerTests(unittest.TestCase):
 
         with patch.object(shared_utils, "get_static_base_url", return_value="https://static.example.com"):
             robots = asyncio.run(module.robots_txt(request))
-            sitemap = asyncio.run(module.sitemap_xml(request))
+        with patch.object(module, "get_static_base_url", return_value="https://static.example.com"):
+            sitemap = asyncio.run(module.static_asset(Request({**request.scope, "path": "/sitemap.xml"})))
         self.assertIn(b"Allow: /", robots.body)
         self.assertIn(b"Sitemap: https://static.example.com/sitemap.xml", robots.body)
-        self.assertEqual(sitemap.status_code, 301)
+        self.assertEqual(sitemap.status_code, 308)
         self.assertEqual(sitemap.headers["location"], "https://static.example.com/sitemap.xml")
 
     def test_concurrent_renders_keep_each_request_and_restore_context(self):

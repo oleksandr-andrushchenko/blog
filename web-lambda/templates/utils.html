@@ -57,13 +57,12 @@
                     <h2 class="h5 mb-0">Clear static asset cache</h2>
 
                     <p class="small text-secondary mb-3">
-                        Invalidate files cached by static asset CloudFront.
+                        Enter the exact path of each changed file, such as /styles.css. Wildcards are not allowed.
                     </p>
 
                     <form id="drop-cdn-cache-form" novalidate>
                         <label class="form-label" for="cdn-cache-paths">Paths</label>
                         <input id="cdn-cache-paths" class="form-control mb-3" name="paths" type="text"
-                               value="/robots.txt,/sitemap.xml,/scripts.js,/styles.css"
                                placeholder="Add cache path" autocomplete="off">
                         <button class="btn btn-dark" type="submit">
                             <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Invalidate paths
@@ -76,20 +75,20 @@
                         const pathTagify = new Tagify(pathInput, {
                           duplicates: false,
                           dropdown: {enabled: 0},
-                          transformTag(topicData) {
-                            topicData.value = topicData.value.trim()
-                            topicData.name = topicData.value
+                          transformTag(tagData) {
+                            tagData.value = tagData.value.trim()
+                            tagData.name = tagData.value
                           }
-                        })
-
-                        pathTagify.on("remove", () => {
-                          setTimeout(() => {
-                            if (!pathTagify.value.length) pathTagify.addTags(["/robots.txt"])
-                          }, 0)
                         })
 
                         handleFormSubmit("#drop-cdn-cache-form", {{ url("drop-cdn-cache", absolute=True) | tojson }}, {
                           method: "POST",
+                          rules: {
+                            paths: [{
+                              validator: () => pathTagify.value.length > 0,
+                              errorMessage: "Add at least one file path."
+                            }]
+                          },
                           prepareData: () => ({
                             paths: pathTagify.value.map(path => path.value)
                           }),

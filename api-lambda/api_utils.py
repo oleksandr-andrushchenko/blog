@@ -1,11 +1,13 @@
-from activity_service import add_activity_counter
+import os
+import re
+import uuid
 from dataclasses import asdict, replace
 from functools import lru_cache
 from html.parser import HTMLParser
-from re import fullmatch
-from urllib.parse import unquote, urlparse
-from uuid import uuid4
+from typing import Any
+from urllib.parse import unquote, urlencode, urlparse
 
+from activity_service import add_activity_counter
 from app_config import (
     get_cloudfront_distribution_id, get_config, get_contact_topic_arn, get_static_base_url,
     get_static_files_dir, get_static_s3_bucket, get_web_base_url, is_prod,
@@ -16,6 +18,7 @@ from article_dtos import (
 )
 from basic_dtos import ContactMessageDTO, FileDTO, ImageFileDTO, UNSET
 from category_dtos import UpdateCategoryDTO
+from cdn_cache_dtos import validate_cache_paths
 from category_snapshots import guard_category, queue_category
 from comment_snapshots import add_comment_sync, guard_comment_profiles, guard_snapshot, parent_snapshot, refresh_comments
 from email_service import send_email
@@ -25,20 +28,26 @@ from profile_sync_service import add_profile_sync, dispatch_profile_sync, dispat
 from engagement_service import add_statistics_update, guard_reaction, write_reaction
 from redirect_dtos import UpsertRedirectDTO
 from search_engine_submissions import notify_search_engines
-from shared_utils import *
 from site_statistics import add_site_counts
 from shared_utils import (
     Article, Topic, User, find_article, find_article_by_slug_follow_redirects, find_user_by_username_follow_redirects,
-    Category, Permission, Redirect, UserStatus, add_dynamodb_update_transact, find_category, get_category,
+    Category, Permission, Redirect, add_dynamodb_update_transact, find_category, get_category,
     add_update_category_published_count_transact, get_articles, get_dynamodb_item,
     logger, get_user, get_article, ArticleNotFoundError, ArticleComment,
     get_url, get_articles_url, get_article_url, get_article_comment_url, get_user_url,
     add_dynamodb_user_update_transact, add_dynamodb_put_transact, add_dynamodb_delete_transact, utc_now,
     DynamoDBTransactionError,
-    verify_authorization,
+    verify_authorization, ArticlePublishedEvent, ContactMessage, Key, SlugDuplicationError, UserBannedError,
+    UserNotFoundError, add_decrease_topics_rating_transact, add_delete_topic_combos_transact,
+    add_dynamodb_article_update_transact, add_dynamodb_topic_update_transact, add_increase_topics_rating_transact,
+    add_put_topic_combos_transact, article_comment_from_dynamodb, article_from_dynamodb,
+    build_dynamodb_update_item_params, category_from_dynamodb, compute_rating_sk, dynamodb_transact_write,
+    find_article_impression, find_user, find_user_impression, get_dynamodb_table, get_html_content,
+    get_text_diff_percentage, query_dynamodb_table, sanitize_forbidden_html, sanitize_topics,
+    topic_subscription_from_dynamodb, topic_subscription_key,
 )
-from query_dtos import ArticleQueryDTO, ArticleStatus
-from topic_subscription_dtos import TopicSubscriptionDTO
+from query_dtos import ArticleQueryDTO, ArticleStatus, UserStatus
+from topic_subscription_dtos import TopicSubscription, TopicSubscriptionDTO
 from user_dtos import (
     BAN_DURATIONS_MS, UpdateUserDTO, UpdateUserImpressionDTO, UpdateUserStatusDTO,
     UserImpressionAction,
@@ -209,39 +218,14 @@ def get_all_articles(cur_user: User = None) -> list[Article]:
     return result
 
 
-def drop_cdn_cache(user: User, paths: list[str] | None = None) -> tuple[bool, int]:
+def drop_cdn_cache(user: User, paths: list[str]) -> tuple[bool, int]:
     verify_authorization(user, Permission.DROP_CDN_CACHE)
-    res = _drop_cdn_cache(paths or [])
+    res = _drop_cdn_cache(paths)
     return res.get("success"), res.get("items_count")
 
 
-def _drop_cdn_cache(*urls) -> dict[str, Any]:
-    items = set()
-    for u in urls:
-        if isinstance(u, str):
-            items.add(u)
-        elif isinstance(u, (list, tuple, set)):
-            items.update(u)
-        else:
-            raise TypeError(f"Unsupported type: {type(u)}")
-
-    # Resolve paths
-    if items:
-        paths = []
-        for p in items:
-            if not isinstance(p, str):
-                raise TypeError(f"Invalid path type: {type(p)} (expected str)")
-
-            if not p.startswith("/"):
-                raise ValueError(f"Invalid CloudFront path (must start with '/'): {p}")
-
-            paths.append(p)
-
-        if len(paths) > 3000:
-            raise ValueError("CloudFront supports max 3000 paths per invalidation request")
-    else:
-        paths = ["/*"]
-
+def _drop_cdn_cache(paths: list[str]) -> dict[str, Any]:
+    paths = validate_cache_paths(paths)
     if not is_prod():
         return {
             "success": True,
@@ -535,9 +519,6 @@ def resize_public_image(file_dto: ImageFileDTO, max_width: int = 1200) -> ImageF
 
 def drop_public_file(filename: str) -> None:
     if not is_prod():
-        # filepath = os.path.join(get_static_files_dir(), filename)
-        # if os.path.exists(filepath):
-        #     os.remove(filepath)
         return
 
     get_s3_client().delete_object(Bucket=get_static_s3_bucket(), Key=filename)
@@ -646,7 +627,7 @@ def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_u
         # Keep existing article HTML, including legacy links, byte-for-byte.
         image_markup, separator, original_body = changes["content"].partition("\n")
         if (not separator or original_body != article.content
-                or not fullmatch(r'<img src="/[a-zA-Z0-9_.-]+" alt="[^"<>]*">', image_markup)):
+                or not re.fullmatch(r'<img src="/[a-zA-Z0-9_.-]+" alt="[^"<>]*">', image_markup)):
             raise ValueError("Cover backfill must prepend one static image to the unchanged article body")
     else:
         validate_article_content_links(changes.get("content", article.content))
@@ -1030,7 +1011,7 @@ def update_user_status(user: User, update_user_status_dto: UpdateUserStatusDTO, 
     elif (duration_ms := BAN_DURATIONS_MS[duration]) is None:
         deadline, schedule_id = None, None
     else:
-        deadline, schedule_id = utc_now() + duration_ms, uuid4().hex
+        deadline, schedule_id = utc_now() + duration_ms, uuid.uuid4().hex
 
     new_schedule = schedule_id if schedule_id != previous_schedule else None
     if new_schedule:
@@ -1105,7 +1086,6 @@ def update_user_status(user: User, update_user_status_dto: UpdateUserStatusDTO, 
 
 def update_article_status(article: Article, update_article_status_dto: UpdateArticleStatusDTO, cur_user: User,
                           req, *, manual: bool = False) -> None:
-    # logger.debug(f"update_post_status: post: {post}, cur_user: {cur_user}")
     verify_authorization(cur_user, Permission.UPDATE_ARTICLE_STATUS)
 
     if cur_user.status == UserStatus.BANNED:

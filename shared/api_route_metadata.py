@@ -73,8 +73,6 @@ API_URL_ROUTES = {
     "users-fragment": "/users-fragment",
     "update-user-status": "/users/{user_id}/status",
     "update-user-impression": "/users/{user_id}/impression",
-    "update-user-activity-settings": "/users/{user_id}/activity-settings",
-    "update-user-interests-settings": "/users/{user_id}/interests-settings",
     "update-user": "/users/{user_id}",
     "user-articles-fragment": "/users/{user_id}/articles-fragment",
     "generate-sitemap": "/generate-sitemap",

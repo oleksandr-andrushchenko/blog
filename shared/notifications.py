@@ -49,6 +49,16 @@ def get_request_log_context(request):
 
 
 
+async def log_request(request, call_next, logger):
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        logger.log(*get_access_log(request, status), extra={"context": get_request_log_context(request)})
+
+
 def get_access_log(request, status: int) -> tuple[int, str]:
     if status >= 500:
         level = logging.ERROR

@@ -18,6 +18,25 @@ from starlette.routing import Match, Route
 from topic_compat import TOPIC_STORAGE_NAMES
 
 
+def register_legacy_routes(app):
+    def alias(path, destination, methods=("GET",)):
+        async def redirect(request):
+            target = quote(destination.format(**request.path_params), safe="/:@-._~!$&'()*+,;=")
+            if request.url.query:
+                target += "?" + request.url.query
+            return RedirectResponse(target, status_code=308)
+
+        app.router.routes.append(Route(path, redirect, methods=methods, name=f"legacy-{path}"))
+
+    for old, current in (("/post-tags", "/topics"), ("/tags", "/topics"),
+                         ("/tags-fragment", "/topics-fragment"), ("/tag-subscriptions", "/topic-subscriptions")):
+        methods = ("GET", "POST", "PATCH", "DELETE", "PUT")
+        alias(old, current, methods)
+        alias(old + "/{rest:path}", current + "/{rest}", methods)
+    alias("/posts-fragment", "/articles-fragment")
+    alias("/users/{user_id}/posts-fragment", "/users/{user_id}/articles-fragment")
+
+
 class TrailingSlashMiddleware(BaseHTTPMiddleware):
     """Remove trailing slashes only when the target route supports the method."""
 
@@ -48,12 +67,6 @@ class RequestValidationError(ValueError):
     def __init__(self, details):
         self.details = details
         super().__init__(str(details))
-
-    def errors(self):
-        return [
-            {"loc": ("request", field), "msg": message}
-            for field, message in self.details.items()
-        ]
 
 
 def parse_dto(dto_type, data):

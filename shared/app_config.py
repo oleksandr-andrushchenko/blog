@@ -197,14 +197,6 @@ def get_cognito_client_id() -> str | None:
     return config.get("cognito_client_id")
 
 
-def get_cognito_client_secret() -> str | None:
-    return config.get("cognito_client_secret")
-
-
-def get_cognito_user_pool_id() -> str | None:
-    return config.get("cognito_user_pool_id")
-
-
 def get_permission_hierarchy() -> dict[str, list[str]]:
     return config.get("permission_hierarchy", "")
 

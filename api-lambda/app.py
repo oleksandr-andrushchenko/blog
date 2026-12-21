@@ -7,7 +7,6 @@ from dataclasses import replace
 from urllib.parse import urlencode
 
 from thread_utils import to_thread
-from topic_compat import legacy_topic_location
 
 import login_link_service
 import linkedin_service
@@ -15,7 +14,6 @@ import linkedin_service
 import telegram_service
 import threads_sharing_service
 
-from shared_utils import template_request
 from app_config import get_allowed_origins, get_auth_cookie_domain, is_prod
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import PlainTextResponse, Response
@@ -24,51 +22,26 @@ from api_deps import (
     get_error_response,
 )
 from api_utils import (
-    ContactMessageDTO,
-    ArticleDTO,
-    ArticleCommentDTO,
-    Topic,
-    SlugDuplicationError,
-    NotAuthorizedError,
-    ArticleByOldSlugRequestedError,
-    TopicByOldSlugRequestedError,
-    UserByOldSlugRequestedError,
-    UserNotFoundError,
-    logger,
-    get_html_content,
-    get_url,
     create_article,
     create_contact_message,
     update_article_status,
-    get_users,
-    get_latest_articles_by_user,
-    get_articles,
     get_all_articles,
     get_all_article_hrefs,
-    find_user,
     update_user,
     update_article,
-    find_article_impression,
     update_article_impression,
     update_user_impression,
-    find_user_impression,
-    get_user_url,
-    NotAuthenticatedError,
     update_user_status,
-    UserBannedError,
-    find_article,
     create_article_comment,
-    get_article_comments,
     update_article_comment,
-    get_article_comment_url,
-    get_topic_url,
     update_topic,
     update_category,
-    get_user_topic_subscriptions,
     create_topic_subscription,
     delete_topic_subscription,
     upsert_redirect,
 )
+from article_dtos import ArticleCommentDTO, ArticleDTO
+from basic_dtos import ContactMessageDTO
 from deps import (
     ImageFileDTODep,
     SharePayloadDep,
@@ -88,7 +61,7 @@ from deps import (
     UpsertRedirectDTODep,
     RelatedArticleQueryDep,
 )
-from notifications import get_access_log, get_request_log_context
+from notifications import get_request_log_context, log_request
 from query_dtos import ArticleStatus, UserStatus
 from related_articles import get_related_articles
 from shared_deps import (
@@ -107,16 +80,19 @@ from shared_deps import (
     CategoryQueryDep,
 )
 from shared_utils import (
-    CodeExchangeFailedError, InvalidCodeError, InvalidTokenError,
+    CodeExchangeFailedError, InvalidCodeError, InvalidTokenError, inject_template_global_vars,
     find_topic,
     get_catalog_article_page, get_other_author_articles,
     get_categories,
     get_article_url,
-    get_topics
+    get_topics, Topic, SlugDuplicationError, NotAuthorizedError, TopicByOldSlugRequestedError, UserNotFoundError,
+    logger, get_html_content, get_url, get_users, get_latest_articles_by_user, get_articles, find_user,
+    find_article_impression, find_user_impression, get_user_url, NotAuthenticatedError,
+    find_article, get_article_comments, get_article_comment_url, get_topic_url, get_user_topic_subscriptions,
 )
 from web import Application, Request, HTTPException, HTMLResponse, JSONResponse, RedirectResponse, \
     RequestValidationError, CORSMiddleware
-from web import TrailingSlashMiddleware
+from web import TrailingSlashMiddleware, register_legacy_routes
 
 BANNED_PUBLIC_READS = {
     "api-articles", "article-hrefs", "articles-fragment", "related-articles-fragment",
@@ -144,6 +120,7 @@ async def restrict_banned_session(request: Request, route_name: str):
 
 app = Application(request_policy=restrict_banned_session)
 app.add_middleware(TrailingSlashMiddleware)
+register_legacy_routes(app)
 
 
 @app.get("/robots.txt", name="api-robots")
@@ -173,53 +150,39 @@ app.add_middleware(
 
 
 @app.middleware("http")
-async def add_no_robots_to_api(request: Request, call_next):
-    location = legacy_topic_location(request)
-    response = RedirectResponse(url=location, status_code=308) if location else await call_next(request)
-
+async def add_api_response_headers(request: Request, call_next):
+    response = await call_next(request)
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     if (getattr(request.state, "banned_session", False) or
             getattr(getattr(request.state, "cur_user", None), "status", None) == UserStatus.BANNED):
         response.headers["Cache-Control"] = "private, no-store"
         response.headers.add_vary_header("Cookie")
     path = request.url.path.rstrip("/")
-    if (path.startswith(("/integrations/facebook-page", "/integrations/project/")) or
+    if (path.removeprefix("/").partition("/")[0] in {"messages", "notifications", "bookmarks"} or
+            path in {API_URL_ROUTES["begin-auth-action"], API_URL_ROUTES["complete-auth-action"],
+                     API_URL_ROUTES["welcome-seen"], API_URL_ROUTES["record-presence"]} or
+            path.startswith(("/integrations/facebook-page", "/integrations/project/")) or
             path.endswith("/share/facebook-page") or "/share/project/" in path):
         response.headers["Cache-Control"] = "private, no-store"
-    if path in {API_URL_ROUTES["facebook-page-callback"], API_URL_ROUTES["pinterest-callback"], API_URL_ROUTES["threads-callback"], API_URL_ROUTES["login-link-callback"],
-                            API_URL_ROUTES["linkedin-callback"]}:
+    if path in {API_URL_ROUTES["facebook-page-callback"], API_URL_ROUTES["pinterest-callback"],
+                API_URL_ROUTES["threads-callback"], API_URL_ROUTES["login-link-callback"],
+                API_URL_ROUTES["linkedin-callback"]}:
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
     if path == API_URL_ROUTES["email-auth"]:
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["X-Robots-Tag"] = "noindex, nofollow"
-    if (request.url.path.startswith("/users/") and
-            request.url.path.rstrip("/").endswith("/login-methods")):
+    if path.startswith("/users/") and path.endswith("/login-methods"):
         response.headers["Cache-Control"] = "no-store"
     return response
 
 
-@app.middleware("http")
-async def inject_template_global_vars(request: Request, call_next):
-    token = template_request.set(request)
-    try:
-        return await call_next(request)
-    finally:
-        template_request.reset(token)
+app.middleware("http")(inject_template_global_vars)
 
 
 @app.middleware("http")
 async def access_log_middleware(request: Request, call_next):
-    status = 500
-    try:
-        response = await call_next(request)
-        status = response.status_code
-        if request.url.path.startswith(('/messages', '/notifications', '/bookmarks', '/auth/actions', '/auth/complete', '/auth/welcome')) or request.url.path == '/presence':
-            response.headers['Cache-Control'] = 'private, no-store'
-        return response
-    finally:
-        logger.log(*get_access_log(request, status), extra={"context": get_request_log_context(request)})
+    return await log_request(request, call_next, logger)
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -236,11 +199,7 @@ async def unhandled_exception_handler(_request: Request, exc: Exception):
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(_request: Request, exc: RequestValidationError):
-    details = {}
-    for error in exc.errors():
-        field = error["loc"][-1] if len(error["loc"]) > 1 else error["loc"][0]
-        details[field] = error["msg"]
-    return get_error_response(422, details)
+    return get_error_response(422, exc.details)
 
 
 @app.exception_handler(NotAuthenticatedError)
@@ -248,26 +207,9 @@ async def not_authenticated_error_handler(_request: Request, _exc: NotAuthentica
     return get_error_response(401)
 
 
-@app.exception_handler(UserBannedError)
-async def user_banned_error_handler(_request: Request, _exc: UserBannedError):
-    raise NotAuthorizedError("BANNED")
-
-
 @app.exception_handler(NotAuthorizedError)
 async def not_authorized_error_handler(_request: Request, exc: NotAuthorizedError):
     return get_error_response(403, {"permission": exc.permission})
-
-
-@app.exception_handler(ArticleByOldSlugRequestedError)
-async def article_redirect_exception_handler(request: Request, exc: ArticleByOldSlugRequestedError):
-    url = get_article_url(request, exc.article)
-    return RedirectResponse(url=url, status_code=308)
-
-
-@app.exception_handler(UserByOldSlugRequestedError)
-async def article_redirect_exception_handler(request: Request, exc: UserByOldSlugRequestedError):
-    url = get_user_url(request, exc.user)
-    return RedirectResponse(url=url, status_code=308)
 
 
 @app.exception_handler(TopicByOldSlugRequestedError)
@@ -644,7 +586,6 @@ async def email_auth(request: Request, cur_user: OptCurUserDep):
     from auth_session import complete_sign_in, set_token_cookie
     from email_auth_service import run
     from login_flow import browser_cookie, claim_login, pending_login, return_url
-    from shared_utils import InvalidTokenError
 
     require_action_request(request)
     body = await read_json_body(request)

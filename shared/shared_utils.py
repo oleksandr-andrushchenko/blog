@@ -434,11 +434,6 @@ class ArticleNotFoundError(BaseError):
     pass
 
 
-class ArticleAlreadyPublishedError(BaseError):
-    def __init__(self, message: str = "Article already published", field: str = "title"):
-        super().__init__(message=message, field=field)
-
-
 class ArticleByOldSlugRequestedError(Exception):
     def __init__(self, slug: str, article: Article):
         self.slug = slug
@@ -478,8 +473,9 @@ class NotAuthorizedError(BaseError):
         super().__init__(message=message if message else f"Not authorized: {permission}")
 
 
-class UserBannedError(BaseError):
-    pass
+class UserBannedError(NotAuthorizedError):
+    def __init__(self):
+        super().__init__("BANNED")
 
 
 class UserByOldSlugRequestedError(Exception):
@@ -688,12 +684,6 @@ def get_article_comment_url(req, article: Article, article_comment: ArticleComme
         return get_article_url(req, article, **params)
     return (get_article_url(req, article, comment=article_comment.id, **params)
             + "#comment-" + article_comment.id.replace("#", "-"))
-
-
-def get_current_url(req) -> str:
-    path = req.url.path
-    query = req.url.query
-    return f"{path}?{query}" if query else path
 
 
 @pass_context
@@ -1083,6 +1073,14 @@ def get_dynamodb_table():
 template_request = ContextVar("template_request", default=None)
 
 
+async def inject_template_global_vars(request, call_next):
+    token = template_request.set(request)
+    try:
+        return await call_next(request)
+    finally:
+        template_request.reset(token)
+
+
 def get_html_content(template: str, data: dict[str, Any] | None = None) -> str:
     # Keep request state in each render, never in the cached Jinja environment.
     context = {"request": template_request.get(), **(data or {})}
@@ -1285,13 +1283,7 @@ def get_user_by_auth_token(token: str | None) -> User | None:
 
     if user_token is None:
         return None
-
-    # logger.debug(f"user_token: {user_token}")
-
-    user = get_user_by_user_token(user_token)
-    # logger.debug(f"user: {user}")
-
-    return user
+    return get_user_by_user_token(user_token)
 
 
 def get_user_token_by_auth_jwt_token(token: str | None) -> UserTokenDTO | None:
@@ -1591,12 +1583,6 @@ def find_article_slug_item(slug: str) -> dict[str, Any] | None:
     return None
 
 
-def find_article_by_slug(slug: str) -> Article | None:
-    item = find_article_slug_item(slug)
-    # logger.debug(f"Post by slug: {item}")
-    return article_from_dynamodb(item) if item else None
-
-
 def find_article_by_slug_follow_redirects(slug: str) -> Article | None:
     visited = set()
     current_slug = slug
@@ -1825,7 +1811,6 @@ def build_dynamodb_update_item_params(
     update_expr = " ".join(update_expr_parts)
 
     pk, sk = key
-    # logger.debug(f"DynamoDB UpdateExpression: {update_expr}")
 
     return {
         "Update": {
@@ -1964,20 +1949,6 @@ def get_user(user_id: str, cur_user: User = None) -> User:
             raise NotAuthenticatedError()
         verify_authorization(cur_user, Permission.READ_NON_ACTIVE_USER, user)
     return user
-
-
-def find_user_by_username(username: str) -> User | None:
-    resp = query_dynamodb_table(
-        index_name="USERS_BY_USERNAME",
-        key_condition_expr=Key("username").eq(username),
-        limit=1
-    )
-    items = resp.get("Items", [])
-    if not items:
-        return None
-    item = items[0]
-    # logger.debug(f"User: {item}")
-    return user_from_dynamodb(item) if not item.get("deletion_id") else None
 
 
 def find_user_by_username_follow_redirects(slug: str) -> User | None:
@@ -2279,7 +2250,6 @@ def get_latest_articles_by_topics(query_dto: ArticleQueryDTO = None, cur_user: U
     resp = table.query(**query_args)
     combo_items = resp.get("Items", [])
     last_evaluated_key = resp.get("LastEvaluatedKey")
-    # logger.debug(combo_items)
     if not combo_items:
         return []
 
@@ -2545,7 +2515,6 @@ def _popular_topic_candidates(topics, after):
 
 
 def topic_from_dynamodb(d_item: dict[str, Any]) -> Topic:
-    # logger.debug(d_item)
     slug = d_item["tag_name_sk"]
     return Topic(
         name=d_item.get("name") or slug,
@@ -2753,10 +2722,6 @@ def unix_to_full_date(timestamp: int) -> str:
 def jinja2_iso_utc(timestamp_ms: int) -> str:
     dt = to_datetime(timestamp_ms / 1000)
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def get_latest_published_articles_by_user(user: User) -> list[Article]:
-    return get_latest_articles_by_user(user)
 
 
 def get_latest_articles_by_user(user: User, query_dto: ArticleQueryDTO = None, cur_user: User = None,

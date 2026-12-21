@@ -1,7 +1,4 @@
-"""Compatibility for saved topic fields, older requests, and bookmarkable URLs."""
-
-from urllib.parse import quote
-
+"""Compatibility for saved topic fields, permissions, and older requests."""
 
 TOPICS_STORAGE_FIELD = "tags"
 TOPIC_NOTIFICATION_STORAGE_FIELD = "notify_tag_articles"
@@ -13,17 +10,3 @@ LEGACY_TOPIC_PERMISSIONS = {
     "read_post_tag": "read_post_topic",
     "update_post_tag": "update_post_topic",
 }
-
-
-def legacy_topic_location(request):
-    path = request.url.path
-    for old, canonical in (
-        ("/post-tags", "/topics"),
-        ("/tags-fragment", "/topics-fragment"),
-        ("/tag-subscriptions", "/topic-subscriptions"),
-        ("/tags", "/topics"),
-    ):
-        if path == old or path.startswith(old + "/"):
-            target = quote(canonical + path[len(old):], safe="/:@-._~!$&'()*+,;=")
-            return target + (f"?{request.url.query}" if request.url.query else "")
-    return None
