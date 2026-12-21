@@ -48,11 +48,11 @@ def _rows(table, user_id, prefix):
 
 
 def _event(item):
-    from activity_counters import ACTIVITY_TYPES, activity_day
+    from activity_counters import CALENDAR_TYPES, activity_day
     if not item.get('profile_visible'):
         return None
     kind = item.get('event_type')
-    if kind not in ACTIVITY_TYPES:
+    if kind not in CALENDAR_TYPES:
         raise ValueError('unsupported visible legacy activity type; details retained')
     return activity_day(item['created_at']), kind
 
@@ -136,12 +136,12 @@ def _prune(table, user_id, items):
 
 def _merge(table, user_id, key):
     """Fold historical fields into their live counters atomically within one item."""
-    from activity_counters import ACTIVITY_TYPES, LEGACY_COUNTER_PREFIX
+    from activity_counters import CALENDAR_TYPES, LEGACY_COUNTER_PREFIX
     from botocore.exceptions import ClientError
     for attempt in range(5):
         _user(table, user_id)
         item = table.get_item(Key=key, ConsistentRead=True).get('Item', {})
-        kinds = [kind for kind in ACTIVITY_TYPES if LEGACY_COUNTER_PREFIX + kind in item]
+        kinds = [kind for kind in CALENDAR_TYPES if LEGACY_COUNTER_PREFIX + kind in item]
         if not kinds:
             return
         names, values = {}, {':zero': 0}
@@ -166,7 +166,7 @@ def _merge(table, user_id, key):
 
 
 def migrate_user(table, user_id, *, apply=False, prune_legacy=False):
-    from activity_counters import ACTIVITY_TYPES, LEGACY_COUNTER_PREFIX
+    from activity_counters import CALENDAR_TYPES, LEGACY_COUNTER_PREFIX
     if prune_legacy and not apply:
         raise ValueError('removing legacy details requires apply=True')
     _user(table, user_id)
@@ -203,15 +203,16 @@ def migrate_user(table, user_id, *, apply=False, prune_legacy=False):
                 expected[event] += 1
         staged = Counter()
         for item in _rows(table, user_id, 'DAY#'):
-            for kind in ACTIVITY_TYPES:
+            for kind in CALENDAR_TYPES:
                 if count := int(item.get(LEGACY_COUNTER_PREFIX + kind, 0)):
                     staged[(item['sk'].removeprefix('DAY#'), kind)] += count
         if staged != expected:
             raise ValueError('historical counters do not match legacy activity; details retained')
         table.update_item(Key={'pk': f'USER#{user_id}', 'sk': 'META'},
                           UpdateExpression='SET activity_v = :version',
-                          ExpressionAttributeValues={':version': 1},
-                          ConditionExpression='attribute_exists(pk) AND attribute_not_exists(deletion_id)')
+                          ExpressionAttributeValues={':version': 1, ':zero': 0},
+                          ConditionExpression=('attribute_exists(pk) AND attribute_not_exists(deletion_id) AND '
+                                               '(attribute_not_exists(activity_v) OR activity_v = :zero)'))
     if prune_legacy:
         batch = []
         for item in _rows(table, user_id, 'ACTIVITY#'):

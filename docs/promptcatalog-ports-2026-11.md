@@ -82,10 +82,27 @@ docker compose -f docker-compose.scripts.production.yml run --rm scripts-product
   python3 scripts/migrate_activity_counters.py --all-users
 ```
 
+Deploy the updated web calendar reader before activation. Existing calendars include
+historical article edits, topic edits, account creation and profile updates. These keep
+their original types when counted. New writers still count only articles and comments created.
+Unknown visible event types stop migration for review.
+
 Only an explicitly authorized apply may add `--apply --writers-ready`, after compatible writers are deployed and
 old invocations have drained. Historical details are retained unless `--prune-legacy` is explicitly requested.
 Migration stages each source record atomically with counters, verifies totals before activation, and resumes safely.
 Existing users continue to work without migration. Account erasure removes both raw and daily activity partitions.
+
+To preview legacy Buy Me a Coffee links that need a saved support list, run
+
+```sh
+docker compose -f docker-compose.scripts.production.yml run --rm scripts-production \
+  python3 scripts/migrate_support_links.py --production
+```
+
+After separate authorization, `--apply` saves the validated link only if the username
+is unchanged, the account is outside erasure and no explicit list has been saved.
+The original field remains available for rollback. An empty list stays empty.
+Rerun the preview to check for remaining candidates.
 
 Bookmark count repairs are exceptional maintenance, not a page-rendering operation:
 

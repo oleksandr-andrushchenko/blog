@@ -3,6 +3,7 @@ import pinterest_service
 from web import read_json_body
 import asyncio
 import json
+import time
 from dataclasses import replace
 from urllib.parse import urlencode
 
@@ -82,7 +83,7 @@ from shared_deps import (
 from shared_utils import (
     CodeExchangeFailedError, InvalidCodeError, InvalidTokenError, inject_template_global_vars,
     find_topic,
-    get_catalog_article_page, get_other_author_articles,
+    get_catalog_article_page, get_other_author_articles, get_dynamodb_item,
     get_categories,
     get_article_url,
     get_topics, Topic, SlugDuplicationError, NotAuthorizedError, TopicByOldSlugRequestedError, UserNotFoundError,
@@ -106,6 +107,12 @@ BANNED_ALLOWED_ACTIONS = {
 
 
 async def restrict_banned_session(request: Request, route_name: str):
+    # During the one-time topic repair, keep reads and unrelated account operations available.
+    if is_prod() and route_name in {"create-article", "update-article", "update-article-status", "update-article-impression",
+                                   "update-topic", "update-category", "complete-auth-action"}:
+        pause = await to_thread(get_dynamodb_item, "CATALOG_INDEX#tag-listings", "REPAIR", consistent_read=True)
+        if pause and pause.get("ttl", 0) > time.time():
+            raise HTTPException(503, "Article maintenance in progress. Please retry in a few minutes.")
     if not request.cookies.get("token") or route_name in BANNED_ALLOWED_ACTIONS:
         return
     user = await to_thread(get_opt_cur_user, request)

@@ -143,10 +143,57 @@ def test_backfill_dry_run_preserves_article_and_does_not_write(monkeypatch):
             'content': '<p>Write an example.</p>'}
     monkeypatch.setattr(shared_utils, 'get_dynamodb_table_name', lambda: 'app_test')
     monkeypatch.setattr(shared_utils, 'dynamodb_transact_write', lambda *a: pytest.fail('Dry-run write'))
-    table = SimpleNamespace(name='app_test', get_item=lambda **kw: {'Item': item})
+    table = SimpleNamespace(name='app_test', get_item=lambda **kw: (
+        {'Item': item} if kw['Key']['sk'] == 'META' else {}))
     result = backfill_article(table, 'example', apply=False)
     assert result == {('POST_TAG_COMBO#woman', 'POST#123#example', topic_rating_key(123, 'example'))}
     assert 'tag_rating_sk' not in item
+
+
+def test_repair_replaces_stale_topics_in_one_guarded_transaction(monkeypatch):
+    from backfill_topic_listing_index import backfill_article, relation_inventory
+
+    article = {'id': 'example', 'user_id': 'owner', 'title': 'Example', 'post_slug': 'example',
+               'status': 'published', 'tags': ['new'], 'rating_sk': 123, 'created_at': 123, 'content': 'Body'}
+    old = {'pk': 'POST_TAG_COMBO#old', 'sk': 'POST#example', 'post_id': 'example'}
+    table = SimpleNamespace(name='app_test', get_item=lambda **kw: {'Item': article},
+                            scan=lambda **kw: {'Items': [old]})
+    monkeypatch.setattr(shared_utils, 'get_dynamodb_table_name', lambda: table.name)
+    transactions = []
+    monkeypatch.setattr(shared_utils, 'dynamodb_transact_write', transactions.append)
+    inventory = relation_inventory(table)['example']
+    backfill_article(table, 'example', apply=False, inventory=inventory)
+    assert not transactions
+    backfill_article(table, 'example', apply=True, inventory=inventory)
+    (writes,) = transactions
+    assert writes[0]['Put']['ConditionExpression'] == 'attribute_not_exists(pk)'
+    assert writes[0]['Put']['Item']['sk'] == 'POST#123#example'
+    assert writes[1]['Delete']['Key'] == {'pk': old['pk'], 'sk': old['sk']}
+    assert writes[1]['Delete']['ExpressionAttributeValues'][':post_id'] == 'example'
+    assert '#tags = :tags' in writes[2]['ConditionCheck']['ConditionExpression']
+    old['post_id'] = 'other'
+    with pytest.raises(ValueError, match='identity'):
+        relation_inventory(table)
+
+
+def test_index_verification_reads_projected_rating_key_on_every_page():
+    from backfill_topic_listing_index import verify_index
+
+    rows = [relation(candidate(str(i), i)) for i in range(2)]
+    cursor = {'pk': rows[0]['pk'], 'sk': rows[0]['sk']}
+
+    def scan(**params):
+        fields = params['ProjectionExpression'].split(', ')
+        second = params.get('ExclusiveStartKey') == cursor
+        page = {'Items': [{name: rows[int(second)][name] for name in fields}]}
+        if not second:
+            page['LastEvaluatedKey'] = cursor
+        return page
+
+    client = SimpleNamespace(describe_table=lambda **kw: {'Table': {'GlobalSecondaryIndexes': [
+        {'IndexName': TOPIC_RATING_INDEX, 'IndexStatus': 'ACTIVE'}]}})
+    table = SimpleNamespace(name='app_test', meta=SimpleNamespace(client=client), scan=scan)
+    verify_index(table, {(row['pk'], row['sk'], row['tag_rating_sk']) for row in rows})
 
 
 def test_activation_refuses_partial_index(monkeypatch):

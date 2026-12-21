@@ -28,18 +28,25 @@ Each deployment and production write requires explicit authorization.
 
    ```bash
    docker compose -f docker-compose.scripts.production.yml run --rm scripts-production \
-     python scripts/backfill_topic_listing_index.py --table-name YOUR_TABLE --limit 5
+     python scripts/backfill_topic_listing_index.py --production --repair-relations
    ```
 
-3. After review and authorization, pause article edits and imports. Backfill all
+   Review the counts for current, missing (create), incomplete (update), and obsolete (remove)
+   relations. The repair scans the base table because older rows can lack a rating key.
+   It accepts both `POST#id` and `POST#timestamp#id` when the stored article ID matches.
+   Omitting `--repair-relations` retains the backfill-only behavior and leaves obsolete keys in place.
+
+3. After review and authorization, pause article edits, voting and imports. Backfill all
    published relations, verify the complete GSI, and activate:
 
    ```bash
    docker compose -f docker-compose.scripts.production.yml run --rm scripts-production \
-     python scripts/backfill_topic_listing_index.py --table-name YOUR_TABLE --apply --activate
+     python scripts/backfill_topic_listing_index.py --production --repair-relations --apply --activate
    ```
 
-The script reloads each article and conditions writes on its metadata snapshot.
+The script reloads each article and checks the article and relation snapshots in a single
+transaction per changed article. An unexpected owner, a failed condition or too many changes
+for one transaction blocks activation. Previously completed transactions can be rerun safely.
 It does not modify article content, timestamps, publication state, or counters.
 Reruns are safe. `--activate` requires `--apply` and rejects limited runs. If the
 GSI differs from expected keys or ratings, activation fails; allow propagation

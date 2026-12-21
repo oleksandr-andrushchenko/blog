@@ -42,6 +42,28 @@ def saved_support(monkeypatch):
         dynamodb_table.delete_item(Key={'pk': item['pk'], 'sk': 'META'})
 
 
+def test_support_migration_preserves_saved_lists_and_rejects_concurrent_edits(saved_support):
+    from botocore.exceptions import ClientError
+    from migrate_support_links import migrate_creator
+
+    table, user, _ = saved_support
+    key = {'pk': 'USER#' + user.id, 'sk': 'META'}
+    table.update_item(Key=key, UpdateExpression='SET bmc_username = :name REMOVE support_links',
+                      ExpressionAttributeValues={':name': 'creator'})
+    original = table.get_item(Key=key, ConsistentRead=True)['Item']
+    assert migrate_creator(table, original)
+    assert table.get_item(Key=key, ConsistentRead=True)['Item'] == original
+    assert not migrate_creator(table, {**original, 'support_links': []}, apply=True)
+    assert migrate_creator(table, original, apply=True)
+    saved = table.get_item(Key=key, ConsistentRead=True)['Item']
+    assert user_from_dynamodb(saved).support_links == user_from_dynamodb(original).support_links
+    assert {k: v for k, v in saved.items() if k != 'support_links'} == original
+    assert not migrate_creator(table, saved, apply=True)
+    with pytest.raises(ClientError) as error:
+        migrate_creator(table, original, apply=True)
+    assert error.value.response['Error']['Code'] == 'ConditionalCheckFailedException'
+
+
 def test_concurrent_support_clicks_and_profile_edits_preserve_totals(saved_support, monkeypatch):
     table, user, article = saved_support
     # Initialize the nested map once, then exercise concurrent increments and profile editing.

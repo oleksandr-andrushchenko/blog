@@ -125,6 +125,19 @@ def test_mismatch_prevents_activation_and_retains_details(history):
     assert 'activity_v' not in table.get_item(Key=key)['Item']
 
 
+def test_historical_calendar_events_keep_their_type_and_visibility(history):
+    table, uid, _, event = history
+    kinds = ('article.updated', 'article_tag.updated', 'user.created', 'user.updated')
+    for index, kind in enumerate(kinds):
+        event(index, kind=kind)
+    event(10, kind='article.updated', visible=False)
+    assert migration.migrate_user(table, uid)['visible_events'] == len(kinds)
+    migration.migrate_user(table, uid, apply=True)
+    assert activity_counts(day(table, uid), include_legacy=True) == dict.fromkeys(kinds, 1)
+    migration.migrate_user(table, uid, apply=True, prune_legacy=True)
+    assert activity_counts(day(table, uid)) == dict.fromkeys(kinds, 1)
+
+
 def test_unknown_visible_type_retains_details(history):
     table, uid, key, event = history
     event(1, kind='unsupported')
