@@ -3463,8 +3463,9 @@ def test_article_provenance_is_validated_persisted_and_kept_out_of_public_conten
     set_dynamodb_user_permissions(get_logged_in_user_id(identity), ['root'])
     source = {'url': f'https://medium.com/@example/original-{suffix}/', 'published_at': 1767225600000}
     generation = {'model': 'provenance-test-model', 'version': 'test-snapshot', 'reasoning_effort': 'high'}
+    topic_key = 'provenance-test-' + suffix
     payload = {'title': 'Article provenance ' + suffix, 'content': ARTICLE_CONTENT,
-               'category': 'distributed-systems', 'topics': ['provenance-test'],
+               'category': 'distributed-systems', 'topics': [topic_key],
                'source': source, 'generation': generation}
     for invalid in ({'source': {**source, 'published_at': True}},
                     {'source': {'url': 'javascript:alert(1)'}},
@@ -3491,9 +3492,24 @@ def test_article_provenance_is_validated_persisted_and_kept_out_of_public_conten
     assert rejected.status_code == 422, rejected.text
     assert get_dynamodb_article(article_id) == before_invalid
 
+    topic = {
+        'name': 'Provenance Test', 'description': 'Track where an article came from',
+        'meta_description': 'How to verify article sources and editing history.',
+        'meta_title': 'Article provenance', 'long_description': 'Record the origin of a document.',
+        'use_cases': 'Source audits', 'engineering_tips': 'Retain a revision identifier.',
+        'faq': [{'question': 'What is provenance?', 'answer': 'The origin of a record.'}],
+        'resources': [{'title': 'PROV', 'url': 'https://www.w3.org/TR/prov-overview/'}],
+        'image_filename': 'aedecb19-0624-4dc0-a40a-226099cca935_640x640.webp',
+    }
+    assert post(owner, status_path, json={'status': 'published'}).status_code == 422
+    assert patch(owner, f'/articles/{article_id}', json={'topic_details': {topic_key: topic}}).status_code == 200
     published = post(owner, status_path, json={'status': 'published'})
     assert published.status_code == 200, published.text
+    saved_topic = dynamodb_table.get_item(Key={'pk': 'POST_TAG#' + topic_key, 'sk': 'META'}, ConsistentRead=True)['Item']
+    assert all(saved_topic[field] == value for field, value in topic.items())
+    assert saved_topic['posts_count'] == 1
     before = get_dynamodb_article(article_id)
+    assert 'topic_details' not in before
     replacement = {'model': 'provenance-test-model-v2', 'reasoning_effort': 'medium'}
     edited = patch(owner, f'/articles/{article_id}', json={'generation': replacement})
     assert edited.status_code == 200, edited.text

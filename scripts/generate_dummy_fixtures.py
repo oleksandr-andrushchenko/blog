@@ -1,17 +1,22 @@
 """Populate a fresh local catalog. A seed repeats choices, not database IDs or clocks."""
+import os
+from pathlib import Path
 from random import Random
 from secrets import randbits, token_urlsafe
 from uuid import uuid4
+
+if __name__ == "__main__":
+    os.environ.setdefault("STATIC_FILES_DIR", str(Path(__file__).resolve().parents[1] / "static"))
 
 from account_deletion_service import PREFIX as DELETION_PREFIX
 from app_config import is_prod
 from api_utils import (
     create_article, create_article_comment, create_category, create_contact_message, create_topic_subscription,
-    update_article_impression, update_article_status, update_category, update_dynamodb_item,
+    update_article, update_article_impression, update_article_status, update_category, update_dynamodb_item,
     update_topic, update_user, update_user_impression, update_user_status,
 )
 from article_dtos import (
-    ArticleCommentDTO, ArticleDTO, ArticleImpressionAction, UpdateArticleImpressionDTO,
+    ArticleCommentDTO, ArticleDTO, ArticleImpressionAction, UpdateArticleDTO, UpdateArticleImpressionDTO,
     UpdateArticleStatusDTO, UpdateTopicDTO,
 )
 from basic_dtos import ContactMessageDTO
@@ -301,6 +306,17 @@ def create_dummy_fixtures(req=None, *, minimal=False, seed=None) -> None:
     metadata = variations(["plain", "source", "dated", "generated", "both"], published_target)
     selection = ["inherit", "hidden", "selected"]
     rng.shuffle(selection)
+
+    def topic_fields(slug, full, cover):
+        label = {"api-design": "API Design", "devops": "DevOps"}.get(slug, slug.replace("-", " ").title())
+        if slug == "event-driven":
+            cover = generated_image_filenames[2]
+        elif slug == "distributed-systems":
+            cover = generated_image_filenames[3]
+        featured = FIXTURE_EVENT_DRIVEN_GUIDE if slug == "event-driven" else None
+        return {"name": label, **catalog_fields(slug, label, FIXTURE_TOPIC_DESCRIPTIONS[slug], featured, full, cover)}
+
+    published_topics = set()
     for index in range(published_target + 6):
         published = index < published_target
         owner = authors[index] if published else rng.choice(created_users)
@@ -329,8 +345,14 @@ def create_dummy_fixtures(req=None, *, minimal=False, seed=None) -> None:
             content=article_content(title, media[index % published_target], clips[index % published_target], index % 2),
             source=source, generation=generation, support_providers=providers, support_wallets=wallets,
         ), owner)
+        if generation:
+            details = {slug: topic_fields(slug, True, rng.choice(generated_image_filenames))
+                       for slug in topics if slug not in published_topics}
+            if details:
+                update_article(article, UpdateArticleDTO(topic_details=details), root_user, req)
         if published:
             update_article_status(article, UpdateArticleStatusDTO(status=ArticleStatus.PUBLISHED), root_user, req)
+            published_topics.update(topics)
             created_articles.append(get_article(article.id))
         elif index >= published_target + 3:
             update_article_status(article, UpdateArticleStatusDTO(
@@ -341,20 +363,14 @@ def create_dummy_fixtures(req=None, *, minimal=False, seed=None) -> None:
 
     full_topics = rng.sample(fixture_topic_names, len(fixture_topic_names) // 2)
     covers = variations([None, None, *generated_image_filenames], len(fixture_topic_names))
-    for (slug, description), cover in zip(FIXTURE_TOPIC_DESCRIPTIONS.items(), covers):
+    for slug, cover in zip(fixture_topic_names, covers):
+        fields = topic_fields(slug, slug in full_topics, cover)
         topic = find_topic(slug)
         if not topic:
             raise RuntimeError(f"Missing published fixture topic {slug}")
-        label = {"api-design": "API Design", "devops": "DevOps"}.get(slug, slug.replace("-", " ").title())
-        if slug == "event-driven":
-            cover = generated_image_filenames[2]
-        elif slug == "distributed-systems":
-            cover = generated_image_filenames[3]
-        fields = catalog_fields(slug, label, description, FIXTURE_EVENT_DRIVEN_GUIDE if slug == "event-driven" else None,
-                                slug in full_topics, cover)
         missing = {key: value for key, value in fields.items() if not getattr(topic, key, None)}
         if topic.name == slug:
-            missing["name"] = label
+            missing["name"] = fields["name"]
         if missing:
             action = "replace" if "image_filename" in missing else "keep"
             update_topic(topic, UpdateTopicDTO(**missing, image_action=action), root_user, req)

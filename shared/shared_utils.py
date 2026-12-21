@@ -304,6 +304,7 @@ class Article:
     shares_counts: dict[str, int] = field(default_factory=dict)
     category_name: str | None = None
     source: dict[str, Any] | None = None
+    topic_details: dict = field(default_factory=dict)
     generation: dict[str, Any] | None = None
     bookmarks_count: int = 0
 
@@ -1335,6 +1336,7 @@ def article_from_dynamodb(d_item: dict[str, Any]) -> Article:
         category=d_item.get("category", "other"),
         category_name=d_item.get("category_name"),
         source=d_item.get("source"),
+        topic_details=d_item.get("topic_details") or {},
         generation=d_item.get("generation"),
         bookmarks_count=int(d_item.get("bookmarks_count", 0)),
         preview=d_item.get("preview"),
@@ -1449,10 +1451,14 @@ def add_delete_topic_combos_transact(transacts: list, article: Article, slug: st
                 add_dynamodb_delete_transact(transacts, topic_combo_key)
 
 
-def add_increase_topics_rating_transact(transacts: list, topics: list, now):
+def add_increase_topics_rating_transact(transacts: list, topics: list, now, *, topic_details=None):
     keys = [{"pk": f"POST_TAG#{topic}", "sk": "META"} for topic in topics]
     indexed = {item["pk"] for item in batch_read_items(keys, projection={"ProjectionExpression": "pk, tag_type_pk"})
                if item.get("tag_type_pk") == "POST_TAG"}
+    if topic_details is not None:
+        missing = [slug for slug in topics if f"POST_TAG#{slug}" not in indexed and slug not in topic_details]
+        if missing:
+            raise ValueError("Missing reviewed topic details for " + ", ".join(missing))
     add_site_counts(transacts, topics_count=len(keys) - len(indexed))
     for topic in topics:
         transacts.append({
@@ -1494,6 +1500,17 @@ def add_increase_topics_rating_transact(transacts: list, topics: list, now):
                 }
             }
         })
+
+        if topic_details and topic in topic_details and f"POST_TAG#{topic}" not in indexed:
+            update = transacts[-1]["Update"]
+            for field_name, value in topic_details[topic].items():
+                if field_name == "name":
+                    update["ExpressionAttributeValues"][":name"] = value
+                    continue
+                alias, token = "#detail_" + field_name, ":detail_" + field_name
+                update["ExpressionAttributeNames"][alias] = field_name
+                update["ExpressionAttributeValues"][token] = value
+                update["UpdateExpression"] += f", {alias} = if_not_exists({alias}, {token})"
 
 
 def add_decrease_topics_rating_transact(transacts: list, topics: list, now):

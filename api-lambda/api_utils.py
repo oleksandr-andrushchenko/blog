@@ -29,6 +29,7 @@ from engagement_service import add_statistics_update, guard_reaction, write_reac
 from redirect_dtos import UpsertRedirectDTO
 from search_engine_submissions import notify_search_engines
 from site_statistics import add_site_counts
+from topic_compat import TOPICS_STORAGE_FIELD
 from shared_utils import (
     Article, Topic, User, find_article, find_article_by_slug_follow_redirects, find_user_by_username_follow_redirects,
     Category, Permission, Redirect, add_dynamodb_update_transact, find_category, get_category,
@@ -524,6 +525,25 @@ def drop_public_file(filename: str) -> None:
     get_s3_client().delete_object(Bucket=get_static_s3_bucket(), Key=filename)
 
 
+def _check_topic_details(details, topics, generation, actor):
+    verify_authorization(actor, Permission.UPDATE_TOPIC)
+    if not generation or not details.keys() <= set(topics):
+        raise HTTPException(422, "Provide details only for topics on this generated article")
+    for record in details.values():
+        filename = record["image_filename"]
+        if is_prod():
+            from botocore.exceptions import ClientError
+
+            try:
+                get_s3_client().head_object(Bucket=get_static_s3_bucket(), Key=filename)
+            except ClientError as error:
+                if error.response["Error"]["Code"] not in {"404", "NoSuchKey", "NotFound"}:
+                    raise
+                raise HTTPException(422, "Upload the topic cover before saving") from None
+        elif not os.path.isfile(os.path.join(get_static_files_dir(), filename)):
+            raise HTTPException(422, "Upload the topic cover before saving")
+
+
 def create_article(article_dto: ArticleDTO, cur_user: User) -> Article:
     verify_authorization(cur_user, Permission.CREATE_ARTICLE)
 
@@ -566,6 +586,9 @@ def create_article(article_dto: ArticleDTO, cur_user: User) -> Article:
         "support_providers": article_dto.support_providers,
         "support_wallets": article_dto.support_wallets,
     }
+    if article_dto.topic_details:
+        _check_topic_details(article_dto.topic_details, topics, article_dto.generation, cur_user)
+        article_item["topic_details"] = article_dto.topic_details
     if article_dto.source is not None:
         article_item["source"] = article_dto.source
     if article_dto.generation is not None:
@@ -633,6 +656,13 @@ def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_u
         validate_article_content_links(changes.get("content", article.content))
     if "topics" in changes:
         changes["topics"] = sanitize_topics(changes["topics"])
+    if "topic_details" in changes:
+        _check_topic_details(changes["topic_details"], changes.get("topics", article.topics),
+                             changes.get("generation", article.generation), cur_user)
+    elif article.topic_details and changes.get("generation", UNSET) is None:
+        changes["topic_details"] = {}
+    elif article.topic_details and "topics" in changes:
+        changes["topic_details"] = {k: v for k, v in article.topic_details.items() if k in changes["topics"]}
     old_status = article.status
     published_already = old_status == ArticleStatus.PUBLISHED
     now = utc_now()
@@ -674,7 +704,6 @@ def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_u
     old_topics = list(article.topics)
     topics_changed = False
     if "topics" in changes:
-        changes["topics"] = sanitize_topics(changes["topics"])
         topics_changed = sorted(changes["topics"]) != sorted(old_topics)
         if published_already and topics_changed:
             changes["status"] = ArticleStatus.UNPUBLISHED
@@ -718,7 +747,21 @@ def update_article(article: Article, update_article_dto: UpdateArticleDTO, cur_u
 
     add_dynamodb_user_update_transact(transacts, article_owner, deltas=article_owner_deltas)
     article_update_index = len(transacts)
+    old_details = article.topic_details
     add_dynamodb_article_update_transact(transacts, article, changes)
+    if "topic_details" in changes:
+        update = transacts[article_update_index]["Update"]
+        guard = update.get("ConditionExpression", "attribute_exists(pk)")
+        update["ExpressionAttributeNames"].update({"#draft_topics": TOPICS_STORAGE_FIELD, "#draft_status": "status"})
+        update["ExpressionAttributeValues"].update({
+            ":draft_topics": old_topics, ":draft_status": old_status, ":draft_details": old_details,
+        })
+        details_guard = "topic_details = :draft_details"
+        if not old_details:
+            details_guard = f"(attribute_not_exists(topic_details) OR {details_guard})"
+        update["ConditionExpression"] = (
+            f"{guard} AND #draft_topics = :draft_topics AND #draft_status = :draft_status AND {details_guard}"
+        )
     if fill_missing_cover:
         update = transacts[article_update_index]["Update"]
         _guard_image_reference(update, None)
@@ -1117,7 +1160,15 @@ def update_article_status(article: Article, update_article_status_dto: UpdateArt
         if article_owner:
             changes["user_slug"] = article_owner.username
 
-        add_increase_topics_rating_transact(transacts, article.topics, now)
+        if article.generation:
+            try:
+                add_increase_topics_rating_transact(transacts, article.topics, now, topic_details=article.topic_details)
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from None
+            if article.topic_details:
+                changes["topic_details"] = None
+        else:
+            add_increase_topics_rating_transact(transacts, article.topics, now)
         add_put_topic_combos_transact(transacts, article)
         add_update_category_published_count_transact(transacts, article.category, 1, now)
     elif crossed_published_boundary:
@@ -1129,7 +1180,14 @@ def update_article_status(article: Article, update_article_status_dto: UpdateArt
     changes["post_user_status_pk"] = f"POST#{article.user_id}#{status}"
     changes["post_category_status_pk"] = f"POST#{article.category}#{status}"
 
+    details = article.topic_details
+    article_index = len(transacts)
     add_dynamodb_article_update_transact(transacts, article, changes)
+    if "topic_details" in changes:
+        update = transacts[article_index]["Update"]
+        update["ConditionExpression"] += " AND topic_details = :reviewed"
+        update["ExpressionAttributeValues"][":reviewed"] = details
+        article.topic_details = {}
 
     if cur_user.id != article_owner.id:
         add_dynamodb_user_update_transact(transacts, cur_user)

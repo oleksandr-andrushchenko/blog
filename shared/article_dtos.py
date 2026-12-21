@@ -4,8 +4,8 @@ from enum import StrEnum
 from typing import Any
 from urllib.parse import urlsplit
 
-from basic_dtos import BaseDTO, UNSET
-from catalog_content import UpdateCatalogGuideDTO
+from basic_dtos import BaseDTO, ImageFileDTO, UNSET
+from catalog_content import GUIDE_FIELDS, UpdateCatalogGuideDTO
 from support_links import validate_support_providers
 from query_dtos import ArticleStatus
 from validation import (normalize_slug, validate_catalog_text, validate_category_slug,
@@ -49,6 +49,26 @@ def _validate_generation(value):
             raise ValueError(f"generation.{name} must contain between 1 and {limit} characters")
         result[name] = field
     return result
+
+
+def _validate_topic_details(details):
+    if not isinstance(details, dict) or len(details) > 3:
+        raise ValueError("topic_details must map up to three topic keys to reviewed metadata")
+    fields = {"name", "description", "meta_description", "image_filename", *GUIDE_FIELDS}
+    reviewed = {}
+    for slug, values in details.items():
+        if not isinstance(values, dict) or values.keys() - fields:
+            raise ValueError("Unknown topic details")
+        data = UpdateTopicDTO(**values).get_changes()
+        missing = sorted(key for key in fields - {"official_url"} if not data.get(key))
+        if missing:
+            raise ValueError(f"Missing topic details for {slug}: {', '.join(missing)}")
+        filename = data["image_filename"]
+        if (not isinstance(filename, str) or not re.fullmatch(r"[a-f0-9-]+(?:_\d+x\d+)?\.[a-z]+", filename, re.I)
+                or filename.rsplit(".", 1)[1].lower() not in ImageFileDTO.ALLOWED_IMAGE_EXTENSIONS):
+            raise ValueError("Use an uploaded topic cover filename")
+        reviewed[slug] = data
+    return reviewed
 
 
 def _validate_topics(values):
@@ -97,8 +117,11 @@ class ArticleDTO(BaseDTO):
     support_providers: list[str] | None = None
     source: dict[str, Any] | None = None
     generation: dict[str, Any] | None = None
+    topic_details: dict | None = None
 
     def __post_init__(self):
+        if self.topic_details is not None:
+            self.topic_details = _validate_topic_details(self.topic_details)
         self.source = _validate_source(self.source)
         self.generation = _validate_generation(self.generation)
         if self.support_wallets is not None:
@@ -121,8 +144,11 @@ class UpdateArticleDTO(BaseDTO):
     support_providers: list[str] | None | object = UNSET
     source: dict[str, Any] | None | object = UNSET
     generation: dict[str, Any] | None | object = UNSET
+    topic_details: dict | object = UNSET
 
     def __post_init__(self):
+        if self.topic_details is not UNSET:
+            self.topic_details = _validate_topic_details(self.topic_details)
         if self.source is not UNSET:
             self.source = _validate_source(self.source)
         if self.generation is not UNSET:

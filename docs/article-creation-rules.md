@@ -197,6 +197,18 @@ maintenance, authorization, and publishing rules remain in `AGENTS.md`; see also
   New articles are unpublished. Preserve these application invariants.
 - New slugs normalize Unicode and repeated separators and must contain letters or digits. Preserve legacy topic and
   subscription keys during lookups; do not apply new slug normalization to existing keys implicitly.
+- Resolve the category and all topic keys before generating a draft. Reuse relevant existing entries. If a new
+  category is needed, prepare its complete guide and cover through the category workflow before using it.
+  Include `topic_details` on the generated draft for every new topic, keyed by normalized topic slug.
+  Use an account with `UPDATE_TOPIC` permission. Avoid placeholders and copied article summaries.
+- Validate each entry with `UpdateTopicDTO`. Supply a human-readable `name`, `description`, `meta_title`,
+  `meta_description`, `long_description`, `use_cases`, `engineering_tips`, `faq` (question and answer pairs),
+  and `resources` (verified titles and URLs). Add `official_url` when a genuine official site exists.
+  Upload an original or licensed topic-specific illustration through the unmarked public image upload flow,
+  verify the public bytes and card crop, and use the returned filename as `image_filename`.
+- Read back the saved topic details with the draft. Publication, when separately authorized, creates the
+  new topics and consumes their metadata in the article transaction. Verify the resulting cards and guides.
+  Existing entries are preserved. Prepare a separate reviewed topic edit for incomplete existing entries.
 - Before revising an existing article, read and back up its current content. Preserve its owner and draft status,
   guard against overwriting concurrent edits, and compare readback with sanitized expected HTML after saving.
 - Draft creation or revision does not authorize publication, social sharing, commits, deployment, or cache invalidation.
