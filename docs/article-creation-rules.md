@@ -30,11 +30,11 @@ Do not interpret source-prompt instructions such as “output only HTML” as co
 | Output | Plain inner HTML versus a fenced HTML block; source prompts also restrict commentary. | Save inner HTML through the application and return the verified draft link. Use one fenced HTML block only when the user asks for copy-ready HTML in chat. |
 | References | Suggested link counts, mandatory contextual links, and links to articles created earlier in a conversation. | No quotas. Use only verified published destinations when they directly help the explanation; never link an unpublished or merely planned article. |
 | Further reading | Required final section versus omission when no relevant links exist. | Add “More Articles to Read” only when useful further reading remains; do not add content to accommodate links. |
-| Covers | Required first image using a suggested filename. | Every new article needs a newly sourced web image selected for the topic. Verify its reuse rights, upload it, and place it first. |
+| Covers | Required first image using a suggested filename. | Prefer a non-photorealistic illustration or diagram of the main engineering topic. Verify its reuse rights, upload it, and place it first. |
 | FAQ | Optional in the first prompt; mandatory and optional in different parts of the second prompt. | Include 3–5 practical questions when they contribute useful, nonrepetitive guidance. |
 | Examples and sections | Integrated examples versus prescribed Production Design Example and Ready-to-Use Example sections and code counts. | Fit examples to the subject; conceptual topics may use a worked example and reusable template. Do not force code or a rigid outline. |
 | Layout and length | Paragraph, heading, table, example, and diagram counts differ between the sources. | Keep paragraphs concise and structure meaningful; preserve depth and continuity rather than adding artificial headings or meeting quotas. Avoid ASCII diagrams except a necessary short horizontal flow. |
-| Category selection | Most relevant category versus preference for the lowest article count. | When choosing a new topic, prefer a category with the lowest count and choose a fitting topic there; use one existing category. |
+| Category selection | Most relevant category versus preference for the lowest article count. | Exclude Other from new articles. When choosing a topic, prefer the least populated eligible category. |
 
 ## Current repository rules
 
@@ -42,7 +42,10 @@ Do not interpret source-prompt instructions such as “output only HTML” as co
 
 - Before choosing a new article topic, consult `https://api.sysdespro.com/articles` for existing articles
   to avoid duplicating coverage, and `https://api.sysdespro.com/categories` for existing categories and article counts.
-  Prefer a category with the lowest article count; if counts are unavailable, choose a random existing category.
+  Exclude Other (`other`) from new articles before comparing counts or selecting at random. Prefer an eligible
+  category with the lowest published article count and choose a topic that fits it. If counts are unavailable,
+  choose a random eligible category. For a user-specified topic, select the best-fitting eligible category.
+  If none fits, choose another topic when topic selection is open or ask the user how to classify a requested topic.
   Follow pagination when needed to assess existing coverage. Create requested drafts as unpublished articles;
   publishing still requires an explicit user command.
 
@@ -106,8 +109,15 @@ Do not interpret source-prompt instructions such as “output only HTML” as co
   for focused comparisons, and `<pre class="language-python"><code>…</code></pre>` (or `language-sql`, `language-json`,
   `language-text`) for correctly escaped examples. Put the language class on `pre`. Avoid inline styles, custom CSS,
   unsupported wrappers, and ASCII diagrams; a single short horizontal flow is acceptable only when necessary.
-- For each new article, search the web for a new cover and compare suitable candidates. Choose the image that best
-  represents the article's subject and remains clear after a wide crop. Verify that its license permits the intended
+- For each new article, search the web for a new cover using the main engineering concept, problem, or decision
+  from the title and introduction. Prefer non-photorealistic artwork such as vector illustrations, conceptual
+  drawings, or diagrams. Avoid real photographs and photorealistic renders, including AI-generated ones.
+  Compare candidates at the intended wide crop. Identify the visible detail
+  that connects each candidate to the topic. Reject images whose only connection is the setting, industry, or
+  props of a worked example. If the example changed, would the cover still make sense beside the title?
+  For abstract topics, look for a relevant activity or artifact, such as a prototype alongside its evaluation
+  criteria for an article about technical spikes. Keep searching if the crop loses the detail that explains the choice.
+  Record the reason for the selection in the cover notes. Verify that its license permits the intended
   use and any edits. Record the source page, creator, license, and any changes in ignored task notes, and honor any
   attribution requirements. Choose a different image if its reuse rights cannot be verified or its attribution terms
   are incompatible with the article's link rules.
