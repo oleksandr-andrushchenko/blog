@@ -2,7 +2,7 @@
 
 Active operators with both `utils` and `manage-project-social` can connect or replace the project's Telegram, Threads, Pinterest, LinkedIn, Instagram, and X accounts in **Utils**. The existing Facebook Page card keeps its `manage-facebook-page` permission. Root includes both permissions. **Project social accounts** remains visible to authorized operators when no provider is configured. Public site follow links and personal connections have their own settings and records.
 
-An authorized operator can share any published article from its **Publish to project accounts** panel. Article owners also see their personal publishing options. Project and personal posts have independent receipts, share history, and counts. The provider receives the article title, public preview, canonical link, and, where supported, its cover. Instagram and Pinterest need a public cover. LinkedIn uses the connected member profile and creates a link post.
+An authorized operator can share any published article from its **Publish to project accounts** panel. Article owners also see their personal publishing options. Project and personal posts have independent receipts, share history, and counts. The provider receives the article title, public preview, canonical link, and, where supported, its cover. Instagram and Pinterest need a public cover. LinkedIn creates a link post as the connected member or Company Page.
 
 ## Provider setup
 
@@ -11,7 +11,7 @@ An authorized operator can share any published article from its **Publish to pro
 | Telegram | Use the existing publisher bot and webhook. Connect in Utils and use the bot's channel picker. The connecting Telegram account and the bot need posting access. |
 | Threads | Use the existing Threads OAuth app with `threads_basic` and `threads_content_publish`. |
 | Pinterest | Use the existing Pinterest app and publishing scopes. Pick a public board owned by the connected account in Utils. |
-| LinkedIn | Use the existing publishing app, version setting, and `openid profile w_member_social` permissions. Connect the member profile that represents the project. |
+| LinkedIn | Use the same publishing app as personal connections. Choose a member profile or enable Company Pages with `linkedin_page_publisher_enabled` and administrator access. See [LinkedIn setup](../README.md#linkedin-publishing). |
 | Instagram | Configure `INSTAGRAM_APP_ID`, `INSTAGRAM_CONFIG_ID`, `INSTAGRAM_APP_SECRET`, and `INSTAGRAM_TOKEN_ENCRYPTION_KEY`. Use Facebook Login for Business and select one Professional Instagram account with content publishing access. |
 | X | Configure `X_CLIENT_ID`, `X_CLIENT_SECRET`, and `X_TOKEN_ENCRYPTION_KEY`. Enable OAuth 2.0 with `tweet.read tweet.write users.read media.write offline.access`. |
 

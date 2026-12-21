@@ -28,7 +28,8 @@ def bookmark_states(user, article_ids):
     if not isinstance(article_ids, list) or len(article_ids) > 100:
         raise HTTPException(422, 'Supply up to 100 article IDs')
     ids = list(dict.fromkeys(bookmark_article_id(value) for value in article_ids))
-    items = batch_read_items([{'pk': f'USER#{user.id}', 'sk': f'BOOKMARK#{value}'} for value in ids])
+    items = batch_read_items([{'pk': f'USER#{user.id}', 'sk': f'BOOKMARK#{value}'} for value in ids],
+                             projection={'ProjectionExpression': 'sk'})
     saved = {item['sk'].removeprefix('BOOKMARK#') for item in items}
     return {value: value in saved for value in ids}
 
@@ -58,7 +59,7 @@ def list_bookmarks(user, limit=24, offset=None):
     while len(matches) < limit:
         page = query_dynamodb_table(key_condition_expr=Key('pk').eq(pk) & Key('sk').begins_with('BOOKMARK_AT#'),
                                     scan_index_forward=False, limit=limit - len(matches), exclusive_start_key=cursor,
-                                    consistent_read=True)
+                                    consistent_read=True, projection_expr="sk")
         ids = [item['sk'].rsplit('#', 1)[1] for item in page.get('Items', [])]
         matches.extend(get_public_article_cards(ids))
         cursor = page.get('LastEvaluatedKey')

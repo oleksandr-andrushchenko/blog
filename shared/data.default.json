@@ -1,4 +1,9 @@
 {
+  "linkedin_page_publisher_enabled": false,
+  "startup_fame_url": null,
+  "clarity_project_id": null,
+  "google_adsense_id": null,
+  "google_adsense_horizontal_slot_id": null,
   "site_logo_filename": "logo-header.svg",
   "show_favicon": false,
   "meta_robots": "noindex, nofollow",

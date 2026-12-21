@@ -1,4 +1,5 @@
 {% extends "layout.html" %}
+{% set integrations = {"analytics": true, "clarity": true, "adsense": topics} %}
 {% from "fragments/empty-state.html" import empty_state %}
 {% set layout_assets = {"masonry": true} %}
 
@@ -91,5 +92,6 @@
     {{ empty_state("No topics found",
         "No topics match this prefix. Try a different search." if topics_query.prefix else "Check back as more topics are added.",
         id="topic-empty", hidden=topics, description_id="topic-empty-description") }}
+    {% include "fragments/display-ad.html" %}
     {% include "fragments/topic-search.html" %}
 {% endblock %}

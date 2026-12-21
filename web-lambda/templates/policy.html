@@ -36,8 +36,8 @@
     <article>
         <header>
             <h1>{{ site_name }} {{ title }}</h1>
-            <p class="text-secondary"><b>Last updated:</b> <time datetime="2026-09-04">September 4, 2026</time></p>
-            <p class="small text-secondary">Updated to explain public profiles and interests, topic notification emails, uploads, service providers, and privacy request options.</p>
+            <p class="text-secondary"><b>Last updated:</b> <time datetime="2026-12-20">December 20, 2026</time></p>
+            <p class="small text-secondary">Updated to explain optional analytics, advertising, and how to change your choices.</p>
             <p>Welcome to <b>{{ site_name }}</b> (“we,” “our,” or “us”). This Privacy Policy explains how we
                 collect, use, disclose, and protect your personal information when you visit <a
                         href="{{ url("index") }}" class="link-body-emphasis">{{ site_name }}</a>.</p>
@@ -102,8 +102,7 @@
                 <li><b>Legal obligations:</b> Handling requests and retaining or disclosing information when law
                     requires it.</li>
             </ul>
-            <p>The cookie notice described below is not an analytics consent control. These Terms and this Policy
-                do not substitute for consent where it is legally required.</p>
+            <p>These Terms and this Policy do not substitute for consent where it is legally required.</p>
         </section>
 
         <section>
@@ -149,17 +148,46 @@
                             <td>Seven days by default, subject to the configured session lifetime; removed on logout.</td></tr>
                         <tr><td><code>redirect_url</code></td><td>Cookie used to return you to a page after
                             sign-in or sign-out.</td><td>Browser session.</td></tr>
-                        <tr><td><code>cookiesAccepted</code></td><td>Local storage remembering that you dismissed
-                            the cookie notice.</td><td>Until you clear this site's browser storage.</td></tr>
+                        {% if analytics_config or clarity_config %}
+                            <tr>
+                                <td><code>analyticsConsent</code></td>
+                                <td>Local storage that remembers whether you allow optional analytics</td>
+                                <td>Until you change your choice or clear this site's browser storage</td>
+                            </tr>
+                        {% endif %}
                     </tbody>
                 </table>
             </div>
-            <p>When Google Analytics is enabled, it receives usage information and may set analytics cookies.
-                Cookie names and lifetimes depend on its configuration. See
-                <a href="https://policies.google.com/technologies/cookies" class="link-body-emphasis"
-                   target="_blank" rel="nofollow noopener noreferrer">Google's cookie information</a>.
-                The Website's current cookie notice remembers dismissal only; it does not enable, disable, or
-                provide granular controls for analytics. Browser privacy settings can restrict cookies and tracking.</p>
+            {% if analytics_config or clarity_config %}
+                <p>Optional analytics start only after you select Accept. To change your choice, open
+                    <b>Analytics settings</b> in the footer of the <a href="{{ url('index') }}">homepage</a>.
+                    Select <b>Decline</b> to withdraw consent. You can still use the site.
+                    If storage is blocked, your choice applies only to this page. You can clear existing cookies
+                    in your browser.</p>
+            {% endif %}
+            {% if analytics_config %}
+                <p>Google Analytics receives usage information and may set analytics cookies.
+                    Cookie names and lifetimes depend on its configuration. See
+                    <a href="https://policies.google.com/technologies/cookies" class="link-body-emphasis"
+                       target="_blank" rel="nofollow noopener noreferrer">Google's cookie information</a>.</p>
+            {% endif %}
+            {% if adsense_id %}
+                <p>We use Google AdSense. Where available, Google's consent message handles advertising
+                    choices separately from analytics. Google and other third-party vendors may use cookies to serve ads
+                    based on your visits to this and other websites. Google and its partners may use these
+                    cookies to personalize ads. You can turn off personalized Google ads in
+                    <a href="https://myadcenter.google.com/" class="link-body-emphasis"
+                       target="_blank" rel="nofollow noopener noreferrer">My Ad Center</a>.
+                    Learn <a href="https://policies.google.com/technologies/partner-sites" class="link-body-emphasis"
+                       target="_blank" rel="nofollow noopener noreferrer">how Google uses information from partner sites</a>.</p>
+            {% endif %}
+            {% if clarity_config %}
+                <p>Microsoft Clarity runs with page content masked and collects interaction data to produce
+                    heatmaps and session recordings. Clarity may use cookies depending on its configuration and
+                    your consent settings. See
+                    <a href="https://privacy.microsoft.com/privacystatement" class="link-body-emphasis"
+                       target="_blank" rel="nofollow noopener noreferrer">Microsoft's privacy statement</a>.</p>
+            {% endif %}
         </section>
 
         <section>
@@ -177,8 +205,7 @@
                 <a href="{{ url('terms') }}#content-reuse" class="link-body-emphasis">content reuse policy</a>.
                 Removing a page here does not remove independent copies elsewhere.</p>
             <p><b>Providers:</b> Amazon Web Services provides hosting, storage, authentication through Cognito,
-                publication email delivery through SES, and contact notifications through SNS. Google Analytics
-                receives usage information when configured. Google Fonts, jsDelivr, unpkg, jQuery's CDN, and Tiny
+                publication email delivery through SES, and contact notifications through SNS. Google Fonts, jsDelivr, and Tiny
                 Cloud supply fonts, scripts, styles, or editor resources on relevant pages. Your browser contacts
                 these providers directly and can disclose IP address, browser details, and referring information.</p>
             <p>External images or media included in articles can cause requests to their hosts. GitHub, author

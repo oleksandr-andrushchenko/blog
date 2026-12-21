@@ -183,6 +183,11 @@ that unused certificate can be deleted manually from ACM.
 
 ## Lambda layout
 
+The optional `WEB_LAMBDA_MEMORY_MB` setting supplies the CloudFormation parameter
+`WebLambdaMemoryMB`. It defaults to 512 MB. Compare 512, 1024 and 1769 MB on an isolated
+stack using the same build, data and traffic mix. Measure cold and warm latency, billed duration
+and errors on the homepage, directories and article detail pages.
+
 - `shared/` — shared backend code and templates
 - `web-lambda/` — website Lambda handler and dependencies
 - `api-lambda/` — API Lambda
@@ -300,6 +305,41 @@ Run offline logging checks with:
 `python3 -m unittest discover -s tests -p test_notifications.py`.
 Exception-handler routing checks are in `tests/test_exception_handlers.py` and
 run with the normal test suite (they require the application dependencies).
+
+## Page integrations
+
+Page integrations run only in production and exclude banned sessions. Set the following public
+values in the ignored `shared/data.json` packaged with the web Lambda. Leave unused values null.
+
+| Setting | Purpose |
+| --- | --- |
+| `google_analytics_id` | Optional override of the existing `GOOGLE_ANALYTICS_ID` measurement ID. Omit this key to retain the environment value. |
+| `clarity_project_id` | Microsoft Clarity project for masked session recordings and heatmaps. |
+| `google_adsense_id` | Publisher ID in the form `ca-pub-` followed by 16 digits. |
+| `google_adsense_horizontal_slot_id` | Horizontal display ad unit ID as a string. |
+| `startup_fame_url` | Optional link to this site's Startup Fame listing for the homepage badge. |
+
+Google Analytics and Clarity wait for explicit opt-in. The footer's **Analytics settings** control
+changes the saved choice across tabs. A legacy dismissal or a grant for different services does
+not enable tracking. Clarity starts when idle with the body masked. The privacy page describes
+configured providers without loading their scripts.
+
+| Public page | Analytics | Ad placement |
+| --- | --- | --- |
+| Homepage | Google Analytics and Clarity | After popular articles and their links |
+| Published article | Google Analytics and Clarity | After comments, before recommendations |
+| Topic or category | Google Analytics and Clarity | After the article preview |
+| Public directories and published listings | Google Analytics and Clarity | After results and pagination |
+| Active profile with the published filter | Google Analytics and Clarity | Below the profile grid |
+| Creator information | Google Analytics and Clarity | None |
+| Contacts | Google Analytics only | None |
+
+Other views omit the integrations. Empty results omit ads. Searches hide the slot when results
+disappear, and pagination never adds a second slot. A valid publisher ID alone enables homepage
+verification and the seller record at `/ads.txt`. An invalid or absent ID returns 404 there.
+Before enabling the slot, set up Google's advertising consent message separately and turn off
+Auto ads and Auto optimize. The analytics choice does not control advertising. With a slot
+configured the page requests one horizontal ad as it approaches the viewport.
 
 ## Fonts
 
@@ -475,17 +515,18 @@ articles they own from the article’s sharing panel. See the
 
 ### LinkedIn publishing
 
-Owners can connect their personal LinkedIn account under **Edit profile → Integrations**, then
+Owners can connect a LinkedIn profile or Company Page under **Edit profile → Integrations**, then
 select **Post preview to LinkedIn** on a published article. This creates a public feed post with
 the title, category, public preview, and a clickable link back to the original SysDesPro article.
 It does not create a native long-form LinkedIn article or export the full article body. Article
 link cards contain the supplied title and preview; no thumbnail is uploaded.
 
 In the LinkedIn Developer Portal, enable **Share on LinkedIn** and **Sign In with LinkedIn using
-OpenID Connect** for the app. Register this exact HTTPS redirect URL, using your API domain:
+OpenID Connect** for the app. Register the personal callback and, for project publishing, the project callback on the same app.
 
 ```text
 https://api.YOUR_DOMAIN/integrations/linkedin/callback
+https://api.YOUR_DOMAIN/integrations/project/linkedin/callback
 ```
 
 Set these API-only settings (also in ignored `.env.prod` for deployment):
@@ -502,7 +543,14 @@ changing it or the app ID requires reconnection. `API_BASE_URL` and `WEB_BASE_UR
 The version defaults to `202610`; update it as LinkedIn retires API versions. Web rendering does
 not need access to LinkedIn credentials. API, web, and infrastructure changes must ship together.
 
-The app requests `openid profile w_member_social`; users authorize through LinkedIn and never
+Company Page publishing defaults to off. Once the app has Community Management access with
+`rw_organization_admin` and `w_organization_social`, set `linkedin_page_publisher_enabled` to
+`true` in the ignored `shared/data.json`. In Edit profile or Utils select **Company Page**,
+authorize as a Page administrator, then choose the Page and click **Use this Page** within
+ten minutes. The previous connection stays active until confirmation. A project destination
+allows authorized managers to publish as the selected member or Page.
+
+For personal profiles the app requests `openid profile w_member_social`; users authorize through LinkedIn and never
 enter tokens. This connection does not add a SysDesPro sign-in method or merge accounts. Tokens
 are encrypted and bound to both accounts and the app. Pending consent is short-lived, bound to
 the browser and authenticated session, and claimed once before exchanging the authorization code.

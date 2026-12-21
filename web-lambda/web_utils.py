@@ -282,7 +282,7 @@ def get_homepage_topics():
 
 
 def get_homepage_members(*, limit):
-    members = get_popular_users(UserQueryDTO(limit=limit))
+    members = get_popular_users(UserQueryDTO(limit=limit), cards_only=True)
     active = Key("user_status_pk").eq(f"USER#{UserStatus.ACTIVE}")
     return members, _directory_count(members, "USERS_BY_STATUS_RATING", active)
 

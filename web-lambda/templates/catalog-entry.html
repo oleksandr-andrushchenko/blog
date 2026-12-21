@@ -1,4 +1,5 @@
 {% extends "layout.html" %}
+{% set integrations = {"analytics": true, "clarity": true, "adsense": popular_articles} %}
 {% set layout_assets = {"masonry": true} %}
 {% set is_topic = entity_route == "topic" %}
 {% set directory_route = "topics" if is_topic else "categories" %}
@@ -113,6 +114,7 @@
         {% endif %}
     </div>
     {% include "fragments/catalog-article-preview.html" %}
+    {% include "fragments/display-ad.html" %}
     {% if related_topics %}
         <section id="related-topics" class="mb-4">
             <h2 class="h5 mb-3">Related topics</h2>

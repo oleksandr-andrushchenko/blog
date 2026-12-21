@@ -1,4 +1,8 @@
 {% extends "layout.html" %}
+{% set integrations = {
+    "analytics": true, "clarity": true, "adsense": popular_articles,
+    "adsense_verification": true, "directory_badges": true
+} %}
 {% from "fragments/empty-state.html" import empty_state %}
 {% set layout_assets = {"masonry": true, "tagify": true} %}
 
@@ -80,6 +84,7 @@
                     <i class="bi bi-star" aria-hidden="true"></i> View popular articles
                 </a>
             </section>
+            {% include "fragments/display-ad.html" %}
         {% endif %}
 
         {% set homepage_categories = categories | selectattr('published_articles_count', 'gt', 0) | list %}

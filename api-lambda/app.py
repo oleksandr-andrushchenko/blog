@@ -529,7 +529,7 @@ async def topics_fragment(query_dto: TopicQueryDep, cur_user: OptCurUserDep) -> 
 @route("get", "users-fragment", response_class=HTMLResponse)
 async def users_fragment(query_dto: UserQueryDep, cur_user: OptCurUserDep) -> str:
     return get_html_content("fragments/users.html", {
-        "users": await to_thread(get_users, query_dto, cur_user),
+        "users": await to_thread(get_users, query_dto, cur_user, cards_only=True),
         "h_tag_size": 2,
         "cur_user": cur_user,
     })
@@ -853,15 +853,21 @@ async def telegram_webhook(request: Request):
 
 
 @route("get", "linkedin-connection")
-async def linkedin_connection(user: UserDep, cur_user: CurUserDep):
-    result = await to_thread(linkedin_service.connection_status, user, cur_user)
+async def linkedin_connection(user: UserDep, cur_user: CurUserDep, request: Request):
+    result = await to_thread(linkedin_service.connection_status, user, cur_user, request.cookies.get("token"))
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @route("post", "linkedin-connection")
 async def connect_linkedin(user: UserDep, cur_user: CurUserDep, request: Request):
     _integration_mutation(request)
-    result, binding = await to_thread(linkedin_service.begin_connection, user, cur_user, request)
+    destination = request.query_params.get("destination", "member")
+    if destination == "select":
+        return await to_thread(linkedin_service.select_page, user, cur_user, request.cookies.get("token"),
+                               await read_json_body(request))
+    if destination not in ("member", "page"):
+        raise HTTPException(422, "Unknown LinkedIn destination")
+    result, binding = await to_thread(linkedin_service.begin_connection, user, cur_user, request, destination == "page")
     response = JSONResponse(result, headers={"Cache-Control": "no-store"})
     response.set_cookie(linkedin_service.COOKIE_NAME, binding,
                         max_age=linkedin_service.CONNECT_LIFETIME_MS // 1000,
@@ -881,7 +887,7 @@ async def linkedin_callback(cur_user: CurUserDep, request: Request):
             auth_cookie=request.cookies.get("token"),
             denied=bool(request.query_params.get("error"))
         )
-        outcome = "connected" if connected else "denied"
+        outcome = "select_page" if connected == "select_page" else ("connected" if connected else "denied")
     except HTTPException as error:
         if error.status_code not in (409, 422, 429, 502, 503):
             raise
@@ -921,10 +927,11 @@ async def share_article_linkedin(article: ArticleDep, cur_user: CurUserDep, requ
 
 
 @route("get", "project-social-connection")
-async def project_social_connection(provider: str, cur_user: CurUserDep):
+async def project_social_connection(provider: str, cur_user: CurUserDep, request: Request):
     from project_social_service import connection_status
 
-    return await to_thread(connection_status, provider, cur_user)
+    result = await to_thread(connection_status, provider, cur_user, request.cookies.get('token'))
+    return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
 
 
 @route("post", "project-social-connection")
@@ -932,7 +939,14 @@ async def connect_project_social(provider: str, cur_user: CurUserDep, request: R
     from project_social_service import COOKIE_NAME, begin_connection, callback_path
 
     _integration_mutation(request)
-    result, binding = await to_thread(begin_connection, provider, cur_user, request.cookies.get('token'))
+    destination = request.query_params.get('destination', 'member')
+    if provider == 'linkedin' and destination == 'select':
+        from project_social_service import select_linkedin_page
+        return await to_thread(select_linkedin_page, cur_user, request.cookies.get('token'), await read_json_body(request))
+    if destination != 'member' and (provider != 'linkedin' or destination != 'page'):
+        raise HTTPException(422, 'Unknown project destination')
+    result, binding = await to_thread(begin_connection, provider, cur_user, request.cookies.get('token'),
+                                      destination == 'page')
     response = JSONResponse(result)
     if binding:
         response.set_cookie(COOKIE_NAME, binding, max_age=600, path=callback_path(provider),
@@ -953,7 +967,7 @@ async def project_social_callback(provider: str, cur_user: CurUserDep, request: 
             code=request.query_params.get('code'), binding=request.cookies.get(COOKIE_NAME),
             auth_cookie=request.cookies.get('token'), denied=bool(request.query_params.get('error')),
         )
-        outcome = 'connected' if connected else 'cancelled'
+        outcome = 'select_page' if connected == 'select_page' else ('connected' if connected else 'cancelled')
     except HTTPException as error:
         if error.status_code not in {409, 422, 429, 502, 503}:
             raise

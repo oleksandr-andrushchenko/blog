@@ -2101,15 +2101,25 @@ def get_catalog_article_page(query: ArticleQueryDTO) -> list[Article]:
     return results
 
 
-# Retain card, access and ordering fields. Alias every name for DynamoDB reserved words.
+def dynamodb_projection(*fields):
+    """Alias every projected attribute to handle DynamoDB reserved words."""
+    names = {f"#{field}": field for field in fields}
+    return {"ProjectionExpression": ", ".join(names), "ExpressionAttributeNames": names}
+
+
+# Retain card, access and ordering fields.
 _CARD_FIELDS = (
     "id", "user_id", "user_slug", "user_name", "title", "post_slug", "category", "category_name",
     TOPICS_STORAGE_FIELD, "status", "comment", "preview", "rating_sk", "likes_count", "dislikes_count",
     "reports_count", "bookmarks_count", "comments_count", "image_filename", "created_at", "updated_at",
     "published_at", "redirect_to",
 )
-_CARD_NAMES = {f"#{field}": field for field in _CARD_FIELDS}
-_CARD_PROJECTION = {"ProjectionExpression": ", ".join(_CARD_NAMES), "ExpressionAttributeNames": _CARD_NAMES}
+_CARD_PROJECTION = dynamodb_projection(*_CARD_FIELDS)
+_USER_CARD_PROJECTION = dynamodb_projection(
+    "id", "name", "username", "avatar_filename", "headline", "status", "comment", "created_at",
+    "followers_count", "following_count", "published_posts_count", "article_comments_given_count",
+    "post_comments_count", "reports_count",
+)
 
 
 def article_card_from_dynamodb(item):
@@ -2170,6 +2180,7 @@ def query_dynamodb_items(
         key_condition_expr: Any = None,
         scan_index_forward: bool = False,
         cards_only: bool = False,
+        projection: dict | None = None,
 ) -> list[T]:
     """Generic DynamoDB query executor with pagination and mapping."""
     resp = query_dynamodb_table(
@@ -2177,6 +2188,8 @@ def query_dynamodb_items(
         key_condition_expr=key_condition_expr,
         scan_index_forward=scan_index_forward,
         cards_only=cards_only,
+        projection_expr=projection["ProjectionExpression"] if projection else None,
+        projection_names=projection["ExpressionAttributeNames"] if projection else None,
         limit=query_dto.limit,
         exclusive_start_key=decode_offset(query_dto.offset) if query_dto.offset else None
     )
@@ -2663,7 +2676,7 @@ def get_topic(slug: str, cur_user: User) -> Topic:
     return topic
 
 
-def get_latest_users(query_dto: UserQueryDTO = None, cur_user: User = None) -> list[User]:
+def get_latest_users(query_dto: UserQueryDTO = None, cur_user: User = None, *, cards_only=False) -> list[User]:
     if query_dto is None:
         query_dto = UserQueryDTO()
 
@@ -2677,15 +2690,16 @@ def get_latest_users(query_dto: UserQueryDTO = None, cur_user: User = None) -> l
         index_name="USERS_BY_STATUS_CREATED_AT_2",
         key_condition_expr=Key("user_status_pk").eq(f"USER#{query_dto.status}"),
         map_fn=user_from_dynamodb,
+        projection=_USER_CARD_PROJECTION if cards_only else None,
     )
 
 
-def get_users(query_dto: UserQueryDTO = None, cur_user: User = None) -> list[User]:
+def get_users(query_dto: UserQueryDTO = None, cur_user: User = None, *, cards_only=False) -> list[User]:
     if query_dto is None:
         query_dto = ArticleQueryDTO()
     if query_dto.type == UserQueryType.POPULAR:
-        return get_popular_users(query_dto, cur_user)
-    return get_latest_users(query_dto, cur_user)
+        return get_popular_users(query_dto, cur_user, cards_only=cards_only)
+    return get_latest_users(query_dto, cur_user, cards_only=cards_only)
 
 
 def unix_to_month_year(timestamp: int) -> str:
@@ -2761,7 +2775,7 @@ def get_other_author_articles(author: User, excluded_id: str, offset: str | None
     return visible
 
 
-def get_popular_users(query_dto: UserQueryDTO = None, cur_user: User = None) -> list[User]:
+def get_popular_users(query_dto: UserQueryDTO = None, cur_user: User = None, *, cards_only=False) -> list[User]:
     if query_dto is None:
         query_dto = UserQueryDTO()
 
@@ -2775,6 +2789,7 @@ def get_popular_users(query_dto: UserQueryDTO = None, cur_user: User = None) -> 
         index_name="USERS_BY_STATUS_RATING",
         key_condition_expr=Key("user_status_pk").eq(f"USER#{query_dto.status}"),
         map_fn=user_from_dynamodb,
+        projection=_USER_CARD_PROJECTION if cards_only else None,
     )
 
 

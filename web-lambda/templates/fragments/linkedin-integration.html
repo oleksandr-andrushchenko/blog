@@ -2,6 +2,7 @@
     <h2 class="h5 mb-0" id="linkedin-heading"><i class="bi bi-linkedin me-1" aria-hidden="true"></i>LinkedIn account</h2>
     <p class="mb-0">Connect your LinkedIn account, then share articles from an article page. Nothing is posted automatically.</p>
     <div id="linkedin-status" role="status" aria-live="polite">Loading connection…</div>
+    {% with prefix="linkedin" %}{% include "fragments/linkedin-destination.html" %}{% endwith %}
     <div class="d-flex flex-wrap gap-2 align-items-center">
         <button type="button" class="btn btn-light" id="linkedin-connect" disabled>
             <i class="bi bi-linkedin me-1" aria-hidden="true"></i><span id="linkedin-connect-label">Connect LinkedIn</span>
@@ -19,6 +20,11 @@
     const connect = document.getElementById("linkedin-connect")
     const label = document.getElementById("linkedin-connect-label")
     const disconnect = document.getElementById("linkedin-disconnect")
+    const destination = document.getElementById("linkedin-destination")
+    const pageOptions = document.getElementById("linkedin-page-options")
+    const page = document.getElementById("linkedin-page")
+    const save = document.getElementById("linkedin-save-page")
+    let selection
     let busy = false
     let configured = false
     let connected = false
@@ -34,12 +40,14 @@
     function controls() {
       connect.classList.toggle("btn-dark", connected)
       connect.classList.toggle("btn-light", !connected)
-      connect.disabled = busy || !configured
+      connect.disabled = destination.disabled = busy || !configured
+      save.disabled = page.disabled = busy || !selection
       disconnect.disabled = busy || !(connected || pending)
     }
-    async function request(method) {
-      const response = await fetch(endpoint, {method, credentials: "include", cache: "no-store", signal: AbortSignal.timeout(15000),
-        headers: {"Content-Type": "application/json"}, ...(method === "POST" ? {body: "{}"} : {})})
+    async function request(method, target = "", body = {}) {
+      const path = target ? endpoint + "?destination=" + target : endpoint
+      const response = await fetch(path, {method, credentials: "include", cache: "no-store", signal: AbortSignal.timeout(15000),
+        headers: {"Content-Type": "application/json"}, ...(method === "POST" ? {body: JSON.stringify(body)} : {})})
       const data = await response.json()
       if (!response.ok) throw new Error(typeof data.details === "string" ? data.details : "Could not update your LinkedIn connection.")
       return data
@@ -52,6 +60,13 @@
         const data = await request("GET")
         configured = data.configured
         document.getElementById("linkedin-integration").classList.toggle("d-none", !configured)
+        document.getElementById("linkedin-destination-options").classList.toggle("d-none", !data.pages_enabled)
+        selection = data.selection
+        pageOptions.classList.toggle("d-none", !selection)
+        if (selection) {
+          destination.value = "page"
+          page.replaceChildren(...data.pages.map(item => new Option(item.name, item.id)))
+        }
         connected = data.connected
         pending = data.pending || data.reconnect_required
         label.textContent = connected ? "Connect another account" : "Connect LinkedIn"
@@ -86,8 +101,23 @@
       busy = true
       controls()
       try {
-        const data = await request("POST")
+        const data = await request("POST", destination.value)
         window.location.assign(data.connect_url)
+      } catch (error) {
+        status.textContent = error.message
+        status.className = "text-danger"
+        busy = false
+        controls()
+      }
+    })
+    save.addEventListener("click", async () => {
+      if (busy || !selection) return
+      busy = true
+      controls()
+      try {
+        await request("POST", "select", {selection, page_id: page.value})
+        busy = false
+        await load()
       } catch (error) {
         status.textContent = error.message
         status.className = "text-danger"
@@ -102,6 +132,9 @@
       try {
         await request("DELETE")
         connected = pending = false
+        selection = null
+        pageOptions.classList.add("d-none")
+        page.replaceChildren()
         label.textContent = "Connect LinkedIn"
         status.textContent = "LinkedIn disconnected."
         status.className = "text-secondary"

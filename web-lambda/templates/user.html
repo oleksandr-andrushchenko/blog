@@ -1,4 +1,7 @@
 {% extends "layout.html" %}
+{% if user.status == UserStatus.ACTIVE and article_query.status == ArticleStatus.PUBLISHED %}
+    {% set integrations = {"analytics": true, "clarity": true, "adsense": articles} %}
+{% endif %}
 {% set layout_assets = {"masonry": true, "validation": true} %}
 
 {% set main_class = "" %}
@@ -188,4 +191,5 @@
             </div>
         </div>
     </div>
+    {% include "fragments/display-ad.html" %}
 {% endblock %}

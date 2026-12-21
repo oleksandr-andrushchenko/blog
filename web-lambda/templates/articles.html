@@ -1,4 +1,7 @@
 {% extends "layout.html" %}
+{% if article_query.status == ArticleStatus.PUBLISHED %}
+    {% set integrations = {"analytics": true, "clarity": true, "adsense": articles} %}
+{% endif %}
 {% set layout_assets = {"masonry": true, "tagify": true, "defer_tagify_css": true} %}
 
 
@@ -139,4 +142,5 @@
             {% endif %}
         </div>
     {% endif %}
+    {% include "fragments/display-ad.html" %}
 {% endblock %}

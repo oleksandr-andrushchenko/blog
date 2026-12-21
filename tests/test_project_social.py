@@ -80,6 +80,26 @@ def test_oauth_claim_rejects_a_different_authenticated_session(manager, monkeypa
     exchange.assert_not_called()
 
 
+def test_project_page_selection_guards_the_prior_revision_and_pending_session(manager, monkeypatch):
+    pending = {'session_hash': 'new-session', 'app_id': 'app', 'site_revision': 'old-session'}
+    monkeypatch.setattr(service, 'read', lambda key: pending)
+    monkeypatch.setattr(service.linkedin_service, 'selected_page',
+                        lambda *args, **kwargs: ({'id': '42', 'name': 'Example Company'}, 'access', 12345))
+    seal = Mock(return_value='encrypted-token')
+    monkeypatch.setattr(service, '_seal', seal)
+    write = Mock()
+    monkeypatch.setattr(service, 'write', write)
+    service.select_linkedin_page(manager, 'cookie', {})
+    delete, put, guard = write.call_args.args[0]
+    assert delete['Delete']['ExpressionAttributeValues'][':session'] == 'new-session'
+    assert put['Put']['ExpressionAttributeValues'][':session'] == 'old-session'
+    item = put['Put']['Item']
+    assert item['pk'] == 'SITE_PUBLISHER#linkedin' and item['account_id'] == '42'
+    assert item['page'] and item['encrypted_token'] == 'encrypted-token'
+    assert service._identity('linkedin', item) != service._identity('linkedin', {**item, 'page': False})
+    assert guard['ConditionCheck']['Key']['pk'] == 'USER#manager'
+
+
 def test_running_project_receipt_never_republishes_after_a_lost_response(manager, monkeypatch):
     article = SimpleNamespace(id='article', status='published', owner_id=manager.id)
     event_id = str(uuid4())

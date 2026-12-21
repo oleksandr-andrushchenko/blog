@@ -18,6 +18,9 @@
                              {% if provider == 'pinterest' %}data-boards-url="{{ url('project-pinterest-boards', absolute=True) }}"{% endif %}>
                         <h3 class="h6 mb-2"><i class="bi bi-{{ icon }} me-1" aria-hidden="true"></i>Project {{ label }}</h3>
                         <p class="small mb-2" role="status" data-project-status>Checking connection…</p>
+                        {% if provider == 'linkedin' %}
+                            {% with prefix="project-linkedin" %}{% include "fragments/linkedin-destination.html" %}{% endwith %}
+                        {% endif %}
                         <div class="d-flex flex-wrap gap-2">
                             <button type="button" class="btn btn-light btn-sm" data-project-connect disabled>Connect</button>
                             <button type="button" class="btn btn-light btn-sm" data-project-disconnect disabled>Disconnect</button>
@@ -56,6 +59,9 @@
       const disconnect = panel.querySelector("[data-project-disconnect]")
       const open = panel.querySelector("[data-project-open]")
       const board = panel.querySelector("[data-project-board]")
+      const destination = panel.querySelector("#project-linkedin-destination")
+      const page = panel.querySelector("#project-linkedin-page")
+      const save = panel.querySelector("#project-linkedin-save-page")
       let connection = null
       let pendingUntil = 0
       let timer
@@ -72,6 +78,10 @@
         connect.classList.toggle("btn-light", !connection?.connected)
         connect.textContent = connection?.connected || connection?.reconnect_required ? "Reconnect" : "Connect"
         disconnect.disabled = busy || !(connection?.connected || connection?.pending || connection?.reconnect_required)
+        if (destination) {
+          destination.disabled = busy || !connection?.configured
+          save.disabled = page.disabled = busy || !connection?.selection
+        }
         if (board) board.disabled = busy || !connection?.connected || !boardsLoaded
         panel.setAttribute("aria-busy", String(busy))
       }
@@ -100,6 +110,15 @@
           open.classList.add("d-none")
           open.removeAttribute("href")
         }
+        if (destination) {
+          panel.querySelector("#project-linkedin-destination-options").classList.toggle("d-none", !connection.pages_enabled)
+          panel.querySelector("#project-linkedin-page-options").classList.toggle("d-none", !connection.selection)
+          page.replaceChildren()
+          if (connection.selection) {
+            destination.value = "page"
+            for (const item of connection.pages) page.append(new Option(item.name, item.id))
+          }
+        }
         if (board && connection.connected) {
           boardsLoaded = false
           const data = await request(boardsUrl)
@@ -127,7 +146,8 @@
       }
 
       connect.addEventListener("click", () => run(async () => {
-        const result = await request(url, "POST", {})
+        const path = destination ? url + "?destination=" + destination.value : url
+        const result = await request(path, "POST", {})
         if (provider === "telegram") {
           pendingUntil = result.expires_at
           open.href = result.connect_url
@@ -136,6 +156,10 @@
         } else {
           window.location.assign(result.connect_url)
         }
+      }))
+      save?.addEventListener("click", () => run(async () => {
+        await request(url + "?destination=select", "POST", {selection: connection.selection, page_id: page.value})
+        await load()
       }))
       disconnect.addEventListener("click", () => run(async () => {
         await request(url, "DELETE")

@@ -338,6 +338,8 @@ def test_bad_cloud_bootstrap_never_starts_deployment(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('cloud', [False, True])
 def test_deploy_sends_current_values_only_through_memory_descriptor(tmp_path, stores, monkeypatch, cloud):
+    if cloud:
+        stores.settings['WEB_LAMBDA_MEMORY_MB'] = '1024'
     values = stores.bootstrap if cloud else {
         **{key: value for key, value in stores.bootstrap.items() if key not in ('PROD_CONFIG_PREFIX', 'PROD_SECRETS_PREFIX')},
         **stores.settings, **stores.credentials,
@@ -360,6 +362,7 @@ def test_deploy_sends_current_values_only_through_memory_descriptor(tmp_path, st
     assert payload['Secret'] == stores.credentials['APP_SECRET']
     assert payload['AuthJwtSecret'] == stores.credentials['AUTH_JWT_SECRET']
     assert payload['GoogleOauthClientId'] == stores.settings['GOOGLE_OAUTH_CLIENT_ID']
+    assert payload['WebLambdaMemoryMB'] == ('1024' if cloud else '512')
     assert payload['WebFuncS3Key'] == 'web-function-20261105010203.zip'
     assert payload['ApiFuncS3Key'] == 'api-function-20261105010203.zip'
     assert payload['ImgFuncS3Key'] == 'img-function-20261105010203.zip'

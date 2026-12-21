@@ -82,6 +82,45 @@ def connect(setup):
     return attempt
 
 
+def test_company_page_replacement_waits_for_owner_confirmation_and_rechecks_access(setup):
+    connect(setup)
+    actor = setup.actor
+    with pytest.raises(HTTPException):
+        service.begin_connection(actor, actor, setup.request, page=True)
+    setup.config['linkedin_page_publisher_enabled'] = True
+    result, binding = service.begin_connection(actor, actor, setup.request, page=True)
+    query = parse_qs(urlsplit(result['connect_url']).query)
+    assert query['scope'] == ['rw_organization_admin w_organization_social']
+    setup.responses['/oauth/v2/accessToken']['scope'] = query['scope'][0]
+    listing = '/rest/organizationAcls?q=roleAssignee&role=ADMINISTRATOR&state=APPROVED&start=0&count=100'
+    entry = {'role': 'ADMINISTRATOR', 'state': 'APPROVED', 'organization': 'urn:li:organization:42'}
+    setup.responses[listing] = {'elements': [entry, {**entry, 'state': 'REQUESTED'}]}
+    setup.responses['/rest/organizations/42'] = {'id': 42, 'localizedName': 'Example Company'}
+    assert service.complete_connection(actor, state=query['state'][0], binding=binding, auth_cookie=AUTH_COOKIE,
+                                       code='single-use-code') == 'select_page'
+    status = service.connection_status(actor, actor, AUTH_COOKIE)
+    assert status['username'] == 'Example Creator'
+    assert status['pages'] == [{'id': '42', 'name': 'Example Company'}]
+    assert TOKEN not in str(service._read(actor.id, service.PENDING_KEY))
+    assert 'pages' not in service.connection_status(actor, actor, 'different-cookie')
+    choice = {'page_id': '42', 'selection': status['selection']}
+    with pytest.raises(HTTPException):
+        service.select_page(actor, actor, 'different-cookie', choice)
+    with pytest.raises(HTTPException):
+        service.select_page(actor, actor, AUTH_COOKIE, {**choice, 'page_id': '43'})
+    entry['state'] = 'REVOKED'
+    with pytest.raises(HTTPException):
+        service.select_page(actor, actor, AUTH_COOKIE, choice)
+    entry['state'] = 'APPROVED'
+    assert service.select_page(actor, actor, AUTH_COOKIE, choice)['connected']
+    with pytest.raises(HTTPException):
+        service.select_page(actor, actor, AUTH_COOKIE, choice)
+    service.share_article(setup.article, actor, None)
+    assert setup.call.call_args.kwargs['payload']['author'] == 'urn:li:organization:42'
+    setup.config['linkedin_page_publisher_enabled'] = False
+    assert not service.connection_status(actor, actor)['connected']
+
+
 def test_consent_is_encrypted_owner_bound_and_single_use(setup):
     attempt = begin(setup)
     pending = service._read(setup.actor.id, service.PENDING_KEY)
@@ -271,7 +310,7 @@ def test_callback_uses_secure_cookie_returns_to_owner_and_hides_errors(setup, mo
     spec.loader.exec_module(module)
     monkeypatch.setattr(service, 'begin_connection', lambda *args: (
         {'connect_url': 'https://www.linkedin.com/oauth/v2/authorization?state=example'}, 'browser-binding'))
-    request = Request({'type': 'http', 'method': 'POST', 'path': '/users/example/integrations/linkedin',
+    request = Request({'type': 'http', 'method': 'POST', 'path': '/users/example/integrations/linkedin', 'query_string': b'',
                        'headers': [(b'content-type', b'application/json')]})
     response = asyncio.run(module.connect_linkedin(setup.actor, setup.actor, request))
     cookie = response.headers['set-cookie']

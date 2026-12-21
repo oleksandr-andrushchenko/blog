@@ -6,7 +6,7 @@ from thread_utils import to_thread
 from topic_compat import legacy_topic_location
 
 from app_config import (
-    get_allowed_origins, get_indexnow_key, get_static_base_url, get_static_files_dir, is_prod,
+    get_allowed_origins, get_config, get_indexnow_key, get_static_base_url, get_static_files_dir, is_prod,
 )
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware import Middleware
@@ -125,6 +125,14 @@ app = Application(request_policy=restrict_banned_session)
 app.add_middleware(TrailingSlashMiddleware)
 
 
+@app.get("/ads.txt", name="web-ads")
+async def ads_txt():
+    account = str(get_config().get("google_adsense_id") or "").strip()
+    if not is_prod() or not re.fullmatch(r"ca-pub-[0-9]{16}", account):
+        return PlainTextResponse("", status_code=404)
+    return PlainTextResponse(f"google.com, {account.removeprefix('ca-')}, DIRECT, f08c47fec0942fa0\n")
+
+
 @app.get("/robots.txt", name="web-robots")
 async def robots_txt(request: Request):
     return PlainTextResponse(
@@ -203,7 +211,7 @@ if not is_prod():
     @app.middleware("http")
     async def serve_static(request: Request, call_next):
         path = request.url.path.lstrip("/")
-        if "." in path:  # file-like (e.g. robots.txt, sitemap.xml)
+        if "." in path and path != "ads.txt":  # file-like (e.g. robots.txt, sitemap.xml)
             static_dir = get_static_files_dir()
             file_path = os.path.join(static_dir, path)
             if os.path.isfile(file_path):
@@ -219,7 +227,7 @@ async def redirect_legacy_static_files(request: Request, call_next):
             static_base_url
             and request.method in {"GET", "HEAD"}
             and "." in path
-            and path != "/robots.txt"
+            and path not in {"/robots.txt", "/ads.txt"}
             and path != f"/{indexnow_key}.txt"
     ):
         url = f"{static_base_url.rstrip('/')}{path}"
@@ -688,7 +696,7 @@ async def _users_page(query_dto: UserQueryDep, cur_user: OptCurUserDep) -> HTMLR
     return get_html_content("users.html", {
         "cur_user": cur_user,
         "user_query": query_dto,
-        "users": await to_thread(get_users, query_dto, cur_user)
+        "users": await to_thread(get_users, query_dto, cur_user, cards_only=True)
     })
 
 

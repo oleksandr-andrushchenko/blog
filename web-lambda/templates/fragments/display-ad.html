@@ -1,0 +1,27 @@
+{% if slot_id %}
+    <ins class="adsbygoogle my-4" style="display:block"
+         data-ad-client="{{ adsense_id | e }}"
+         data-ad-slot="{{ slot_id | e }}"
+         data-ad-format="horizontal" data-full-width-responsive="false"></ins>
+    <script>
+      (() => {
+        const slot = document.currentScript.previousElementSibling
+        function requestAd() {
+          const script = document.createElement("script")
+          script.async = true
+          script.crossOrigin = "anonymous"
+          script.src = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=" + encodeURIComponent(slot.dataset.adClient)
+          document.head.append(script)
+          window.adsbygoogle = window.adsbygoogle || []
+          window.adsbygoogle.push({})
+        }
+        if (!("IntersectionObserver" in window)) return requestAd()
+        const observer = new IntersectionObserver(entries => {
+          if (!entries.some(entry => entry.isIntersecting) || !slot.offsetWidth) return
+          observer.disconnect()
+          requestAd()
+        }, {rootMargin: "600px 0px"})
+        observer.observe(slot)
+      })()
+    </script>
+{% endif %}

@@ -2,6 +2,11 @@ AWSTemplateFormatVersion: '2010-09-09'
 Description: Blog infrastructure with S3, CloudFront, API Gateway, Lambda, DynamoDB, Cognito
 
 Parameters:
+  WebLambdaMemoryMB:
+    Type: Number
+    Default: 512
+    AllowedValues: [512, 1024, 1769]
+    Description: Web renderer memory in MB. Compare latency and billed duration on an isolated stack.
   Project:
     Type: String
     Description: Logical project identifier (e.g. blog)
@@ -818,7 +823,7 @@ Resources:
       Handler: handler.handler
       Runtime: python3.12
       Timeout: 60
-      MemorySize: 512
+      MemorySize: !Ref WebLambdaMemoryMB
       Environment:
         Variables:
           TELEGRAM_PUBLISHER_ENABLED:

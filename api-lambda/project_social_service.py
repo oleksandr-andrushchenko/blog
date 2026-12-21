@@ -9,6 +9,7 @@ from uuid import UUID
 from botocore.exceptions import ClientError
 from cryptography.fernet import Fernet, InvalidToken
 
+import linkedin_service
 import project_social_providers as providers
 from account_guard import add_account_guard
 from api_route_metadata import API_URL_ROUTES
@@ -102,7 +103,10 @@ def _active_connection(provider):
 
 
 def _identity(provider, connection):
-    return [provider, *(connection[field] for field in ('owner_id', 'account_id', 'app_id', 'session_hash'))]
+    identity = [provider, *(connection[field] for field in ('owner_id', 'account_id', 'app_id', 'session_hash'))]
+    if provider == 'linkedin' and connection.get('page'):
+        identity.append('organization')
+    return identity
 
 
 def _seal(provider, connection, tokens):
@@ -112,6 +116,8 @@ def _seal(provider, connection, tokens):
 
 def _unseal(provider, connection):
     client_id, cipher = _oauth_settings(provider)
+    if provider == 'linkedin' and connection.get('page') and not linkedin_service.pages_enabled():
+        raise HTTPException(409, 'LinkedIn Company Page publishing is unavailable')
     try:
         decoded = json.loads(cipher.decrypt(connection['encrypted_token'].encode()))
         if connection['app_id'] != client_id or decoded['identity'] != _identity(provider, connection):
@@ -140,7 +146,7 @@ def _callback_url(provider):
     return get_config()['api_base_url'].rstrip('/') + callback_path(provider)
 
 
-def connection_status(provider, actor):
+def connection_status(provider, actor, auth_cookie=None):
     authorize(actor, provider)
     connection = _active_connection(provider)
     if provider == 'telegram':
@@ -161,6 +167,11 @@ def connection_status(provider, actor):
         except HTTPException:
             pass
     result = {'configured': True, 'connected': ready, 'reconnect_required': bool(connection and not ready)}
+    if provider == 'linkedin' and linkedin_service.pages_enabled():
+        pending = read(_user_key(actor.id, 'PROJECT_OAUTH#linkedin'))
+        if pending and pending.get('site_revision') != (read(connection_key(provider)) or {}).get('session_hash'):
+            pending = None
+        result.update(linkedin_service.page_options(pending, auth_cookie))
     if ready:
         result['account'] = connection['label']
         if provider == 'pinterest':
@@ -168,7 +179,7 @@ def connection_status(provider, actor):
     return result
 
 
-def begin_connection(provider, actor, auth_cookie):
+def begin_connection(provider, actor, auth_cookie, page=False):
     authorize(actor, provider)
     if provider == 'telegram':
         from telegram_service import begin_connection as begin_telegram
@@ -185,6 +196,10 @@ def begin_connection(provider, actor, auth_cookie):
     pending = {'session_hash': _digest(state), 'binding_hash': _digest(binding),
                'auth_hash': _digest(auth_cookie), 'app_id': client_id,
                'expires_at': now + CONNECT_MS, 'ttl': (now + CONNECT_MS) // 1000}
+    if page:
+        if provider != 'linkedin' or not linkedin_service.pages_enabled():
+            raise HTTPException(409, 'LinkedIn Company Page publishing is unavailable')
+        pending['page'] = True
     if revision:
         pending['site_revision'] = revision
     if verifier:
@@ -195,7 +210,7 @@ def begin_connection(provider, actor, auth_cookie):
     add_dynamodb_put_transact(writes, _user_key(actor.id, f'PROJECT_OAUTH#{provider}'), pending)
     add_active_guards(writes, actor.id)
     write(writes)
-    return {'connect_url': providers.authorize_url(provider, _callback_url(provider), state, verifier)}, binding
+    return {'connect_url': providers.authorize_url(provider, _callback_url(provider), state, verifier, page)}, binding
 
 
 def complete_connection(provider, actor, *, state, binding, auth_cookie, code, denied):
@@ -227,6 +242,9 @@ def complete_connection(provider, actor, *, state, binding, auth_cookie, code, d
     add_active_guards(writes, actor.id)
     write(writes)
 
+    if not denied and provider == 'linkedin' and pending.get('page'):
+        return linkedin_service.stage_pages(actor, pending, code, _callback_url(provider), project=True)
+
     writes = []
     add_dynamodb_delete_transact(writes, pending_key)
     deletion = writes[-1]['Delete']
@@ -243,6 +261,28 @@ def complete_connection(provider, actor, *, state, binding, auth_cookie, code, d
     add_active_guards(writes, actor.id)
     write(writes)
     return not denied
+
+
+def select_linkedin_page(actor, auth_cookie, body):
+    authorize(actor, 'linkedin')
+    pending_key = _user_key(actor.id, 'PROJECT_OAUTH#linkedin')
+    pending = read(pending_key)
+    page, token, expiry = linkedin_service.selected_page(actor, pending, auth_cookie, body, project=True)
+    connection = {'owner_id': actor.id, 'session_hash': pending['session_hash'], 'page': True,
+                  'account_id': page['id'], 'app_id': pending['app_id'], 'created_at': utc_now(),
+                  'label': 'Company Page · ' + page['name']}
+    connection['encrypted_token'] = _seal('linkedin', connection, {'access_token': token, 'expires_at': expiry})
+    writes = []
+    add_dynamodb_delete_transact(writes, pending_key)
+    deletion = writes[-1]['Delete']
+    revision_guard(deletion, pending['session_hash'])
+    deletion['ConditionExpression'] += ' AND expires_at > :now AND claimed = :claimed'
+    deletion['ExpressionAttributeValues'].update({':now': utc_now(), ':claimed': True})
+    add_dynamodb_put_transact(writes, connection_key('linkedin'), connection)
+    revision_guard(writes[-1]['Put'], pending.get('site_revision'))
+    add_active_guards(writes, actor.id)
+    write(writes)
+    return {'connected': True}
 
 
 def disconnect(provider, actor):

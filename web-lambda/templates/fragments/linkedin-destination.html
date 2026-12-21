@@ -1,0 +1,15 @@
+<div id="{{ prefix }}-destination-options" class="d-none mb-2">
+    <label class="form-label" for="{{ prefix }}-destination">Publishing destination</label>
+    <select class="form-select" id="{{ prefix }}-destination">
+        <option value="member">Personal profile</option>
+        <option value="page">Company Page</option>
+    </select>
+    {% if prefix == "project-linkedin" %}
+        <p class="form-text">Project managers can publish as the selected profile or Page.</p>
+    {% endif %}
+</div>
+<div id="{{ prefix }}-page-options" class="d-none mb-2">
+    <label class="form-label" for="{{ prefix }}-page">Choose a Company Page you administer</label>
+    <select class="form-select mb-2" id="{{ prefix }}-page"></select>
+    <button type="button" class="btn btn-dark btn-sm" id="{{ prefix }}-save-page">Use this Page</button>
+</div>

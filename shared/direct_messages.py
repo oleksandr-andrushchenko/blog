@@ -9,7 +9,9 @@ from uuid import UUID
 from boto3.dynamodb.conditions import Key
 
 from private_pagination import decode_cursor, validate_key_cursor
-from shared_utils import get_dynamodb_item, get_dynamodb_table, user_from_dynamodb, encode_offset
+from shared_utils import (
+    batch_read_items, dynamodb_projection, encode_offset, get_dynamodb_item, get_dynamodb_table, user_from_dynamodb,
+)
 from validation import validate_catalog_text
 from web import HTTPException
 
@@ -46,7 +48,7 @@ def message_peer(user, peer_id):
     require_message_user(user)
     message_partition(user.id, peer_id)
     item = get_dynamodb_item(f"USER#{peer_id}", "META", consistent_read=True)
-    if item is None:
+    if item is None or item.get("deletion_id"):
         raise HTTPException(404, "User not found")
     return user_from_dynamodb(item)
 
@@ -54,11 +56,12 @@ def message_peer(user, peer_id):
 def can_send_message(user, peer):
     if user.status != "active" or peer.status != "active" or user.id == peer.id:
         return False
-    for actor, target in ((user.id, peer.id), (peer.id, user.id)):
-        relation = get_dynamodb_item(f"USER#{actor}", f"REL#{target}", consistent_read=True)
-        if relation and relation.get("action") == "block":
-            return False
-    return True
+    relations = batch_read_items(
+        [{"pk": f"USER#{user.id}", "sk": f"REL#{peer.id}"},
+         {"pk": f"USER#{peer.id}", "sk": f"REL#{user.id}"}],
+        projection=dynamodb_projection("action"),
+    )
+    return not any(relation.get("action") == "block" for relation in relations)
 
 
 def message_limit(value):
@@ -90,7 +93,8 @@ def get_direct_messages(user, peer_id, *, limit=30, offset=None, after=None):
     else:
         condition &= Key("sk").begins_with("MESSAGE#")
     params = {"KeyConditionExpression": condition, "Limit": limit, "ScanIndexForward": after is not None,
-              "ConsistentRead": True}
+              "ConsistentRead": True,
+              **dynamodb_projection("message_id", "sk", "text", "sender_id", "created_at")}
     if offset:
         params["ExclusiveStartKey"] = decode_cursor(offset)
     response = get_dynamodb_table().query(**params)
@@ -109,21 +113,17 @@ def get_direct_conversations(user, *, limit=20, offset=None):
     partition = f"USER#{user.id}"
     validate_key_cursor(offset, partition=partition, sk_pattern=r"DM_INBOX#[0-9]{20}#[^#]+")
     params = {"KeyConditionExpression": Key("pk").eq(partition) & Key("sk").begins_with("DM_INBOX#"),
-              "Limit": message_limit(limit), "ScanIndexForward": False, "ConsistentRead": True}
+              "Limit": message_limit(limit), "ScanIndexForward": False, "ConsistentRead": True,
+              **dynamodb_projection("peer_id", "last_incoming_key", "preview", "sender_id", "created_at")}
     if offset:
         params["ExclusiveStartKey"] = decode_cursor(offset)
     response = get_dynamodb_table().query(**params)
     rows = response.get("Items", [])
-    receipts = {}
-    if rows:
-        table = get_dynamodb_table()
-        batch = table.meta.client.batch_get_item(RequestItems={table.name: {
-            "Keys": [{"pk": partition, "sk": f"DM_READ#{row['peer_id']}"} for row in rows],
-            "ConsistentRead": True,
-        }})
-        if batch.get("UnprocessedKeys", {}).get(table.name, {}).get("Keys"):
-            raise RuntimeError("Unable to load all message read markers")
-        receipts = {item["sk"]: item for item in batch.get("Responses", {}).get(table.name, [])}
+    markers = batch_read_items(
+        [{"pk": partition, "sk": f"DM_READ#{row['peer_id']}"} for row in rows],
+        projection=dynamodb_projection("sk", "last_read_key"),
+    ) if rows else []
+    receipts = {item["sk"]: item for item in markers}
     for row in rows:
         receipt = receipts.get(f"DM_READ#{row['peer_id']}", {})
         row["unread"] = row["last_incoming_key"] > receipt.get("last_read_key", "")
@@ -135,14 +135,11 @@ def get_message_inbox(user, *, limit=20, offset=None):
     page = get_direct_conversations(user, limit=limit, offset=offset)
     rows = page["conversations"]
     if rows:
-        table = get_dynamodb_table()
-        batch = table.meta.client.batch_get_item(RequestItems={table.name: {
-            "Keys": [{"pk": f"USER#{row['peer_id']}", "sk": "META"} for row in rows],
-            "ConsistentRead": True,
-        }})
-        if batch.get("UnprocessedKeys", {}).get(table.name, {}).get("Keys"):
-            raise RuntimeError("Unable to load all conversation participants")
-        peers = {item["id"]: user_from_dynamodb(item) for item in batch.get("Responses", {}).get(table.name, [])}
+        profiles = batch_read_items(
+            [{"pk": f"USER#{row['peer_id']}", "sk": "META"} for row in rows],
+            projection=dynamodb_projection("id", "name", "created_at", "deletion_id"),
+        )
+        peers = {item["id"]: user_from_dynamodb(item) for item in profiles if not item.get("deletion_id")}
         for row in rows:
             row["peer"] = peers.get(row["peer_id"])
     return page

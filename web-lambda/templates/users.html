@@ -1,4 +1,7 @@
 {% extends "layout.html" %}
+{% if user_query.status == UserStatus.ACTIVE %}
+    {% set integrations = {"analytics": true, "clarity": true, "adsense": users} %}
+{% endif %}
 {% set layout_assets = {"masonry": true} %}
 
 
@@ -86,4 +89,5 @@
     {% else %}
         <div>N/A</div>
     {% endif %}
+    {% include "fragments/display-ad.html" %}
 {% endblock %}

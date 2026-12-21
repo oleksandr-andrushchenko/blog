@@ -64,14 +64,14 @@ def oauth_settings(provider):
     return client, cipher
 
 
-def authorize_url(provider, redirect, state, verifier):
+def authorize_url(provider, redirect, state, verifier, page=False):
     client, _ = _credentials(provider)
     _, _, url, scopes = PROVIDERS[provider]
     query = {'client_id': client, 'response_type': 'code', 'redirect_uri': redirect, 'state': state}
     if provider == 'instagram':
         query.update(config_id=get_config()['instagram_config_id'], override_default_response_type='true', prompt='login')
     else:
-        query['scope'] = scopes
+        query['scope'] = linkedin_service.PAGE_SCOPES if page else scopes
     if provider == 'x':
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
         query.update(code_challenge=challenge, code_challenge_method='S256')
@@ -517,7 +517,7 @@ def advance(provider, state, token, connection, article, request, *, before_tele
         return {'post_id': post_id, 'post_url': f'https://www.pinterest.com/pin/{post_id}/'}
     if provider == 'linkedin':
         result = linkedin_service.linkedin_call('/rest/posts', token=token, payload={
-            'author': f'urn:li:person:{account}', 'commentary': _caption(state, article),
+            'author': linkedin_service.post_author(account, connection.get('page')), 'commentary': _caption(state, article),
             'visibility': 'PUBLIC',
             'distribution': {'feedDistribution': 'MAIN_FEED', 'targetEntities': [], 'thirdPartyDistributionChannels': []},
             'content': {'article': {'source': state['link'], 'title': state['title'], 'description': state['description']}},

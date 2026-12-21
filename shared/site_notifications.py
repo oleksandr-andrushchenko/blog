@@ -3,7 +3,7 @@
 from boto3.dynamodb.conditions import Key
 
 from private_pagination import decode_cursor, validate_key_cursor
-from shared_utils import encode_offset, get_dynamodb_table, utc_now
+from shared_utils import dynamodb_projection, encode_offset, get_dynamodb_table, utc_now
 from web import HTTPException
 
 PRESENCE_INTERVAL_MS = 5 * 60 * 1000
@@ -64,12 +64,13 @@ def get_site_notifications(user, *, limit=20, offset=None):
         raise HTTPException(422, "limit must be between 1 and 40")
     partition = f"USER#{user.id}"
     validate_key_cursor(offset, partition=partition, sk_pattern=r"SITE_NOTIFICATION#[0-9]{20}#[0-9a-f]{64}")
+    names = ("id", "title", "message", "detail", "url", "icon", "created_at", "is_read", "delivery")
     params = {"KeyConditionExpression": Key("pk").eq(partition) & Key("sk").begins_with("SITE_NOTIFICATION#"),
-              "Limit": limit, "ScanIndexForward": False, "ConsistentRead": True}
+              "Limit": limit, "ScanIndexForward": False, "ConsistentRead": True,
+              **dynamodb_projection(*names, "type", "action")}
     if offset:
         params["ExclusiveStartKey"] = decode_cursor(offset)
     response = get_dynamodb_table().query(**params)
-    names = ("id", "title", "message", "detail", "url", "icon", "created_at", "is_read", "delivery")
     notifications = []
     for row in response.get("Items", []):
         notification = {name: int(row[name]) if name == "created_at" else row[name] for name in names}

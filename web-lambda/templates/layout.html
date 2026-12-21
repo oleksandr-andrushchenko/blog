@@ -1,5 +1,16 @@
 {% set banned_session = cur_user and cur_user.status == UserStatus.BANNED %}
 {% set guest_engagement_enabled = not cur_user and request.scope.get('route_name') in ['index', 'articles', 'articles-by-slugs', 'article', 'article-by-slugs', 'topics', 'topic', 'categories', 'category', 'users', 'users-by-slugs', 'user', 'user-by-slug'] %}
+{% set integrations = integrations | default({}) %}
+{% set production = app_stage == "prod" %}
+{% set analytics_config = (google_analytics_id or "") | trim if production else "" %}
+{% set clarity_config = (clarity_project_id or "") | trim if production else "" %}
+{% set publisher = (google_adsense_id or "") | trim if production else "" %}
+{% set adsense_id = publisher if publisher.startswith("ca-pub-") and publisher | length == 23
+    and publisher[7:].isascii() and publisher[7:].isdigit() else "" %}
+{% set analytics_id = analytics_config if not banned_session and integrations.analytics else "" %}
+{% set clarity_id = clarity_config if not banned_session and integrations.clarity else "" %}
+{% set slot_id = (google_adsense_horizontal_slot_id or "") | string | trim
+    if not banned_session and adsense_id and integrations.adsense else "" %}
 {% set meta_desc = html_to_text(meta_desc or site_desc) %}
 {% set index_url = url("index") %}
 {% set current_route = request.scope.get("route_name") %}
@@ -31,34 +42,16 @@
         <link rel="stylesheet" href="{{ static_url('vendor/tagify-4.39.0/tagify.css') }}"
               {% if layout_assets.defer_tagify_css %}media="print" onload="this.media='all'"{% endif %}>
     {% endif %}
-    <script>
-      let showCookieAlert = true
-      try { showCookieAlert = !localStorage.getItem("cookiesAccepted") } catch {}
-      if (showCookieAlert) {
-        document.documentElement.classList.add("show-cookie-alert")
-        document.addEventListener("click", function acceptCookies(event) {
-          if (!event.target.closest("#accept-cookies")) return
-          try { localStorage.setItem("cookiesAccepted", "true") } catch {}
-          document.getElementById("cookie-alert").remove()
-          document.removeEventListener("click", acceptCookies)
-        })
-      }
-    </script>
 
-    {% if app_stage == "prod" and google_analytics_id %}
-        <!-- Google tag (gtag.js) -->
-        <script>
-          window.dataLayer = window.dataLayer || []
-
-          function gtag() {
-            dataLayer.push(arguments)
-          }
-
-          gtag("js", new Date())
-          gtag("config", {{ google_analytics_id | tojson }})
-        </script>
+    {% if not banned_session and adsense_id and integrations.adsense_verification %}
+        <meta name="google-adsense-account" content="{{ adsense_id }}"/>
     {% endif %}
-
+    {% if slot_id and current_route in ["categories", "topics"] %}
+        <style>
+            #topic-empty:not(.d-none) + ins.adsbygoogle,
+            #category-empty:not(.d-none) + ins.adsbygoogle { display: none !important; }
+        </style>
+    {% endif %}
     <title>{{ meta_title or site_title }}</title>
     <meta name="description" content="{{ meta_desc }}"/>
     <meta name="author" content="{{ meta_author }}"/>
@@ -139,13 +132,9 @@
         <meta name="apple-mobile-web-app-title" content="{{ site_name }}"/>
         <link rel="manifest" href="{{ static_url("site.webmanifest") }}"/>
     {% endif %}
-
-    {% if app_stage == "prod" and google_analytics_id %}
-        <script async fetchpriority="low" src="https://www.googletagmanager.com/gtag/js?id={{ google_analytics_id | urlencode }}"></script>
-    {% endif %}
 </head>
 
-<body class="d-flex flex-column min-vh-100">
+<body class="d-flex flex-column min-vh-100"{% if clarity_id %} data-clarity-mask="true"{% endif %}>
 
 <header class="position-relative" style="z-index: 1030;">
     <nav class="navbar navbar-expand-lg bg-dark" data-bs-theme="dark">
@@ -293,17 +282,6 @@
         </div>
     {% endif %}
 
-    <!-- Cookie alert -->
-    <div class="alert bg-light border-top shadow fixed-bottom rounded-0 m-0 small" role="alert" id="cookie-alert">
-        <div class="container d-flex gap-3 justify-content-between align-items-center">
-            <div>
-                This site uses cookies for sign-in and analytics.
-                <a href="{{ url('policy') }}" class="link-dark fw-semibold">Privacy policy</a>.
-            </div>
-            <button type="button" class="btn btn-dark btn-sm bi bi-check2-all" id="accept-cookies"> Accept</button>
-        </div>
-    </div>
-
     {% block content %}{% endblock %}
 </main>
 
@@ -356,12 +334,27 @@
                     <li class="nav-item"><a class="nav-link p-0 link-dark" href="{{ url('terms') }}">Terms</a></li>
                     <li class="nav-item"><a class="nav-link p-0 link-dark" href="{{ url('terms') }}#content-reuse">Content reuse</a></li>
                     <li class="nav-item"><a class="nav-link p-0 link-dark" href="{{ url('account-deletion') }}">Account deletion</a></li>
+                    {% if analytics_id or clarity_id %}
+                        <li class="nav-item">
+                            <button type="button" id="analytics-settings" class="nav-link p-0 link-dark"
+                                    aria-controls="cookie-alert" aria-expanded="false">Analytics settings</button>
+                        </li>
+                    {% endif %}
                 </ul>
             </nav>
+            {% if production and not banned_session and integrations.directory_badges and startup_fame_url %}
+                <a href="{{ startup_fame_url }}" target="_blank" rel="nofollow noopener noreferrer">
+                    <img src="https://startupfa.me/badges/featured-badge.webp" width="95" height="30"
+                         alt="{{ site_name }} featured on Startup Fame" loading="lazy" decoding="async">
+                </a>
+            {% endif %}
             <span class="text-body-secondary small text-nowrap">&copy; {{ footer_current_year }} {{ site_name }}</span>
         </div>
     </div>
 </footer>
+{% if analytics_id or clarity_id %}
+    {% include "fragments/analytics-consent.html" %}
+{% endif %}
 
 <!--bs-->
 <script src="{{ static_url('vendor/bootstrap-5.3.7/bootstrap.bundle.min.js') }}"

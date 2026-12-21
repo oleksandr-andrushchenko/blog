@@ -24,7 +24,7 @@
                     <i class="bi bi-lightbulb" aria-hidden="true"></i>
                     {{ "Support the author" if support_article | default(false) else "Support " ~ user.name ~ "’s work" }}
                 </div>
-                <div class="d-flex flex-wrap gap-2">
+                <div class="d-grid d-sm-flex flex-wrap gap-2">
                     {% for link in support.links %}
                         {% set label = link.text or ('Support on ' ~ link.name) %}
                         {% if support_preview %}
@@ -34,14 +34,14 @@
                         {% else %}
                             <form method="post" action="{{ url('article-support-link', article_id=article.id, link_id=link.id, absolute=True) if support_article | default(false) else url('user-support-link', user_id=user.id, link_id=link.id, absolute=True) }}"
                                   target="_blank" rel="nofollow noopener">
-                                <button type="submit" class="btn btn-dark">
+                                <button type="submit" class="btn btn-dark w-100">
                                     {{ label }} <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
                                 </button>
                             </form>
                         {% endif %}
                     {% endfor %}
                     {% if support_preview %}
-                        <button type="button" class="btn btn-dark dropdown-toggle" aria-label="Crypto wallet example" disabled>
+                        <button type="button" class="btn btn-dark w-100 dropdown-toggle" aria-label="Crypto wallet example" disabled>
                             <i class="bi bi-wallet2" aria-hidden="true"></i> Crypto wallet
                         </button>
                     {% else %}

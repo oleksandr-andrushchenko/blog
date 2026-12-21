@@ -8,10 +8,10 @@
 {% endfor %}
 {% set support_wallets = wallet_selection.values %}
 {% if support_wallets and user.status == UserStatus.ACTIVE %}
-<div id="creator-wallets" class="d-flex flex-wrap gap-2">
+<div id="creator-wallets" class="d-grid d-sm-flex flex-wrap gap-2">
     {% for wallet in support_wallets %}
         <div class="dropdown">
-            <button type="button" class="btn btn-dark dropdown-toggle"
+            <button type="button" class="btn btn-dark w-100 dropdown-toggle"
                     id="support-wallet-toggle-{{ wallet.id }}" data-bs-toggle="dropdown" data-bs-auto-close="outside"
                     aria-expanded="false" aria-controls="support-wallet-menu-{{ wallet.id }}">
                 <i class="bi bi-wallet2" aria-hidden="true"></i> {{ wallet.currency }} wallet

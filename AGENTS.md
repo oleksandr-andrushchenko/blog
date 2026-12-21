@@ -173,6 +173,10 @@
 - Generate responsive Bootstrap grid sizes with the Jinja `row_classes` and `col_classes` filters rather than
   hardcoding `row-cols-*` or sized `col-*` classes. Plain `row` and `col` may remain when no sizes are specified.
   `col_classes` includes the base `col` class; use `"def": 12` when a responsive column must stack at full width.
+- Opt public templates into page integrations via `integrations`. Keep private and unpublished views excluded.
+  Load Google Analytics and masked Clarity only after explicit consent for the configured services.
+  Advertising consent is separate. Keep one horizontal ad per populated page, outside paginated fragments.
+  See README.md for verification, placement and configuration.
 - Bootstrap and Bootstrap Icons are loaded centrally in `web-lambda/templates/layout.html`.
 - Rebuild the Bootstrap Icons subset with `scripts/build_bootstrap_icons.py` when introducing icons. Include
   dynamic icon names in its inputs and keep the generated CSS, WOFF2, and preload fragment together.
@@ -414,6 +418,9 @@
 
 ## LinkedIn publishing
 
+- LinkedIn Company Pages use the existing app and a separate scope request when
+  `linkedin_page_publisher_enabled` is true. Recheck administrator access on selection, preserve
+  the prior destination until confirmation, and bind the encrypted credential to its destination type.
 - LinkedIn connects personal accounts through API-owned OAuth2 using `openid profile w_member_social`.
   The app requires Share on LinkedIn and Sign In with LinkedIn using OpenID Connect products. Keep
   client credentials, encrypted tokens, and `LINKEDIN_API_VERSION` API-owned. The callback is

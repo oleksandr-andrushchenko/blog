@@ -205,12 +205,72 @@ def test_cursor_listing_pages_are_not_indexable(render, template, query_name, qu
         assert robots == [expected]
 
 
+def test_analytics_requires_an_enabled_production_page(render):
+    config = {"app_stage": "prod", "google_analytics_id": "G-EXAMPLE"}
+    html = render("categories.html", categories=[], **config)
+    assert PyQuery(html)("#analytics-settings")
+    assert PyQuery(html)("#cookie-alert")
+    assert not PyQuery(html)('script[src*="googletagmanager"]')
+    for page in (render("layout.html", **config),
+                 render("categories.html", categories=[], app_stage="dev", google_analytics_id="G-EXAMPLE"),
+                 render("categories.html", categories=[], app_stage="prod", google_analytics_id="")):
+        assert "googletagmanager.com" not in page
+        assert "analytics-settings" not in page
+
+
+def test_page_integrations_follow_public_content_and_publisher_settings(render):
+    config = dict(app_stage="prod", google_analytics_id="G-EXAMPLE", clarity_project_id="example",
+                  google_adsense_id="ca-pub-1234567890123456", google_adsense_horizontal_slot_id="1234567890")
+    category = SimpleNamespace(name="Systems", slug="systems", description="Description",
+                               published_articles_count=1, image_filename=None)
+    page = PyQuery(render("categories.html", categories=[category], **config))
+    assert len(page('ins[data-ad-slot="1234567890"]')) == 1
+    assert page('body[data-clarity-mask="true"]')
+    assert not page('meta[name="google-adsense-account"]')
+    assert not PyQuery(render("categories.html", categories=[], **config))("ins[data-ad-slot]")
+    assert not PyQuery(render("fragments/categories.html", categories=[category], **config))("ins[data-ad-slot]")
+    for html in (render("articles.html", metadata_only=True, article_query=ArticleQueryDTO(status="unpublished"),
+                        articles=[], category=None, article_query_topic_names=[], article_query_topic_items=[], **config),
+                 render("bookmarks.html", metadata_only=True, **config),
+                 render("account-deletion-status.html", metadata_only=True, **config)):
+        assert "clarity.ms/tag/" not in html and "googletagmanager.com" not in html
+        assert "adsbygoogle" not in html
+
+    config["google_adsense_horizontal_slot_id"] = None
+    home = PyQuery(render("index.html", metadata_only=True, popular_articles=[], **config))
+    assert home('meta[name="google-adsense-account"]').attr("content") == config["google_adsense_id"]
+    policy = render("policy.html", **config)
+    assert "Google AdSense" in policy and "Microsoft Clarity" in policy
+    assert "clarity.ms/tag/" not in policy and "googletagmanager.com" not in policy and "adsbygoogle" not in policy
+    config["google_adsense_id"] = "ca-pub-123"
+    assert "google-adsense-account" not in render("index.html", metadata_only=True, popular_articles=[], **config)
+
+
+@pytest.mark.parametrize("content,highlight", [
+    ("<p>Plain text</p>", False),
+    ('<pre class="language-python">print(1)</pre>', True),
+    ('<code class="lang-js">true</code>', True),
+])
+def test_article_highlighting_assets(render, content, highlight):
+    article = SimpleNamespace(id="example", user_slug=None, title="An Article", topics=[], image_filename=None,
+                              created_at=1000, updated_at=1000, published_at=1000, status="published",
+                              content=content, comments_count=0, is_premium=False, preview="Example")
+    author = SimpleNamespace(id="author", username=None, name="An Author", website=None)
+    html = render("article.html", metadata_only=True, article=article, author=author, category=None, comments=[])
+    assert ("prism-core.min.js" in html) == highlight
+    assert ("prism.css" in html) == highlight
+
+
 def test_category_covers_have_safe_standalone_and_listing_loading(render):
     categories = [SimpleNamespace(name=f"Category {i}", slug=f"category-{i}", description="Description",
                                   published_articles_count=0, image_filename=f"category-{i}_1200x800.jpg")
                   for i in range(3)]
-    images = [dict(image.attrib) for image in PyQuery(render("categories.html", categories=categories))("main img")]
-    assert [image["loading"] for image in images] == ["eager", "eager", "lazy"]
+    doc = PyQuery(render("categories.html", categories=categories))
+    images = [dict(image.attrib) for image in doc("main img")]
+    assert [image["loading"] for image in images] == ["eager", "lazy", "lazy"]
+    assert images[0]["fetchpriority"] == "high"
+    preloads = doc('#categories link[rel="preload"][as="image"]')
+    assert [link.attrib["media"] for link in preloads] == ["(min-width: 992px)"] * 2
     assert all(image["decoding"] == "async" for image in images)
     standalone = Elements(render("fragments/category.html", category=categories[0])).topics["img"]
     assert standalone[0]["loading"] == "lazy"

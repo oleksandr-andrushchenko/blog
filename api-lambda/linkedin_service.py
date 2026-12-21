@@ -26,6 +26,7 @@ INTEGRATION_KEY = "INTEGRATION#linkedin"
 PENDING_KEY = "INTEGRATION#linkedin#pending"
 COOKIE_NAME = "linkedin_connection"
 CONNECT_LIFETIME_MS = 10 * 60 * 1000
+PAGE_SCOPES = "rw_organization_admin w_organization_social"
 
 
 class LinkedInRequestUnconfirmed(HTTPException):
@@ -147,7 +148,133 @@ def _set_flag(writes, user_id, connected):
     operation["ExpressionAttributeValues"][":active"] = "active"
 
 
-def connection_status(user, actor):
+def pages_enabled():
+    return get_config().get("linkedin_page_publisher_enabled") is True
+
+
+def _require_pages():
+    if not pages_enabled():
+        raise HTTPException(409, "LinkedIn Company Page publishing is unavailable")
+
+
+def post_author(account_id, page):
+    if page:
+        _require_pages()
+        return "urn:li:organization:" + account_id
+    return "urn:li:person:" + account_id
+
+
+def _admin_pages(token, selected=None):
+    identifiers = {}
+    start = 0
+    while True:
+        query = urlencode({"q": "roleAssignee", "role": "ADMINISTRATOR", "state": "APPROVED",
+                           "start": start, "count": 100})
+        result = linkedin_call("/rest/organizationAcls?" + query, token=token)
+        entries, paging = result.get("elements"), result.get("paging", {})
+        if not isinstance(entries, list) or not isinstance(paging, dict):
+            raise HTTPException(502, "LinkedIn did not confirm the Page list")
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("role") != "ADMINISTRATOR" or entry.get("state") != "APPROVED":
+                continue
+            urn = entry.get("organization") or entry.get("organizationTarget")
+            match = re.fullmatch(r"urn:li:organization:([1-9][0-9]{0,29})", str(urn))
+            if match:
+                identifiers[match[1]] = None
+        links = paging.get("links", [])
+        if not isinstance(links, list) or not all(isinstance(link, dict) for link in links):
+            raise HTTPException(502, "LinkedIn did not confirm the Page list")
+        if selected in identifiers or not any(link.get("rel") == "next" for link in links):
+            break
+        if not entries or paging.get("start") != start:
+            raise HTTPException(502, "Could not finish loading LinkedIn Pages")
+        start += len(entries)
+
+    pages = []
+    for identifier in identifiers:
+        if selected and identifier != selected:
+            continue
+        page = linkedin_call("/rest/organizations/" + identifier, token=token)
+        name = page.get("localizedName")
+        if str(page.get("id")) != identifier or not isinstance(name, str) or not name.strip():
+            raise HTTPException(502, "LinkedIn did not confirm the Page")
+        pages.append({"id": identifier, "name": name.strip()[:128]})
+    if not pages:
+        raise HTTPException(409, "No matching LinkedIn Page with approved administrator access")
+    return pages
+
+
+def stage_pages(actor, pending, code, redirect, *, project):
+    _require_pages()
+    settings = _settings()
+    if pending["app_id"] != settings["linkedin_app_id"]:
+        raise HTTPException(409, "LinkedIn configuration changed. Connect again")
+    result = linkedin_call("/oauth/v2/accessToken", form={
+        "client_id": settings["linkedin_app_id"], "client_secret": settings["linkedin_app_secret"],
+        "grant_type": "authorization_code", "redirect_uri": redirect, "code": code})
+    token, lifetime = _token_result(result)
+    scope = result.get("scope")
+    if scope is not None and (not isinstance(scope, str) or
+                              not set(PAGE_SCOPES.split()) <= set(scope.replace(",", " ").split())):
+        raise HTTPException(409, "Reconnect LinkedIn and allow Company Page access")
+    identity = [actor.id, project, pending["app_id"], pending["session_hash"]]
+    payload = {"identity": identity, "access_token": token, "expires_at": utc_now() + lifetime * 1000}
+    changes = {"page_token": _cipher().encrypt(json.dumps(payload).encode()).decode(),
+               "pages": _admin_pages(token), "selection": secrets.token_urlsafe(24)}
+    writes = []
+    key = "PROJECT_OAUTH#linkedin" if project else PENDING_KEY
+    add_dynamodb_update_transact(writes, (f"USER#{actor.id}", key), changes, add_updated_at=False)
+    op = writes[-1]["Update"]
+    op["ConditionExpression"] = "session_hash = :session AND expires_at > :now AND claimed = :claimed"
+    op["ExpressionAttributeValues"].update({":session": pending["session_hash"], ":now": utc_now(), ":claimed": True})
+    from account_guard import add_account_guard
+    add_account_guard(writes, actor.id)
+    guard = writes[-1]["ConditionCheck"]
+    guard["ConditionExpression"] += " AND (attribute_not_exists(#status) OR #status = :active)"
+    guard["ExpressionAttributeNames"] = {"#status": "status"}
+    guard["ExpressionAttributeValues"] = {":active": UserStatus.ACTIVE}
+    _write(writes)
+    return "select_page"
+
+
+def page_options(pending, cookie):
+    if not pages_enabled():
+        return {}
+    options = {"pages_enabled": True}
+    if (pending and pending.get("selection") and pending["expires_at"] > utc_now() and cookie and
+            hmac.compare_digest(pending["auth_hash"], hashlib.sha256(cookie.encode()).hexdigest())):
+        options.update(pages=pending["pages"], selection=pending["selection"])
+    return options
+
+
+def selected_page(actor, pending, cookie, body, *, project):
+    _require_pages()
+    options = page_options(pending, cookie)
+    page_id = body.get("page_id")
+    if (not options.get("selection") or body.get("selection") != options["selection"] or
+            not any(item["id"] == page_id for item in options["pages"])):
+        raise HTTPException(409, "This Page selection expired or changed. Connect again")
+    try:
+        payload = json.loads(_cipher().decrypt(pending["page_token"].encode()))
+        identity = [actor.id, project, _settings()["linkedin_app_id"], pending["session_hash"]]
+        if payload["identity"] != identity or payload["expires_at"] <= utc_now():
+            raise ValueError()
+    except (InvalidToken, ValueError, KeyError, TypeError):
+        raise HTTPException(409, "LinkedIn Page access expired. Connect again") from None
+    token = payload["access_token"]
+    page = _admin_pages(token, page_id)[0]
+    return page, token, payload["expires_at"]
+
+
+def select_page(user, actor, cookie, body):
+    _authorize(user, actor)
+    pending = _read(actor.id, PENDING_KEY)
+    page, token, expiry = selected_page(actor, pending, cookie, body, project=False)
+    _save_connection(actor, pending, token, expiry, page["id"], page["name"], page=True)
+    return {"connected": True}
+
+
+def connection_status(user, actor, cookie=None):
     _authorize(user, actor)
     try:
         settings = _settings()
@@ -163,6 +290,7 @@ def connection_status(user, actor):
     result = {"configured": True, "connected": connected,
               "pending": bool(pending and pending["expires_at"] > utc_now()),
               "reconnect_required": bool(connection and not connected)}
+    result.update(page_options(pending, cookie))
     if connected:
         try:
             _access_token(actor)
@@ -173,7 +301,7 @@ def connection_status(user, actor):
     return result
 
 
-def begin_connection(user, actor, request):
+def begin_connection(user, actor, request, page=False):
     _authorize(user, actor)
     settings = _settings()
     auth_cookie = request.cookies.get("token")
@@ -185,6 +313,9 @@ def begin_connection(user, actor, request):
                "binding_hash": hashlib.sha256(binding.encode()).hexdigest(),
                "auth_hash": hashlib.sha256(auth_cookie.encode()).hexdigest(),
                "expires_at": now + CONNECT_LIFETIME_MS, "created_at": now}
+    if page:
+        _require_pages()
+        pending.update(page=True, app_id=settings["linkedin_app_id"], ttl=pending["expires_at"] // 1000)
     writes = []
     add_dynamodb_put_transact(writes, (f"USER#{user.id}", PENDING_KEY), pending)
     from account_guard import add_account_guard
@@ -192,7 +323,7 @@ def begin_connection(user, actor, request):
     _write(writes)
     url = "https://www.linkedin.com/oauth/v2/authorization?" + urlencode({
         "client_id": settings["linkedin_app_id"], "redirect_uri": callback_url(),
-        "scope": "openid profile w_member_social", "response_type": "code", "state": state,
+        "scope": PAGE_SCOPES if page else "openid profile w_member_social", "response_type": "code", "state": state,
     })
     return {"connect_url": url, "expires_at": pending["expires_at"]}, binding
 
@@ -238,6 +369,8 @@ def complete_connection(actor, *, state, binding, code, auth_cookie, denied=Fals
         return False
     if not code or len(code) > 4096:
         raise HTTPException(422, "LinkedIn did not authorize the connection. Connect again from your profile")
+    if pending.get("page"):
+        return stage_pages(actor, pending, code, callback_url(), project=False)
     result = linkedin_call("/oauth/v2/accessToken", form={
         "client_id": settings["linkedin_app_id"], "client_secret": settings["linkedin_app_secret"],
         "grant_type": "authorization_code", "redirect_uri": callback_url(), "code": code})
@@ -251,13 +384,18 @@ def complete_connection(actor, *, state, binding, code, auth_cookie, denied=Fals
             not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", profile["sub"]) or
             not isinstance(profile.get("name"), str) or not profile["name"].strip()):
         raise HTTPException(502, "LinkedIn did not confirm your profile. Connect again")
+    return _save_connection(actor, pending, token, utc_now() + lifetime * 1000, profile["sub"], profile["name"])
+
+
+def _save_connection(actor, pending, token, expires_at, account_id, name, *, page=False):
     now = utc_now()
-    identity = {"user_id": actor.id, "linkedin_user_id": profile["sub"],
-                "app_id": settings["linkedin_app_id"], "access_token": token}
-    connection = {"session_hash": digest, "app_id": settings["linkedin_app_id"],
-                  "linkedin_user_id": identity["linkedin_user_id"], "username": profile["name"],
+    app_id = _settings()["linkedin_app_id"]
+    identity = {"user_id": actor.id, "linkedin_user_id": account_id, "page": page,
+                "app_id": app_id, "access_token": token}
+    connection = {"session_hash": pending["session_hash"], "app_id": app_id, "page": page,
+                  "linkedin_user_id": account_id, "username": ("Company Page · " if page else "") + name,
                   "encrypted_token": _cipher().encrypt(json.dumps(identity).encode()).decode(),
-                  "expires_at": now + lifetime * 1000, "created_at": now}
+                  "expires_at": expires_at, "created_at": now}
     writes = []
     add_dynamodb_delete_transact(writes, (f"USER#{actor.id}", PENDING_KEY))
     operation = writes[-1]["Delete"]
@@ -289,10 +427,13 @@ def _access_token(actor):
         raise HTTPException(409, "Connect LinkedIn in your profile's Integrations tab first")
     if connection.get("app_id") != settings["linkedin_app_id"] or connection.get("expires_at", 0) <= utc_now():
         raise HTTPException(409, "Your LinkedIn connection expired. Reconnect in your profile's Integrations tab")
+    if connection.get("page"):
+        _require_pages()
     try:
         identity = json.loads(_cipher().decrypt(connection["encrypted_token"].encode()))
         if (identity["user_id"] != actor.id or identity["app_id"] != settings["linkedin_app_id"] or
-                identity["linkedin_user_id"] != connection["linkedin_user_id"]):
+                identity["linkedin_user_id"] != connection["linkedin_user_id"] or
+                identity.get("page", False) != connection.get("page", False)):
             raise ValueError("Connection identity mismatch")
         token = identity["access_token"]
     except (InvalidToken, ValueError, KeyError, TypeError, AttributeError):
@@ -328,7 +469,7 @@ def share_article(article, actor, request):
         commentary = commentary_text(preview)
     if len(commentary.encode("utf-16-le")) // 2 > 3000:
         raise HTTPException(422, "Article details are too long to share to LinkedIn")
-    payload = {"author": "urn:li:person:" + connection["linkedin_user_id"],
+    payload = {"author": post_author(connection["linkedin_user_id"], connection.get("page")),
                "commentary": commentary, "visibility": "PUBLIC",
                "distribution": {"feedDistribution": "MAIN_FEED", "targetEntities": [],
                                 "thirdPartyDistributionChannels": []},

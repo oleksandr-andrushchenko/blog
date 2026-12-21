@@ -13,9 +13,23 @@ ROOT = Path(os.environ.get("PROJECT_ROOT", Path(__file__).resolve().parents[1]))
 sys.path[:0] = [str(ROOT / "shared"), str(ROOT / "api-lambda")]
 
 import direct_message_service as service
+import direct_messages
 from direct_messages import DirectMessageDTO
 from shared_utils import DynamoDBTransactionError, user_from_dynamodb
 from web import HTTPException
+
+
+def test_block_check_batches_both_directions_and_projects_only_the_action(monkeypatch):
+    user = SimpleNamespace(id="sender", status="active")
+    peer = SimpleNamespace(id="recipient", status="active")
+    read = Mock(return_value=[{"action": "follow"}, {"action": "block"}])
+    monkeypatch.setattr(direct_messages, "batch_read_items", read)
+    assert not direct_messages.can_send_message(user, peer)
+    assert read.call_args.args[0] == [
+        {"pk": "USER#sender", "sk": "REL#recipient"},
+        {"pk": "USER#recipient", "sk": "REL#sender"},
+    ]
+    assert list(read.call_args.kwargs["projection"]["ExpressionAttributeNames"].values()) == ["action"]
 
 
 @pytest.fixture

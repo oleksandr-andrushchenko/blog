@@ -243,9 +243,23 @@ class ExceptionHandlerTests(unittest.TestCase):
             self.assertEqual(response.status_code, 308)
             self.assertEqual(response.headers["location"], "https://static.example.com/styles.css?_=42")
             self.assertEqual(asyncio.run(invoke("/robots.txt")).status_code, 200)
+            self.assertEqual(asyncio.run(invoke("/ads.txt")).status_code, 200)
             sitemap = asyncio.run(invoke("/sitemap.xml"))
             self.assertEqual(sitemap.status_code, 308)
             self.assertEqual(sitemap.headers["location"], "https://static.example.com/sitemap.xml")
+
+    def test_ads_txt_requires_a_valid_production_publisher(self):
+        module = next(module for module in self.modules if module.__name__.startswith("web_"))
+        settings = {"google_adsense_id": "ca-pub-1234567890123456"}
+        with patch.object(module, "get_config", return_value=settings), patch.object(module, "is_prod") as prod:
+            prod.return_value = False
+            self.assertEqual(asyncio.run(module.ads_txt()).status_code, 404)
+            prod.return_value = True
+            response = asyncio.run(module.ads_txt())
+            self.assertEqual(response.body, b"google.com, pub-1234567890123456, DIRECT, f08c47fec0942fa0\n")
+            for invalid in (None, "pub-1234567890123456", "ca-pub-123", "ca-pub-123456789012345６"):
+                settings["google_adsense_id"] = invalid
+                self.assertEqual(asyncio.run(module.ads_txt()).status_code, 404)
 
     def test_web_robots_and_sitemap_are_served_for_the_main_domain(self):
         module = next(module for module in self.modules if module.__name__.startswith("web_"))

@@ -1,5 +1,10 @@
 {% extends "layout.html" %}
-{% set layout_assets = {"prism": true, "validation": true, "masonry": true} %}
+{% if article.status == ArticleStatus.PUBLISHED %}
+    {% set integrations = {"analytics": true, "clarity": true, "adsense": true} %}
+{% endif %}
+{% set content_lower = (article.content or "") | lower %}
+{% set has_code = ("<pre" in content_lower or "<code" in content_lower) and ("language-" in content_lower or "lang-" in content_lower) %}
+{% set layout_assets = {"prism": has_code, "validation": true, "masonry": true} %}
 
 {% set article_canonical_url = article_url(article, absolute=True) %}
 {% set author_canonical_url = user_url(author, absolute=True) %}
@@ -220,6 +225,8 @@
             {% endif %}
         </div>
     </section>
+
+    {% include "fragments/display-ad.html" %}
 
     {% if author_articles %}
         <section class="mb-4" id="author-article-section" aria-labelledby="author-articles-heading">
