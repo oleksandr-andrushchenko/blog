@@ -22,7 +22,7 @@
         <div class="col">
             <p class="small text-body-secondary">On your article page · example support block</p>
             <div inert>
-                {% with user=example_creator, cur_user=none, support_article=true,
+                {% with user=example_creator, cur_user=none, support_article=true, support_example=true,
                         article={"id": "example-article", "support_providers": ["support-page", "membership"]} %}
                     {% include "fragments/creator-support-links.html" %}
                 {% endwith %}
@@ -32,6 +32,6 @@
     <p>Choose <strong>Support links</strong> in your account menu to manage your links.
         Your profile editor shows reader clicks; your own clicks are excluded.</p>
     <a href="{{ setup_url }}" class="btn btn-light border"{% if not cur_user %} rel="nofollow"{% endif %}>
-        <i class="bi bi-cup-hot" aria-hidden="true"></i> Set up support links
+        <i class="bi bi-cup-hot text-primary" aria-hidden="true"></i> Set up support links
     </a>
 </section>

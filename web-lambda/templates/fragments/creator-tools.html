@@ -6,12 +6,12 @@
         {"icon": "chat-dots", "title": "Learn with the community", "text": "Invite comments, build a following, and see how readers engage with your work."},
         {"icon": "bar-chart", "title": "Understand reader interest", "text": "See your community activity and support-link clicks, including counts for individual articles."},
     ] %}
-    <div class="{{ {"def": 1, "md": 2} | row_classes }} g-3">
+    <div class="{{ {"def": 1, "md": 2, "xl": 3} | row_classes }} g-3">
         {% for tool in tools %}
             <div class="col">
-                <div class="card h-100">
+                <div class="card h-100 bg-body-tertiary rounded-3">
                     <div class="card-body">
-                        <h3 class="h5"><i class="bi bi-{{ tool.icon }}" aria-hidden="true"></i> {{ tool.title }}</h3>
+                        <h3 class="h6 d-flex align-items-center gap-2"><i class="bi bi-{{ tool.icon }} fs-5 text-primary flex-shrink-0" aria-hidden="true"></i> {{ tool.title }}</h3>
                         <p class="mb-0">{{ tool.text }}</p>
                     </div>
                 </div>

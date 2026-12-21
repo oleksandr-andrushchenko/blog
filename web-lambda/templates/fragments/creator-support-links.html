@@ -18,10 +18,10 @@
         ] %}
     {% endif %}
     <div class="creator-support-link{% if not support_article | default(false) %} mb-4{% endif %}">
-        <section class="card {{ 'bg-light' if support_article | default(false) else 'bg-primary-subtle' }} shadow-sm{% if support_preview %} opacity-50{% endif %}">
+        <section class="card {{ 'bg-light' if support_article | default(false) and not support_example | default(false) else 'bg-primary-subtle' }} shadow-sm{% if support_preview %} opacity-50{% endif %}">
             <div class="card-body">
                 <div class="h4 card-title">
-                    <i class="bi bi-lightbulb" aria-hidden="true"></i>
+                    <i class="bi bi-lightbulb text-primary" aria-hidden="true"></i>
                     {{ "Support the author" if support_article | default(false) else "Support " ~ user.name ~ "’s work" }}
                 </div>
                 <p class="small text-secondary mb-3">

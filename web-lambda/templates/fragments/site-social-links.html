@@ -3,7 +3,7 @@
         {% for social in contact_socials %}
             <a href="{{ social.url }}" class="link-dark text-decoration-none d-inline-flex align-items-center gap-1"
                target="_blank" rel="nofollow noopener noreferrer">
-                <i class="bi bi-{{ social.icon }}" aria-hidden="true"></i>
+                <i class="bi bi-{{ social.icon }} text-primary" aria-hidden="true"></i>
                 <span>{{ social.name or social.icon | capitalize }}</span>
             </a>
         {% endfor %}

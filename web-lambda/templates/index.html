@@ -55,7 +55,7 @@
                         </dt>
                         <dd id="home-{{ route }}-count" class="h5 d-flex align-items-center justify-content-center gap-1 mb-0">
                             {% if count is number %}{{ "{:,}".format(count) }}{% else %}{{ preview | length }}{% if preview and preview[-1].offset %}+{% endif %}{% endif %}
-                            <i class="bi bi-{{ icon }} fs-6" aria-hidden="true"></i>
+                            <i class="bi bi-{{ icon }} fs-6 text-primary" aria-hidden="true"></i>
                         </dd>
                     </div>
                 {% endfor %}
@@ -92,7 +92,7 @@
             <section class="mb-4" aria-labelledby="categories-heading">
                 <h2 class="h5" id="categories-heading">Categories</h2>
                 <div id="categories" class="{{ {"def": 1, "lg": 3} | row_classes }} g-3">
-                    {% for category in homepage_categories %}
+                    {% for category in (homepage_categories | sort(attribute='published_articles_count', reverse=true))[:6] %}
                         {% with category_heading_tag="h3" %}
                             {% include "fragments/category.html" %}
                         {% endwith %}
