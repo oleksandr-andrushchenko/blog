@@ -18,12 +18,13 @@ articles. Existing relation keys and legacy pagination cursors remain usable.
 
 ## Deployment and activation
 
-The application uses the legacy reader until a readiness marker is written.
-Adding infrastructure or deploying writers alone does not activate the index.
+The current readers use the index directly. The readiness marker records completed verification
+for operators and older deployments. For a restored database, keep traffic on the compatible release
+until the backfill and index verification succeed.
 Each deployment and production write requires explicit authorization.
 
 1. Deploy the GSI and wait for it to become `ACTIVE`. Deploy API/background
-   writers and web code together; stop any older long-running writers.
+   writers and stop older long-running writers. Keep the previous web reader until verification succeeds.
 2. Review a dry run through the production scripts service:
 
    ```bash
@@ -48,7 +49,7 @@ The script reloads each article and checks the article and relation snapshots in
 transaction per changed article. An unexpected owner, a failed condition or too many changes
 for one transaction blocks activation. Previously completed transactions can be rerun safely.
 It does not modify article content, timestamps, publication state, or counters.
-Reruns are safe. `--activate` requires `--apply` and rejects limited runs. If the
+`--activate` requires `--apply` and rejects limited runs. If the
 GSI differs from expected keys or ratings, activation fails; allow propagation
 and rerun with edits still paused. Resume writes after verification.
 

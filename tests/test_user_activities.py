@@ -1,6 +1,6 @@
-"""Activity calendars read compact UTC-day counters, with safe legacy fallback."""
+"""Activity calendars read compact UTC-day counters including migrated events."""
 import os
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -25,7 +25,7 @@ def test_ready_calendar_reads_thousands_of_events_in_one_query(monkeypatch):
                           {'sk': 'DAY#2025-11-01', 'legacy.article.created': 3}]}
 
     monkeypatch.setattr(web_utils, 'query_dynamodb_table', query)
-    result = web_utils.get_user_activities(SimpleNamespace(id='importer', activity_version=1), year=2025)
+    result = web_utils.get_user_activities(SimpleNamespace(id='importer'), year=2025)
     assert result['total'] == 13365
     assert result['days'] == {'2025-10-15': 13362, '2025-11-01': 3}
     october = next(month for month in result['months'] if month['key'] == '2025-10')
@@ -48,45 +48,9 @@ def test_calendar_paginates_daily_rows_even_with_zero_current_resource_counts(mo
         return next(pages)
 
     monkeypatch.setattr(web_utils, 'query_dynamodb_table', query)
-    user = SimpleNamespace(id='importer', activity_version=1, published_articles_count=0, article_comments_count=0)
+    user = SimpleNamespace(id='importer', published_articles_count=0, article_comments_count=0)
     assert web_utils.get_user_activities(user, year=2025)['total'] == 3
     assert [call['exclusive_start_key'] for call in calls] == [None, cursor]
-
-
-def test_legacy_calendar_reads_every_page_without_double_counting_staged_history(monkeypatch):
-    timestamp = int(datetime(2025, 10, 16, 2, tzinfo=timezone.utc).timestamp() * 1000)
-    event = {'created_at': timestamp, 'profile_visible': True, 'event_type': 'article.created'}
-    cursor = {'pk': 'USER_ACTIVITY#importer', 'sk': 'ACTIVITY#last'}
-    pages = iter([
-        {'Items': [{'sk': 'DAY#2025-10-16', 'article.created': 5, 'legacy.article.created': 1001}]},
-        {'Items': [event] * 1000, 'LastEvaluatedKey': cursor},
-        {'Items': [{**event, 'profile_visible': False}], 'LastEvaluatedKey': cursor},
-        {'Items': [event]},
-    ])
-    calls = []
-
-    def query(**params):
-        calls.append(params)
-        return next(pages)
-
-    monkeypatch.setattr(web_utils, 'query_dynamodb_table', query)
-    monkeypatch.setattr(web_utils, 'get_dynamodb_item', lambda *args, **kwargs: {})
-    result = web_utils.get_user_activities(SimpleNamespace(id='importer'), year=2025)
-    assert result['days'] == {'2025-10-16': 1006}
-    assert [call['exclusive_start_key'] for call in calls] == [None, None, cursor, cursor]
-    assert all(call['projection_expr'] == 'event_type, created_at, profile_visible' for call in calls[1:])
-    bounds = calls[1]['key_condition_expr'].get_expression()['values'][1].get_expression()['values'][1:]
-    assert bounds == ('ACTIVITY#1735689600000', 'ACTIVITY#1767225599999#~')
-
-
-def test_migration_activation_during_calendar_read_reloads_verified_counters(monkeypatch):
-    pages = iter([{'Items': [{'sk': 'DAY#2025-10-15', 'article.created': 5}]},
-                  {'Items': []},  # Legacy details were pruned while this request was in flight.
-                  {'Items': [{'sk': 'DAY#2025-10-15', 'article.created': 5, 'legacy.article.created': 1001}]}])
-    monkeypatch.setattr(web_utils, 'query_dynamodb_table', lambda **kwargs: next(pages))
-    monkeypatch.setattr(web_utils, 'get_dynamodb_item', lambda *args, **kwargs: {'activity_v': 1})
-    result = web_utils.get_user_activities(SimpleNamespace(id='importer'), year=2025)
-    assert result['days'] == {'2025-10-15': 1006}
 
 
 @pytest.mark.parametrize(('utc', 'day'), [

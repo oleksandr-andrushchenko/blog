@@ -49,7 +49,6 @@ def test_popular_listing_reads_one_page_from_large_topic(monkeypatch):
 
     monkeypatch.setattr(shared_utils, 'get_dynamodb_table', lambda: SimpleNamespace(query=query))
     monkeypatch.setattr(shared_utils, 'get_articles_by_ids', load)
-    monkeypatch.setattr(shared_utils, 'topic_listing_index_ready', lambda: True)
     first = shared_utils.get_articles(ArticleListingQueryDTO(type='popular', topics=['woman']))
     assert [p.id for p in first] == [r['post_id'] for r in ordered[:40]]
     assert len(queries) == 1 and len(loads[0]) == 41
@@ -85,7 +84,6 @@ def test_combined_filters_use_topic_partition_and_continue_empty_pages(monkeypat
         return [p for p in (stale, good) if p.id in ids]
 
     monkeypatch.setattr(shared_utils, 'get_articles_by_ids', load)
-    monkeypatch.setattr(shared_utils, 'topic_listing_index_ready', lambda: True)
     result = shared_utils.get_articles(ArticleListingQueryDTO(
         type=sort, topics=['woman'], category='photography', limit=2))
     assert [p.id for p in result] == ['good']
@@ -225,13 +223,11 @@ def test_completed_backfill_rerun_skips_writes(monkeypatch):
 
 def test_real_index_paginates_and_rating_writes_update_order_without_content_changes(monkeypatch):
     from test_utils import dynamodb_table
-    from article_listing_index import TOPIC_LISTING_READY_KEY
 
     monkeypatch.setattr(shared_utils, 'get_dynamodb_table', lambda: dynamodb_table)
     monkeypatch.setattr(shared_utils, 'get_dynamodb_table_name', lambda: dynamodb_table.name)
     prefix = 'rank-' + uuid.uuid4().hex
     keys = []
-    saved_marker = dynamodb_table.get_item(Key=dict(zip(('pk', 'sk'), TOPIC_LISTING_READY_KEY))).get('Item')
     try:
         articles = []
         for number in range(6):
@@ -247,7 +243,6 @@ def test_real_index_paginates_and_rating_writes_update_order_without_content_cha
             shared_utils.add_put_topic_combos_transact(writes, article)
             shared_utils.dynamodb_transact_write(writes)
             keys.extend({'pk': write['Put']['Item']['pk'], 'sk': write['Put']['Item']['sk']} for write in writes)
-        dynamodb_table.put_item(Item={**dict(zip(('pk', 'sk'), TOPIC_LISTING_READY_KEY)), 'version': 1})
         first = shared_utils.get_articles(ArticleListingQueryDTO(type='popular', topics=[prefix], limit=2))
         second = shared_utils.get_articles(ArticleListingQueryDTO(type='popular', topics=[prefix], limit=2,
                                                                 offset=first[-1].offset))
@@ -262,7 +257,3 @@ def test_real_index_paginates_and_rating_writes_update_order_without_content_cha
     finally:
         for key in keys:
             dynamodb_table.delete_item(Key=key)
-        if saved_marker:
-            dynamodb_table.put_item(Item=saved_marker)
-        else:
-            dynamodb_table.delete_item(Key=dict(zip(('pk', 'sk'), TOPIC_LISTING_READY_KEY)))

@@ -2190,11 +2190,12 @@ def test_guest_article_controls_preserve_return_url_and_keep_support_public(gues
     article_item = get_dynamodb_article(article_id)
     owner_id = article_item["user_id"]
     owner = get_dynamodb_user(owner_id)
-    original = owner.get("bmc_username")
+    original = owner.get("support_links")
     dynamodb_table.update_item(
         Key={"pk": f"USER#{owner_id}", "sk": "META"},
-        UpdateExpression="SET bmc_username = :value",
-        ExpressionAttributeValues={":value": "controls-author"},
+        UpdateExpression="SET support_links = :value",
+        ExpressionAttributeValues={":value": [{"id": "buy-me-a-coffee", "name": "Buy Me a Coffee",
+                                               "url": "https://buymeacoffee.com/controls-author"}]},
     )
     try:
         response = get(guest_client, f"/articles/{article_id}?source=controls&ref=guest")
@@ -2239,7 +2240,7 @@ def test_guest_article_controls_preserve_return_url_and_keep_support_public(gues
     finally:
         dynamodb_table.update_item(
             Key={"pk": f"USER#{owner_id}", "sk": "META"},
-            UpdateExpression="SET bmc_username = :value",
+            UpdateExpression="SET support_links = :value",
             ExpressionAttributeValues={":value": original},
         )
 
@@ -3153,7 +3154,7 @@ def test_notification_center_autoloads_private_shared_rows_with_scoped_cursors(g
                                  'url': '/notifications', 'icon': 'bell', 'is_read': False,
                                  'delivery': 'web', 'created_at': timestamp + index,
                                  **({'title': 'New reaction to your article', 'message': 'Member disliked your article “Example”.',
-                                     'icon': 'hand-thumbs-up'} if index == 4 else {})})
+                                     'type': 'notify_article_impressions', 'action': 'dislike'} if index == 4 else {})})
             batch.put_item(Item={'pk': partition, 'sk': f'SITE_NOTIFICATION_ID#{identifier}',
                                  'notification_key': key})
     dynamodb_table.update_item(Key={'pk': partition, 'sk': 'META'},

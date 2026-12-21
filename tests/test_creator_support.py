@@ -56,7 +56,8 @@ def test_support_migration_preserves_saved_lists_and_rejects_concurrent_edits(sa
     assert not migrate_creator(table, {**original, 'support_links': []}, apply=True)
     assert migrate_creator(table, original, apply=True)
     saved = table.get_item(Key=key, ConsistentRead=True)['Item']
-    assert user_from_dynamodb(saved).support_links == user_from_dynamodb(original).support_links
+    assert not user_from_dynamodb(original).support_links
+    assert user_from_dynamodb(saved).support_links[0].url == 'https://buymeacoffee.com/creator'
     assert {k: v for k, v in saved.items() if k != 'support_links'} == original
     assert not migrate_creator(table, saved, apply=True)
     with pytest.raises(ClientError) as error:
@@ -227,6 +228,8 @@ def test_legacy_bmc_link_is_materialized_and_remains_editable(saved_support, mon
     key = {'pk': 'USER#' + user.id, 'sk': 'META'}
     table.update_item(Key=key, UpdateExpression='SET bmc_username = :name REMOVE support_links',
                       ExpressionAttributeValues={':name': 'legacy-author'})
+    from migrate_support_links import migrate_creator
+    assert migrate_creator(table, table.get_item(Key=key, ConsistentRead=True)['Item'], apply=True)
     legacy = user_from_dynamodb(table.get_item(Key=key, ConsistentRead=True)['Item'])
     assert len(legacy.support_links) == 1
     link = legacy.support_links[0]

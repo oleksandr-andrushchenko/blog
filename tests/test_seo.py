@@ -203,22 +203,34 @@ def test_oversized_sitemap_entry_is_not_uploaded(monkeypatch):
 @pytest.mark.parametrize("empty_final_page", [False, True])
 def test_category_topic_filter_fills_page_and_keeps_scanned_cursor(monkeypatch, type_, empty_final_page):
     query = ArticleQueryDTO(category="architecture", topics=["queues"], type=type_, limit=2)
+
+    def key(identifier, rank):
+        value = {"pk": "POST_TAG_COMBO#queues", "sk": f"POST#{rank}#{identifier}"}
+        if type_ == "popular":
+            value["tag_rating_sk"] = shared_utils.topic_rating_key(rank, identifier)
+        return value
+
+    keys = [key("first", 4), key("skip", 3), key("second", 2), key("next", 1)]
+    pages = iter([
+        {"Items": [{**keys[0], "post_id": "first"}], "LastEvaluatedKey": keys[0]},
+        {"Items": [], "LastEvaluatedKey": keys[1]},
+        {"Items": [] if empty_final_page else [{**keys[2], "post_id": "second"}, {**keys[3], "post_id": "next"}]},
+    ])
     calls = []
-    pages = {
-        None: [SimpleNamespace(id="skip", topics=["cache"], offset=None),
-               SimpleNamespace(id="first", topics=["queues"], offset="page-two")],
-        "page-two": [SimpleNamespace(id="skip-again", topics=[], offset="page-three")],
-        "page-three": [] if empty_final_page else [SimpleNamespace(id="second", topics=["queues"], offset="page-four")],
-    }
-    def fetch(page_query, user, *, cards_only=False):
-        calls.append((page_query.limit, page_query.offset))
-        return pages[page_query.offset]
-    monkeypatch.setattr(shared_utils, "get_latest_articles", fetch)
-    monkeypatch.setattr(shared_utils, "get_popular_articles", fetch)
+
+    def fetch(**params):
+        calls.append(params.get("ExclusiveStartKey"))
+        return next(pages)
+
+    def load(ids, *, cards_only):
+        return [SimpleNamespace(id=i, topics=["queues"], category="architecture", status="published") for i in ids]
+
+    monkeypatch.setattr(shared_utils, "get_dynamodb_table", lambda: SimpleNamespace(query=fetch))
+    monkeypatch.setattr(shared_utils, "get_articles_by_ids", load)
     articles = shared_utils.get_articles(query)
     assert [article.id for article in articles] == (["first"] if empty_final_page else ["first", "second"])
-    assert articles[-1].offset == (None if empty_final_page else "page-four")
-    assert calls == [(2, None), (1, "page-two"), (1, "page-three")]
+    assert shared_utils.decode_offset(articles[-1].offset) == (None if empty_final_page else keys[2])
+    assert calls == [None, keys[0], keys[1]]
     assert query.limit == 2 and query.offset is None
 
 

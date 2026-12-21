@@ -1,4 +1,4 @@
-from activity_counters import ACTIVITY_COUNTER_VERSION, ACTIVITY_TIMEZONE, activity_counts, activity_day
+from activity_counters import ACTIVITY_TIMEZONE, activity_counts
 from collections import Counter
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -88,56 +88,26 @@ def get_user_activities(user: User, year: int | None = None) -> dict[str, Any]:
             raise ValueError("invalid activity year")
         start, end, calendar_year = datetime(year, 1, 1, tzinfo=ACTIVITY_TIMEZONE), datetime(year + 1, 1, 1,
                                                                                         tzinfo=ACTIVITY_TIMEZONE), year
-    start_ms, end_ms = int(start.timestamp() * 1000), int(end.timestamp() * 1000)
     first_day = start.date()
     last_day = (end - timedelta(milliseconds=1)).date()
-    ready = getattr(user, 'activity_version', 0) == ACTIVITY_COUNTER_VERSION
+    counts = {}
+    cursor = None
+    while True:
+        page = query_dynamodb_table(
+            key_condition_expr=Key('pk').eq(f'USER_ACTIVITY#{user.id}') & Key('sk').between(
+                f'DAY#{first_day.isoformat()}', f'DAY#{last_day.isoformat()}'
+            ),
+            exclusive_start_key=cursor,
+            consistent_read=True,
+        )
+        for item in page.get('Items', []):
+            total = sum(activity_counts(item, include_legacy=True).values())
+            if total:
+                counts[item['sk'].removeprefix('DAY#')] = total
+        cursor = page.get('LastEvaluatedKey')
+        if not cursor:
+            break
 
-    def daily_counts(include_legacy):
-        counts = {}
-        cursor = None
-        while True:
-            page = query_dynamodb_table(
-                key_condition_expr=Key('pk').eq(f'USER_ACTIVITY#{user.id}') & Key('sk').between(
-                    f'DAY#{first_day.isoformat()}', f'DAY#{last_day.isoformat()}'
-                ),
-                exclusive_start_key=cursor,
-                consistent_read=True,
-            )
-            for item in page.get('Items', []):
-                total = sum(activity_counts(item, include_legacy=include_legacy).values())
-                if total:
-                    counts[item['sk'].removeprefix('DAY#')] = total
-            cursor = page.get('LastEvaluatedKey')
-            if not cursor:
-                return counts
-
-    counts = daily_counts(ready)
-    if not ready:
-        # Until migration activates counters, legacy rows remain intact. Historical
-        # counter fields are ignored here so migrated events cannot count twice.
-        cursor = None
-        while True:
-            page = query_dynamodb_table(
-                key_condition_expr=Key('pk').eq(f'USER_ACTIVITY#{user.id}') & Key('sk').between(
-                    f'ACTIVITY#{start_ms}', f'ACTIVITY#{end_ms - 1}#~'
-                ),
-                projection_expr='event_type, created_at, profile_visible',
-                consistent_read=True,
-                exclusive_start_key=cursor,
-            )
-            for item in page.get('Items', []):
-                if item.get('profile_visible'):
-                    day = activity_day(item['created_at'])
-                    counts[day] = counts.get(day, 0) + 1
-            cursor = page.get('LastEvaluatedKey')
-            if not cursor:
-                break
-        # Activation may have happened while this request was reading raw rows.
-        # Re-read counters after activation, before trusting a partially pruned history.
-        current = get_dynamodb_item(f'USER#{user.id}', 'META', consistent_read=True)
-        if current and current.get('activity_v') == ACTIVITY_COUNTER_VERSION:
-            counts = daily_counts(True)
     calendar_days = []
     cursor = first_day
     while cursor <= last_day:
@@ -227,7 +197,7 @@ def get_related_categories(articles):
 
 
 def get_latest_article_comments(limit: int = 3) -> list[ArticleComment]:
-    """The sparse public feed is maintained by the API. Skip legacy rows during rollout."""
+    """Read the sparse public discussion feed maintained by the API."""
     if limit <= 0:
         return []
     fields = (

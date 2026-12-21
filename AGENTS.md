@@ -100,10 +100,10 @@
   fragments returned by API endpoints consistent.
 - Related-article discovery is shared by the initial web page and the API's paginated fragment. Keep source/topic-scoped
   cursors and public-access filtering consistent; never advance past unprocessed batch-read keys.
-- Published topic listings use the ordered `TAG_COMBOS_BY_RATING` index only after guarded backfill activation.
+- Published popular-topic listings use `TAG_COMBOS_BY_RATING` directly. Backfill and verify restored tables before serving traffic.
   Normal popular-topic pages read a page plus lookahead; category intersections use bounded relation batches.
   Maintain relation ordering transactionally on votes, publication, topic/category edits, and erasure cleanup.
-  Preserve legacy cursors, deterministic rating/ID ordering, and complete batch reads. Unactivated and OR queries
+  Preserve legacy cursors, deterministic rating/ID ordering, and complete batch reads. OR queries
   retain their existing paths. See `docs/topic-listing-performance.md` for rollout.
 - The web Lambda owns page rendering; resource mutations, uploads, and resource API responses belong to the API Lambda.
   Browser scripts should call the configured API URL directly rather than adding web routes that proxy API requests.
@@ -402,9 +402,9 @@
   and connected providers use dark share buttons. Preserve semantic publishing outcome colors.
   Keep connection, prior-share, processing, and uncertain states; uncertain writes must never auto-retry.
 
-- Legacy `bmc_username` records without a saved `support_links` list are read as a standard Buy Me a Coffee
-  support link. The first tracked click or profile link save persists the list; an explicit list (including `[]`)
-  takes precedence so removing a legacy link does not restore it.
+- Only saved `support_links` are rendered. Use `scripts/migrate_support_links.py` to convert
+  historical `bmc_username` records before serving a restored table. An explicit list, including
+  an empty one, always takes precedence.
 
 ## Connected login identities
 
@@ -589,8 +589,8 @@
   before execution and clear `PRODUCTION_LOCK_HELD`. Deployments retain their full-operation lock. An omitted
   `SES_FROM_EMAIL` defaults to `no-reply@DOMAIN_NAME`; explicit script configuration is preserved.
 - Activity calendars use UTC daily/type counters. New writes are API-owned in `activity_service.py` and
-  share their caller's guarded transaction. Legacy accounts retain complete raw-history fallback until
-  `scripts/migrate_activity_counters.py` is explicitly applied after compatible writers have drained.
+  share their caller's guarded transaction. Calendar reads include verified historical day counters.
+  On restored tables, migrate raw history with `scripts/migrate_activity_counters.py` before serving traffic.
   Migration is dry-run by default; activation verifies staged totals, and detail pruning is separately opt-in.
 - Article bookmarks are private account records with public aggregate totals. Web detail/private lists render
   state on the server; public lists never fetch membership. Mutations, revisions, pointers, and totals commit

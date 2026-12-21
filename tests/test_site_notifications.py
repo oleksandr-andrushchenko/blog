@@ -93,7 +93,7 @@ def test_disabled_preferences_suppress_both_delivery_channels(monkeypatch, prefe
     ("notify_article_status", "rejected", "journal-x"),
     ("notify_article_status", "unpublished", "journal"),
 ])
-def test_notification_icons_follow_event_actions_and_repair_legacy_events(preference, action, icon, monkeypatch):
+def test_notification_icons_follow_event_actions(preference, action, icon, monkeypatch):
     item = {"id": "user", "name": "User", "created_at": 1, "status": "active"}
     user = user_from_dynamodb(item)
     monkeypatch.setattr(service, "get_dynamodb_item", lambda pk, sk, **kwargs: item if sk == "META" else None)
@@ -102,9 +102,4 @@ def test_notification_icons_follow_event_actions_and_repair_legacy_events(prefer
     service.create_site_notification(user, preference, "Update", "Event", "/notifications", action=action)
     row = write.call_args.args[0][0]["Put"]["Item"]
     assert row["icon"] == icon and row["type"] == preference and row["action"] == action
-    if preference == "notify_article_status":
-        title, message = "Your article status changed", f"Your article “Example” changed from draft to {action}."
-    else:
-        title = "New reaction to your article"
-        message = f"Member {'liked' if action == 'like' else 'disliked'} your article “Example”."
-    assert notification_icon(title=title, message=message, fallback=NOTIFICATION_ICONS[preference]) == icon
+    assert notification_icon(preference, action) == icon

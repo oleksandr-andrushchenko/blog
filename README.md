@@ -593,9 +593,9 @@ account erasure run in the API-owned background worker. See
 [background work and account deletion](docs/background-work.md) for behavior,
 provider callback configuration, and deployment requirements.
 
-Published popular-topic pages have an ordered DynamoDB index with a guarded
-backfill and activation gate. Follow the [index rollout guide](docs/topic-listing-performance.md);
-committing or deploying code alone does not activate indexed reads.
+Published popular-topic pages read the ordered DynamoDB index directly.
+For an existing or restored table, complete the [guarded backfill and verification](docs/topic-listing-performance.md)
+before serving traffic.
 
 ### Independent development worktrees
 

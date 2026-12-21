@@ -22,17 +22,8 @@ NOTIFICATION_ACTION_ICONS = {
 }
 
 
-def notification_icon(preference=None, action=None, *, title="", message="", fallback="bell"):
-    if action is not None:
-        return NOTIFICATION_ACTION_ICONS.get(preference, {}).get(action, NOTIFICATION_ICONS.get(preference, fallback))
-    # Older records stored only a preference-level icon. Correct recognizable legacy events on reads.
-    if title == "New reaction to your article" and " disliked your article “" in message:
-        return "hand-thumbs-down"
-    if title == "Your article status changed":
-        for status, icon in NOTIFICATION_ACTION_ICONS["notify_article_status"].items():
-            if message.endswith(f" to {status}."):
-                return icon
-    return NOTIFICATION_ICONS.get(preference, fallback)
+def notification_icon(preference=None, action=None, *, fallback="bell"):
+    return NOTIFICATION_ACTION_ICONS.get(preference, {}).get(action, NOTIFICATION_ICONS.get(preference, fallback))
 
 
 def is_online(user, now=None):
@@ -75,7 +66,7 @@ def get_site_notifications(user, *, limit=20, offset=None):
     for row in response.get("Items", []):
         notification = {name: int(row[name]) if name == "created_at" else row[name] for name in names}
         notification["icon"] = notification_icon(
-            row.get("type"), row.get("action"), title=row["title"], message=row["message"],
+            row.get("type"), row.get("action"),
             fallback=row.get("icon", "bell"),
         )
         notifications.append(notification)

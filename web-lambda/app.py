@@ -49,7 +49,7 @@ from shared_deps import (
     CategoryQueryDep,
 )
 from shared_utils import (
-    get_html_content, inject_template_global_vars, get_catalog_article_page, topic_listing_index_ready,
+    get_html_content, inject_template_global_vars, get_catalog_article_page,
     find_user, get_other_author_articles, find_category, find_topic,
     get_article_comments, get_latest_articles, get_popular_articles,
     find_article, find_article_by_slug_follow_redirects, find_user_by_username_follow_redirects,
@@ -545,14 +545,9 @@ async def topic(slug: str, request: Request, cur_user: OptCurUserDep) -> str | R
         return redirect_with_query(url, request.url.query)
 
     scope = {"topics": [topic_item.slug]}
-
-    async def load_articles():
-        ranked = await to_thread(topic_listing_index_ready)
-        query = ArticleQueryDTO(limit=8, type="popular" if ranked else "latest", **scope)
-        return query, await to_thread(get_catalog_article_page, query)
-
-    (catalog_query, popular), subscription = await asyncio.gather(
-        load_articles(),
+    catalog_query = ArticleQueryDTO(limit=8, type="popular", **scope)
+    popular, subscription = await asyncio.gather(
+        to_thread(get_catalog_article_page, catalog_query),
         to_thread(get_user_topic_subscription_for_topics, cur_user, [topic_item.slug])
         if cur_user and cur_user.status == UserStatus.ACTIVE else asyncio.sleep(0, result=None),
     )

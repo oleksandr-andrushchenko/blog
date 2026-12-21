@@ -7,13 +7,14 @@ from rebuild_bookmark_counts import bootstrap, scan
 
 
 def migrate_creator(table, item, *, apply=False):
-    from shared_utils import user_from_dynamodb
+    from creator_link_models import SupportLink
     from support_links import validate_support_links
 
     if item.get('support_links') is not None or not item.get('bmc_username') or 'deletion_id' in item:
         return False
-    links = user_from_dynamodb(item).support_links
-    if len(links) != 1 or validate_support_links(links) != links:
+    links = [SupportLink(id='buy-me-a-coffee', name='Buy Me a Coffee', text='Buy me a coffee',
+                         url='https://buymeacoffee.com/' + item['bmc_username'])]
+    if validate_support_links(links) != links:
         raise ValueError('Legacy link cannot be preserved exactly')
     if apply:
         table.update_item(

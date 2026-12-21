@@ -16,7 +16,6 @@ from dataclasses import dataclass, asdict, field
 from datetime import datetime, timezone
 from decimal import Decimal
 from enum import StrEnum
-from heapq import nlargest
 from html import unescape
 from threading import local
 from typing import Callable, TypeVar, Any
@@ -47,7 +46,7 @@ from article_dtos import ArticleImpressionAction
 from basic_dtos import UserTokenDTO
 from catalog_content import CatalogGuide, guide_from_item
 from notifications import ContextFormatter, configure_telegram_logging
-from article_listing_index import TOPIC_LISTING_READY_KEY, TOPIC_RATING_INDEX, topic_listing_fields, topic_rating_key
+from article_listing_index import TOPIC_RATING_INDEX, topic_listing_fields, topic_rating_key
 from query_dtos import (BaseQueryDTO, ArticleCommentQueryDTO, ArticleQueryDTO, ArticleQueryType, ArticleStatus,
                         CategoryQueryDTO, CategorySortType,
                         TopicQueryDTO, TopicQueryType, UserQueryDTO, UserQueryType, UserStatus)
@@ -126,7 +125,6 @@ class User:
     notify_article_comments: bool = True
     notify_article_shares: bool = True
     notify_article_bookmarks: bool = True
-    activity_version: int = 0
     welcome_state: str | None = None
     welcome_seen_at: int | None = None
     blockers_count: int = 0
@@ -1381,7 +1379,7 @@ def article_comment_from_dynamodb(d_item: dict[str, Any]) -> ArticleComment:
         article_title=d_item["post_title"],
         article_owner_id=d_item.get("post_user_id"),
         article_owner_slug=d_item.get("post_user_slug"),
-        article_slug=d_item.get("comment_post_slug") or d_item["post_slug"],
+        article_slug=d_item["comment_post_slug"],
         text=d_item["text"],
         replies_count=d_item.get("replies_count", 0),
         created_at=d_item["created_at"],
@@ -1619,12 +1617,6 @@ def get_article_comment(article_id: str, article_comment_id: str) -> ArticleComm
 
 def user_from_dynamodb(d_item: dict[str, Any]) -> User:
     owner_id = d_item["id"]
-    support_links = d_item.get("support_links")
-    # Explicit saved lists, including [], supersede the legacy donation field.
-    if support_links is None and d_item.get("bmc_username"):
-        support_links = [{"id": "buy-me-a-coffee", "name": "Buy Me a Coffee",
-                          "url": "https://buymeacoffee.com/" + d_item["bmc_username"],
-                          "text": "Buy me a coffee"}]
     return User(
         id=owner_id,
         owner_id=owner_id,
@@ -1665,7 +1657,7 @@ def user_from_dynamodb(d_item: dict[str, Any]) -> User:
         has_pinterest_integration=d_item.get("has_pinterest_integration", False),
         has_threads_integration=d_item.get("has_threads_integration", False),
         has_linkedin_integration=d_item.get("has_linkedin_integration", False),
-        support_links=[SupportLink(**link) for link in support_links or []],
+        support_links=[SupportLink(**link) for link in d_item.get("support_links") or []],
         last_seen_at=d_item.get("last_seen_at"),
         unread_notifications_count=d_item.get("unread_notifications_count", 0),
         notifications_revision=d_item.get("notifications_revision", 0),
@@ -1678,7 +1670,6 @@ def user_from_dynamodb(d_item: dict[str, Any]) -> User:
         notify_article_comments=d_item.get("notify_article_comments", True),
         notify_article_shares=d_item.get("notify_article_shares", True),
         notify_article_bookmarks=d_item.get("notify_article_bookmarks", True),
-        activity_version=int(d_item.get("activity_v", 0)),
         welcome_state=d_item.get("welcome_state"),
         welcome_seen_at=d_item.get("welcome_seen_at"),
         blockers_count=d_item.get("blockers_count", 0),
@@ -2009,7 +2000,7 @@ def decode_offset(token: str) -> dict | None:
 def get_articles(query_dto: ArticleQueryDTO = None, cur_user: User = None, *, cards_only=False) -> list[Article]:
     if query_dto is None:
         query_dto = ArticleQueryDTO()
-    if query_dto.topics and query_dto.status == ArticleStatus.PUBLISHED and topic_listing_index_ready():
+    if query_dto.topics and query_dto.status == ArticleStatus.PUBLISHED:
         return get_indexed_topic_articles(query_dto, cards_only=cards_only)
     if query_dto.category and query_dto.topics:
         fetch_page = get_popular_articles if query_dto.type == ArticleQueryType.POPULAR else get_latest_articles
@@ -2073,9 +2064,6 @@ def get_catalog_article_page(query: ArticleQueryDTO) -> list[Article]:
             break
         page_query.offset = offset
 
-    # Before index activation, rank recent topic pages without changing their read cursors.
-    if query.topics and query.type == ArticleQueryType.LATEST:
-        results.sort(key=lambda item: (item.rating, item.id), reverse=True)
     if results:
         results[-1].offset = offset
     return results
@@ -2292,30 +2280,9 @@ def get_popular_articles_by_topics(
         return get_popular_articles(query_dto, cur_user)
 
     if (query_dto.status == ArticleStatus.PUBLISHED and not or_mode and not query_dto.category):
-        if topic_listing_index_ready():
-            indexed_query = copy.copy(query_dto)
-            indexed_query.type = ArticleQueryType.POPULAR
-            return get_indexed_topic_articles(indexed_query)
-        after = None
-        if query_dto.offset:
-            cursor = decode_offset(query_dto.offset)
-            if 'tag_rating_sk' in cursor:
-                rating, article_id = cursor['tag_rating_sk'].split('#', 1)
-                after = (int(rating) - 10 ** 38, article_id)
-            else:
-                after = (cursor["rating_sk"], cursor["pk"].removeprefix("POST#"))
-        ranked = nlargest(query_dto.limit + 1, _popular_topic_candidates(query_dto.topics, after),
-                          key=lambda article: (article.rating, article.id))
-        results = ranked[:query_dto.limit]
-        for article in results:
-            article.offset = None
-        if results and len(ranked) > len(results):
-            last = results[-1]
-            last.offset = encode_offset({
-                "pk": f"POST#{last.id}", "sk": "META",
-                "post_status_pk": f"POST#{ArticleStatus.PUBLISHED}", "rating_sk": last.rating,
-            })
-        return results
+        indexed_query = copy.copy(query_dto)
+        indexed_query.type = ArticleQueryType.POPULAR
+        return get_indexed_topic_articles(indexed_query)
 
     # Popular articles are ordered by a global index, so topic filtering has to
     # happen after each query. Keep following DynamoDB's continuation cursor:
@@ -2405,12 +2372,6 @@ def get_public_article_cards(article_ids):
     return [article for article in published if article.user_id in live]
 
 
-def topic_listing_index_ready():
-    """The migration enables reads only after existing relations are indexed."""
-    state = get_dynamodb_item(*TOPIC_LISTING_READY_KEY)
-    return bool(state and state.get('version') == 1)
-
-
 def get_indexed_topic_articles(query_dto, *, cards_only=False):
     """Read only ordered matching relations and one page of article metadata."""
     from boto3.dynamodb.conditions import Attr
@@ -2475,43 +2436,6 @@ def get_indexed_topic_articles(query_dto, *, cards_only=False):
     if len(matches) > query_dto.limit:
         results[-1].offset = encode_offset(matches[query_dto.limit - 1][1])
     return results
-
-
-def _popular_topic_candidates(topics, after):
-    """Rank only topic members, loading bounded batches and retaining no full catalog."""
-    table = get_dynamodb_table()
-    params = {
-        "KeyConditionExpression": Key("pk").eq("POST_TAG_COMBO#" + "#".join(sorted(topics))),
-        "ProjectionExpression": "post_id",
-        "Limit": 100,
-    }
-    wanted_topics = set(topics)
-    seen = set()
-    while True:
-        page = table.query(**params)
-        ids = list(dict.fromkeys(item["post_id"] for item in page.get("Items", [])
-                                if item["post_id"] not in seen))
-        seen.update(ids)
-        keys = [{"pk": f"POST#{article_id}", "sk": "META"} for article_id in ids]
-        for start in range(0, len(keys), 100):
-            pending = keys[start:start + 100]
-            for attempt in range(3):
-                response = table.meta.client.batch_get_item(RequestItems={table.name: {"Keys": pending}})
-                for item in response.get("Responses", {}).get(table.name, []):
-                    article = article_from_dynamodb(item)
-                    if (article.status == ArticleStatus.PUBLISHED and wanted_topics.issubset(article.topics)
-                            and (after is None or (article.rating, article.id) < after)):
-                        yield article
-                pending = response.get("UnprocessedKeys", {}).get(table.name, {}).get("Keys", [])
-                if not pending:
-                    break
-                if attempt < 2:
-                    time.sleep(0.05 * 2 ** attempt)
-            if pending:
-                raise RuntimeError("Unable to load all popular article candidates; retry this page")
-        if not page.get("LastEvaluatedKey"):
-            break
-        params["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
 
 def topic_from_dynamodb(d_item: dict[str, Any]) -> Topic:

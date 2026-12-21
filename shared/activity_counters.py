@@ -1,7 +1,6 @@
 """Compact, UTC-day activity buckets shared by writers and calendar reads."""
 from datetime import datetime, timezone
 
-ACTIVITY_COUNTER_VERSION = 1
 ACTIVITY_TIMEZONE = timezone.utc
 ACTIVITY_TYPES = ('article.created', 'comment.created')
 # Older profile calendars also counted these events. Keep new writers limited to ACTIVITY_TYPES.

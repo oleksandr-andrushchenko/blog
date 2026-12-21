@@ -69,7 +69,7 @@ def test_catalog_preview_excludes_private_stale_and_duplicate_articles(monkeypat
     assert [entry.id for entry in preview] == ["public"]
 
 
-def test_catalog_recent_topic_page_preserves_read_cursor_after_ranking(monkeypatch):
+def test_catalog_recent_topic_page_preserves_order_and_read_cursor(monkeypatch):
     def article(identifier, rating, offset=None, status="published"):
         return SimpleNamespace(id=identifier, rating=rating, topics=["sample"], status=status, offset=offset)
 
@@ -86,7 +86,7 @@ def test_catalog_recent_topic_page_preserves_read_cursor_after_ranking(monkeypat
     query = ArticleQueryDTO(topics=["sample"], limit=2)
     page = shared_utils.get_catalog_article_page(query)
     assert calls == [(2, None), (1, "refill")]
-    assert [(item.id, item.offset) for item in page] == [("popular", None), ("recent", "next")]
+    assert [(item.id, item.offset) for item in page] == [("recent", None), ("popular", "next")]
     assert query.offset is None
 
 
@@ -417,28 +417,31 @@ def test_popular_topic_partition_ranking_paginates_ties_and_skips_stale_members(
     matches["hidden"].status = "unpublished"
     calls = []
     batches = []
-    pages = {
-        None: {"Items": [], "LastEvaluatedKey": {"pk": "combo", "sk": "empty"}},
-        "empty": {"Items": [{"post_id": value} for value in ["a", "hidden", "missing", "wrong-topic"]],
-                  "LastEvaluatedKey": {"pk": "combo", "sk": "next"}},
-        "next": {"Items": [{"post_id": value} for value in ["b", "c", "a", "d"]]},
-    }
+    order = ["wrong-topic", "hidden", "missing", "c", "b", "a", "d"]
+    rows = [{"pk": "POST_TAG_COMBO#aws#python", "sk": f"POST#123#{key}", "post_id": key,
+             "tag_rating_sk": shared_utils.topic_rating_key(matches[key].rating if key in matches else 99, key)}
+            for key in order]
 
     def query(**params):
         calls.append(params)
-        return pages[params.get("ExclusiveStartKey", {}).get("sk")]
+        cursor = params.get("ExclusiveStartKey")
+        start = order.index(cursor["sk"].split("#")[-1]) + 1 if cursor else 0
+        end = start + params["Limit"]
+        page = {"Items": rows[start:end]}
+        if end < len(rows):
+            page["LastEvaluatedKey"] = {k: rows[end - 1][k] for k in ("pk", "sk", "tag_rating_sk")}
+        return page
 
     def batch(**params):
         keys = params["RequestItems"]["catalog"]["Keys"]
         batches.append(keys)
-        return {"Responses": {"catalog": [matches[key["pk"][5:]] for key in reversed(keys)
+        return {"Responses": {"catalog": [vars(matches[key["pk"][5:]]) for key in reversed(keys)
                                           if key["pk"][5:] in matches]}}
 
     table = SimpleNamespace(name="catalog", query=query,
                             meta=SimpleNamespace(client=SimpleNamespace(batch_get_item=batch)))
-    monkeypatch.setattr(shared_utils, "topic_listing_index_ready", lambda: False)
     monkeypatch.setattr(shared_utils, "get_dynamodb_table", lambda: table)
-    monkeypatch.setattr(shared_utils, "article_from_dynamodb", lambda item: item)
+    monkeypatch.setattr(shared_utils, "article_from_dynamodb", lambda item: SimpleNamespace(**item))
     monkeypatch.setattr(shared_utils, "get_popular_articles", lambda *args: pytest.fail("Read the global popularity index"))
     first = shared_utils.get_popular_articles_by_topics(ArticleListingQueryDTO(type="popular", topics=["python", "aws"], limit=2))
     assert [item.id for item in first] == ["c", "b"]
@@ -448,14 +451,14 @@ def test_popular_topic_partition_ranking_paginates_ties_and_skips_stale_members(
     ))
     assert [item.id for item in second] == ["a", "d"]
     assert all(item.offset is None for item in second)
-    assert len(calls) == 6
+    assert len(calls) == 3
     assert all(len(keys) <= 100 for keys in batches)
     assert all(sum(key["pk"] == "POST#a" for key in keys) <= 1 for keys in batches)
     for params in calls:
         expression = ConditionExpressionBuilder().build_expression(params["KeyConditionExpression"])
         assert set(expression.attribute_value_placeholders.values()) == {"POST_TAG_COMBO#aws#python"}
-        assert params["Limit"] == 100
-        assert "IndexName" not in params
+        assert params["Limit"] == 3
+        assert params["IndexName"] == "TAG_COMBOS_BY_RATING"
 
 
 @pytest.mark.parametrize("recover", [True, False])
@@ -467,22 +470,23 @@ def test_popular_topic_partition_retries_unprocessed_keys_without_partial_result
     def batch(**params):
         calls.append(params)
         if recover and len(calls) == 2:
-            return {"Responses": {"catalog": [candidate]}}
+            return {"Responses": {"catalog": [vars(candidate)]}}
         return {"Responses": {"catalog": []}, "UnprocessedKeys": {"catalog": {"Keys": keys}}}
 
     table = SimpleNamespace(
-        name="catalog", query=lambda **params: {"Items": [{"post_id": "matched"}]},
+        name="catalog", query=lambda **params: {"Items": [
+            {"post_id": "matched", "pk": "POST_TAG_COMBO#aws", "sk": "POST#123#matched",
+             "tag_rating_sk": shared_utils.topic_rating_key(10, "matched")}]},
         meta=SimpleNamespace(client=SimpleNamespace(batch_get_item=batch)),
     )
-    monkeypatch.setattr(shared_utils, "topic_listing_index_ready", lambda: False)
     monkeypatch.setattr(shared_utils, "get_dynamodb_table", lambda: table)
-    monkeypatch.setattr(shared_utils, "article_from_dynamodb", lambda item: item)
+    monkeypatch.setattr(shared_utils, "article_from_dynamodb", lambda item: SimpleNamespace(**item))
     if recover:
         results = shared_utils.get_popular_articles_by_topics(ArticleListingQueryDTO(type="popular", topics=["aws"]))
         assert [item.id for item in results] == ["matched"]
         assert len(calls) == 2
     else:
-        with pytest.raises(RuntimeError, match="Unable to load all popular article candidates"):
+        with pytest.raises(RuntimeError, match="Unable to read all requested records"):
             shared_utils.get_popular_articles_by_topics(ArticleListingQueryDTO(type="popular", topics=["aws"]))
         assert len(calls) == 3
     assert all(call["RequestItems"]["catalog"]["Keys"] == keys for call in calls)
@@ -505,20 +509,21 @@ def test_sparse_popular_topic_query_loads_matching_metadata_only(monkeypatch):
     def batch(**kwargs):
         keys = kwargs["RequestItems"]["catalog"]["Keys"]
         loaded["topic"] += len(keys)
-        return {"Responses": {"catalog": [members[key["pk"].removeprefix("POST#")] for key in keys]}}
+        return {"Responses": {"catalog": [vars(members[key["pk"].removeprefix("POST#")]) for key in keys]}}
 
     table = SimpleNamespace(name="catalog", query=lambda **kwargs: {
-        "Items": [{"post_id": key} for key in members],
+        "Items": [{"post_id": key, "pk": "POST_TAG_COMBO#rare", "sk": "POST#123#" + key,
+                   "tag_rating_sk": shared_utils.topic_rating_key(members[key].rating, key)}
+                  for key in list(members)[:kwargs["Limit"]]],
     }, meta=SimpleNamespace(client=SimpleNamespace(batch_get_item=batch)))
     monkeypatch.setattr(shared_utils, "get_popular_articles", global_page)
-    monkeypatch.setattr(shared_utils, "topic_listing_index_ready", lambda: False)
     monkeypatch.setattr(shared_utils, "get_dynamodb_table", lambda: table)
-    monkeypatch.setattr(shared_utils, "article_from_dynamodb", lambda value: value)
+    monkeypatch.setattr(shared_utils, "article_from_dynamodb", lambda item: SimpleNamespace(**item))
     query = ArticleQueryDTO(type="popular", topics=["rare"], limit=40)
     previous = shared_utils.get_popular_articles_by_topics(query, or_mode=True)
     current = shared_utils.get_popular_articles_by_topics(query)
     assert [value.id for value in current] == [value.id for value in previous]
-    assert loaded == {"global": 4000, "topic": 100}
+    assert loaded == {"global": 4000, "topic": 41}
     print(f"Sparse topic benchmark: {loaded['global']} global metadata records vs {loaded['topic']} matching records")
 
 
