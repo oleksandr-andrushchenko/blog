@@ -16,10 +16,39 @@ project_root = Path(os.getenv("PROJECT_ROOT", Path(__file__).parents[1]))
 for directory in ("shared", "api-lambda", "web-lambda"):
     sys.path.insert(0, str(project_root / directory))
 
-import api_utils
+import sitemap_generation
 import shared_utils
 import web_utils
 from query_dtos import ArticleQueryDTO
+
+
+def test_site_total_only_prefixes_home_and_unfiltered_public_article_titles():
+    from article_metadata import get_articles_page_metadata
+    from page_metadata import get_index_page_metadata
+
+    assert get_index_page_metadata(96)["title"].startswith("96+ System Design Articles")
+    assert get_articles_page_metadata(ArticleQueryDTO(limit=1), [], total_count=96)["title"].startswith("96+ Articles")
+    for query in (ArticleQueryDTO(category="data"), ArticleQueryDTO(topics=["db"]),
+                  ArticleQueryDTO(status="unpublished")):
+        assert not get_articles_page_metadata(query, [], total_count=96)["title"].startswith("96+")
+
+
+@pytest.mark.parametrize("limit,count,sample,expected", [
+    (40, 0, None, "noindex, follow"),
+    (40, 2, None, "noindex, follow"),
+    (40, 3, None, "index, follow"),
+    (1, 1, 3, "index, follow"),
+    (2, 2, 2, "noindex, follow"),
+    (1, 1, None, "noindex, follow"),
+])
+def test_archive_robots_match_sitemap_inventory(monkeypatch, limit, count, sample, expected):
+    from article_metadata import get_articles_page_metadata
+
+    metadata = get_articles_page_metadata(ArticleQueryDTO(limit=limit), [object()] * count, sample_count=sample)
+    assert metadata["robots"] == expected
+    monkeypatch.setattr(sitemap_generation, "get_articles_url", lambda req, query, **kw: query.type)
+    entries = list(sitemap_generation._archives(None, sample if limit < 3 else count))
+    assert len(entries) == (2 if expected == "index, follow" else 0)
 
 
 def test_sitemap_escapes_urls_paginates_topics_and_uses_real_dates(monkeypatch):
@@ -34,27 +63,29 @@ def test_sitemap_escapes_urls_paginates_topics_and_uses_real_dates(monkeypatch):
         queries.append(query.offset)
         return [topic] if query.offset is None else [last_topic]
 
-    monkeypatch.setattr(api_utils, "verify_authorization", lambda *a: None)
-    monkeypatch.setattr(api_utils, "get_url", lambda req, name, absolute, slug=None, **kw:
+    monkeypatch.setattr(sitemap_generation, "verify_authorization", lambda *a: None)
+    monkeypatch.setattr(sitemap_generation, "get_url", lambda req, name, absolute, slug=None, **kw:
                         f"https://example.com/{name}?type={kw['type']}" if "type" in kw else
                         f"https://example.com/{name}/{slug}" if slug else f"https://example.com/{name}?a=1&b=2")
-    monkeypatch.setattr(api_utils, "get_articles_url", lambda req, **kw:
-                        f"https://example.com/{kw['type']}/{kw.get('category') or '/'.join(kw['topics'])}/articles")
-    monkeypatch.setattr(api_utils, "get_users_url", lambda req, **kw: "https://example.com/users")
-    monkeypatch.setattr(api_utils, "get_topics", topics)
-    monkeypatch.setattr(api_utils, "get_categories", lambda: [
+    monkeypatch.setattr(sitemap_generation, "get_articles_url", lambda req, query, **kw:
+                        f"https://example.com/{query.type}/{query.category or '/'.join(query.topics)}/articles")
+    monkeypatch.setattr(sitemap_generation, "get_users_url", lambda req, **kw: "https://example.com/users")
+    monkeypatch.setattr(sitemap_generation, "get_topics", topics)
+    monkeypatch.setattr(sitemap_generation, "get_categories", lambda: [
         SimpleNamespace(slug="architecture", published_articles_count=3),
         SimpleNamespace(slug="empty", published_articles_count=0)])
-    monkeypatch.setattr(api_utils, "get_latest_articles", lambda query, *, cards_only: [
-        SimpleNamespace(updated_at=1_700_000_000_000, published_at=1_650_000_000_000, created_at=1_600_000_000_000, offset=None)])
-    monkeypatch.setattr(api_utils, "get_article_url", lambda *a, **kw: "https://example.com/@author/article")
-    monkeypatch.setattr(api_utils, "get_latest_users", lambda query: [])
-    monkeypatch.setattr(api_utils, "save_public_file", lambda dto, **kw: saved.append(dto.content) or "sitemap.xml")
-    monkeypatch.setattr(api_utils, "get_static_url", lambda *a, **kw: "https://static.example.com/sitemap.xml")
-    monkeypatch.setattr(api_utils, "is_prod", lambda: True)
-    monkeypatch.setattr(api_utils, "safe_execute", lambda *a: submissions.append(a))
+    monkeypatch.setattr(sitemap_generation, "get_latest_articles", lambda query, *, cards_only: [
+        SimpleNamespace(id=i, status="published", category="architecture", topics=["queues", "cache"] if i == 0 else ["queues"],
+                        updated_at=1_700_000_000_000, published_at=1_650_000_000_000, created_at=1_600_000_000_000,
+                        offset=None) for i in range(3)])
+    monkeypatch.setattr(sitemap_generation, "get_article_url", lambda req, article, **kw: f"https://example.com/@author/article{article.id}")
+    monkeypatch.setattr(sitemap_generation, "get_latest_users", lambda query: [])
+    monkeypatch.setattr(sitemap_generation, "save_public_file", lambda dto, **kw: saved.append(dto.content) or "sitemap.xml")
+    monkeypatch.setattr(sitemap_generation, "get_static_url", lambda *a, **kw: "https://static.example.com/sitemap.xml")
+    monkeypatch.setattr(sitemap_generation, "is_prod", lambda: True)
+    monkeypatch.setattr(sitemap_generation, "safe_execute", lambda *a: submissions.append(a))
 
-    count, _ = api_utils.generate_sitemap(None, None)
+    count, _ = sitemap_generation.generate_sitemap(None, None)
 
     ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9"}
     entries = fromstring(saved[0]).findall("s:url", ns)
@@ -63,17 +94,20 @@ def test_sitemap_escapes_urls_paginates_topics_and_uses_real_dates(monkeypatch):
     assert queries == [None, topic_cursor]
     assert "https://example.com/policy?a=1&b=2" in urls
     for directory in ("topics", "categories"):
-        assert f"https://example.com/{directory}?type=popular" in urls
+        assert f"https://example.com/{directory}?type=popular" not in urls
+        assert f"https://example.com/{directory}?a=1&b=2" in urls
     assert "https://example.com/latest/queues/articles" in urls
     assert "https://example.com/topic/queues" in urls
     assert "https://example.com/topic/cache" not in urls
-    article = entries[urls.index("https://example.com/@author/article")]
+    assert "https://example.com/latest/cache/articles" not in urls
+    assert "https://example.com/users" not in urls
+    article = entries[urls.index("https://example.com/@author/article0")]
     assert article.findtext("s:lastmod", namespaces=ns) == "2023-11-14"
     assert entries[0].find("s:lastmod", ns) is None
     assert "https://example.com/latest/architecture/articles" in urls
     assert "https://example.com/category/architecture" in urls
     assert not any("/empty/" in url for url in urls)
-    assert submissions[0][2] == ["/sitemap*"]
+    assert submissions[0][2] == ["/sitemap.xml"]
     assert submissions[1][2] == "https://static.example.com/sitemap.xml"
 
 
@@ -132,13 +166,13 @@ def test_static_build_excludes_locally_generated_sitemap(tmp_path):
 @pytest.mark.parametrize("by_bytes", [False, True])
 def test_sitemap_splits_at_url_and_byte_limits(monkeypatch, by_bytes):
     files = {}
-    monkeypatch.setattr(api_utils, "SITEMAP_MAX_URLS", 50_000 if by_bytes else 2)
-    monkeypatch.setattr(api_utils, "SITEMAP_MAX_BYTES", 900 if by_bytes else 50 * 1024 * 1024)
-    monkeypatch.setattr(api_utils, "save_public_file", lambda dto, **kw: files.setdefault(kw["filename"], dto.content) and kw["filename"])
-    monkeypatch.setattr(api_utils, "get_static_url", lambda req, filename, **kw: "https://static.example.com/" + filename)
+    monkeypatch.setattr(sitemap_generation, "SITEMAP_MAX_URLS", 50_000 if by_bytes else 2)
+    monkeypatch.setattr(sitemap_generation, "SITEMAP_MAX_BYTES", 900 if by_bytes else 50 * 1024 * 1024)
+    monkeypatch.setattr(sitemap_generation, "save_public_file", lambda dto, **kw: files.setdefault(kw["filename"], dto.content) and kw["filename"])
+    monkeypatch.setattr(sitemap_generation, "get_static_url", lambda req, filename, **kw: "https://static.example.com/" + filename)
     urls = [f'https://example.com/{i}/é"&<>' + "a" * 350 for i in range(5)]
-    count, root_url = api_utils._save_sitemap(iter([(url, None) for url in urls] + [(urls[0], None)]), None)
-    ns = {"s": api_utils.SITEMAP_NAMESPACE}
+    count, root_url, paths = sitemap_generation._save_sitemap(iter([(url, None) for url in urls] + [(urls[0], None)]), None)
+    ns = {"s": sitemap_generation.SITEMAP_NAMESPACE}
     index = fromstring(files["sitemap.xml"])
     assert index.tag.endswith("sitemapindex")
     assert root_url == "https://static.example.com/sitemap.xml"
@@ -147,20 +181,21 @@ def test_sitemap_splits_at_url_and_byte_limits(monkeypatch, by_bytes):
         filename = node.findtext("s:loc", namespaces=ns).rsplit("/", 1)[1]
         content = files[filename]
         entries = fromstring(content).findall("s:url", ns)
-        assert len(entries) <= api_utils.SITEMAP_MAX_URLS
-        assert len(content) <= api_utils.SITEMAP_MAX_BYTES
+        assert len(entries) <= sitemap_generation.SITEMAP_MAX_URLS
+        assert len(content) <= sitemap_generation.SITEMAP_MAX_BYTES
         found.extend(entry.findtext("s:loc", namespaces=ns) for entry in entries)
     assert count == 5
     assert found == urls
     assert list(files)[-1] == "sitemap.xml"
+    assert paths == ["/" + name for name in files]
 
 
 def test_oversized_sitemap_entry_is_not_uploaded(monkeypatch):
-    monkeypatch.setattr(api_utils, "SITEMAP_MAX_BYTES", 200)
+    monkeypatch.setattr(sitemap_generation, "SITEMAP_MAX_BYTES", 200)
     uploads = []
-    monkeypatch.setattr(api_utils, "save_public_file", lambda *a, **kw: uploads.append(kw))
+    monkeypatch.setattr(sitemap_generation, "save_public_file", lambda *a, **kw: uploads.append(kw))
     with pytest.raises(ValueError, match="entry exceeds"):
-        api_utils._save_sitemap([("https://example.com/" + "a" * 300, None)], None)
+        sitemap_generation._save_sitemap([("https://example.com/" + "a" * 300, None)], None)
     assert not uploads
 
 
@@ -203,35 +238,39 @@ def test_sitemap_consumes_article_and_profile_pages_with_real_fallback_dates(mon
         assert cards_only
         article_offsets.append(query.offset)
         return [SimpleNamespace(id="first" if query.offset is None else "second",
+                                status="published", category="systems", topics=[],
                                 updated_at=None, published_at=1_700_000_000_000,
                                 created_at=1_600_000_000_000,
                                 offset=article_cursor if query.offset is None else None)]
     def users(query):
         user_offsets.append(query.offset)
         return [SimpleNamespace(id="first" if query.offset is None else "second",
+                                status="active", published_articles_count=3 if query.offset else 2,
                                 updated_at=None, created_at=1_600_000_000_000,
                                 offset=user_cursor if query.offset is None else None)]
-    monkeypatch.setattr(api_utils, "verify_authorization", lambda *a: None)
-    monkeypatch.setattr(api_utils, "get_url", lambda req, route, absolute, **kw: f"https://example.com/{route}")
-    monkeypatch.setattr(api_utils, "get_articles_url", lambda req, **kw: f"https://example.com/{kw['type']}/articles")
-    monkeypatch.setattr(api_utils, "get_users_url", lambda req, **kw: f"https://example.com/{kw['type']}/users")
-    monkeypatch.setattr(api_utils, "get_article_url", lambda req, article, **kw: f"https://example.com/articles/{article.id}")
-    monkeypatch.setattr(api_utils, "get_user_url", lambda req, user, **kw: f"https://example.com/users/{user.id}")
-    monkeypatch.setattr(api_utils, "get_topics", lambda query: [])
-    monkeypatch.setattr(api_utils, "get_categories", lambda: [])
-    monkeypatch.setattr(api_utils, "get_latest_articles", articles)
-    monkeypatch.setattr(api_utils, "get_latest_users", users)
-    monkeypatch.setattr(api_utils, "save_public_file", lambda dto, **kw: saved.setdefault(kw["filename"], dto.content) and kw["filename"])
-    monkeypatch.setattr(api_utils, "get_static_url", lambda req, filename, **kw: "https://static.example.com/" + filename)
-    monkeypatch.setattr(api_utils, "is_prod", lambda: False)
-    monkeypatch.setattr(api_utils, "safe_execute", lambda *a: None)
-    api_utils.generate_sitemap(None, None)
-    ns = {"s": api_utils.SITEMAP_NAMESPACE}
+    monkeypatch.setattr(sitemap_generation, "verify_authorization", lambda *a: None)
+    monkeypatch.setattr(sitemap_generation, "get_url", lambda req, route, absolute, **kw: f"https://example.com/{route}")
+    monkeypatch.setattr(sitemap_generation, "get_articles_url", lambda req, query, **kw: f"https://example.com/{query.type}/articles")
+    monkeypatch.setattr(sitemap_generation, "get_users_url", lambda req, **kw: "https://example.com/users")
+    monkeypatch.setattr(sitemap_generation, "get_article_url", lambda req, article, **kw: f"https://example.com/articles/{article.id}")
+    monkeypatch.setattr(sitemap_generation, "get_user_url", lambda req, user, **kw: f"https://example.com/users/{user.id}")
+    monkeypatch.setattr(sitemap_generation, "get_topics", lambda query: [])
+    monkeypatch.setattr(sitemap_generation, "get_categories", lambda: [])
+    monkeypatch.setattr(sitemap_generation, "get_latest_articles", articles)
+    monkeypatch.setattr(sitemap_generation, "get_latest_users", users)
+    monkeypatch.setattr(sitemap_generation, "save_public_file", lambda dto, **kw: saved.setdefault(kw["filename"], dto.content) and kw["filename"])
+    monkeypatch.setattr(sitemap_generation, "get_static_url", lambda req, filename, **kw: "https://static.example.com/" + filename)
+    monkeypatch.setattr(sitemap_generation, "is_prod", lambda: False)
+    monkeypatch.setattr(sitemap_generation, "safe_execute", lambda *a: None)
+    sitemap_generation.generate_sitemap(None, None)
+    ns = {"s": sitemap_generation.SITEMAP_NAMESPACE}
     dates = {entry.findtext("s:loc", namespaces=ns): entry.findtext("s:lastmod", namespaces=ns)
              for entry in fromstring(saved["sitemap.xml"]).findall("s:url", ns)}
     assert article_offsets == [None, article_cursor]
     assert user_offsets == [None, user_cursor]
     assert dates["https://example.com/articles/second"] == "2023-11-14"
+    assert "https://example.com/users/first" not in dates
+    assert "https://example.com/latest/articles" not in dates
     assert dates["https://example.com/users/second"] == "2020-09-13"
 
 

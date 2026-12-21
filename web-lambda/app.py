@@ -1,6 +1,6 @@
 import asyncio
 import re
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.parse import urlencode
 
 from thread_utils import to_thread
 from topic_compat import legacy_topic_location
@@ -15,7 +15,24 @@ from starlette.responses import PlainTextResponse
 from starlette.routing import Match
 
 from notifications import get_access_log, get_request_log_context
-from page_metadata import render_page as get_html_content
+from account_metadata import (
+    get_account_deletion_page_metadata, get_account_deletion_status_page_metadata, get_auth_complete_page_metadata,
+    get_bookmarks_page_metadata, get_direct_conversation_page_metadata, get_direct_messages_page_metadata,
+    get_email_auth_page_metadata, get_login_page_metadata, get_notification_center_page_metadata,
+)
+from article_metadata import (
+    get_article_page_metadata, get_articles_page_metadata, get_edit_article_page_metadata, get_new_article_page_metadata,
+)
+from catalog_metadata import (
+    get_categories_page_metadata, get_category_page_metadata, get_edit_category_page_metadata,
+    get_edit_topic_page_metadata, get_topic_page_metadata, get_topics_page_metadata,
+)
+from page_metadata import (
+    get_contacts_page_metadata, get_earn_page_metadata, get_index_page_metadata, get_policy_page_metadata,
+    get_rules_page_metadata, get_terms_page_metadata, get_utils_page_metadata,
+)
+from user_metadata import get_edit_user_page_metadata, get_user_page_metadata, get_users_page_metadata
+from bookmarks import bookmark_states, list_bookmarks
 from related_articles import get_related_articles
 from shared_deps import (
     get_opt_cur_user,
@@ -33,7 +50,15 @@ from shared_deps import (
     CategoryQueryDep,
 )
 from shared_utils import (
-    template_request, CategoryNotFoundError, find_redirect, get_catalog_article_page, topic_listing_index_ready,
+    get_html_content, template_request, get_catalog_article_page, topic_listing_index_ready,
+    find_user, get_other_author_articles, find_category, find_topic,
+    get_article_comments, get_latest_articles, get_popular_articles,
+    find_article, find_article_by_slug_follow_redirects, find_user_by_username_follow_redirects,
+    get_popular_topics, get_popular_users, get_users, get_url, get_article_url, get_user_url,
+    get_user_topic_subscription_for_topics, get_user_topic_subscriptions, find_article_impression, find_user_impression,
+    InvalidTokenError, InvalidCodeError, CodeExchangeFailedError, NotAuthorizedError, NotAuthenticatedError,
+    ArticleByOldSlugRequestedError, TopicByOldSlugRequestedError, UserByOldSlugRequestedError, UserBannedError,
+    Permission, verify_authorization, logger, jinja2_env,
     get_articles, get_articles_url, get_latest_articles_by_user, get_categories, get_static_url, get_topics,
 )
 from web import (
@@ -41,7 +66,6 @@ from web import (
     Request,
     HTTPException,
     HTMLResponse,
-    JSONResponse,
     RedirectResponse,
     RequestValidationError,
     CORSMiddleware,
@@ -56,56 +80,17 @@ from web_deps import (
     get_error_response,
 )
 from web_utils import (
-    drop_token_cookie,
-    ArticleQueryDTO,
-    ArticleCommentQueryDTO,
-    InvalidTokenError,
-    InvalidCodeError,
-    CodeExchangeFailedError,
-    NotAuthorizedError,
-    ArticleByOldSlugRequestedError,
-    TopicByOldSlugRequestedError,
-    UserByOldSlugRequestedError,
-    logger,
-    get_url,
-    get_article_url,
-    get_users,
-    get_article_author_articles,
-    get_latest_published_articles,
-    get_homepage_topics,
-    get_distinct_popular_articles,
-    get_catalog_entries, get_catalog_related_slugs,
-    get_popular_published_articles,
-    find_user,
-    get_homepage_members,
-    Permission,
-    verify_authorization,
-    find_article_impression,
-    find_user_impression,
-    get_user_url,
-    NotAuthenticatedError,
-    UserStatus,
-    UserBannedError,
-    get_redirect_url,
-    get_article_comments,
-    get_latest_article_comments,
-    find_topic,
-    get_user_activities,
-    get_user_topic_subscription_for_topics,
-    get_user_topic_subscriptions,
-    get_legacy_user_redirect_url,
-    get_legacy_article_redirect_url,
-    get_legacy_article_id_redirect_url,
+    drop_token_cookie, find_redirect, redirect_creator_link, redirect_with_query, get_redirect_url,
+    optional_site_statistics, listing_indexing_sample_count, get_topics_by_slugs, get_related_topics,
+    get_related_categories, get_latest_article_comments, get_user_activities,
 )
-
 from creator_integrations import creator_integration_links
 from site_socials import website_social_links
-from query_dtos import ArticleStatus
-from shared_utils import find_article_comment, jinja2_env
+from query_dtos import ArticleCommentQueryDTO, ArticleQueryDTO, ArticleStatus, TopicQueryDTO, UserQueryDTO, UserStatus
 
 jinja2_env().globals.update(creator_integration_links=creator_integration_links, contact_socials=website_social_links())
 
-BANNED_PRIVATE_ROUTES = {
+PRIVATE_PAGE_ROUTES = {
     "bookmarks", "new-article", "edit-article", "edit-topic", "edit-category", "edit-user",
     "auth-complete", "utils", "notification-center", "direct-messages", "direct-conversation",
 }
@@ -114,9 +99,9 @@ BANNED_PRIVATE_ROUTES = {
 async def restrict_banned_session(request: Request, route_name: str):
     if not request.cookies.get("token"):
         return
-    user = await to_thread(get_opt_cur_user, request)
-    if user and user.status == UserStatus.BANNED and (
-            route_name in BANNED_PRIVATE_ROUTES or
+    cur_user = await to_thread(get_opt_cur_user, request)
+    if cur_user and cur_user.status == UserStatus.BANNED and (
+            route_name in PRIVATE_PAGE_ROUTES or
             request.method not in {"GET", "HEAD"} and route_name not in {"user-support-link", "article-support-link"}):
         raise HTTPException(403, "This account is banned")
 
@@ -211,7 +196,7 @@ if not is_prod():
     @app.middleware("http")
     async def serve_static(request: Request, call_next):
         path = request.url.path.lstrip("/")
-        if "." in path and path != "ads.txt":  # file-like (e.g. robots.txt, sitemap.xml)
+        if "." in path and path not in {"ads.txt", f"{indexnow_key}.txt"}:
             static_dir = get_static_files_dir()
             file_path = os.path.join(static_dir, path)
             if os.path.isfile(file_path):
@@ -231,9 +216,7 @@ async def redirect_legacy_static_files(request: Request, call_next):
             and path != f"/{indexnow_key}.txt"
     ):
         url = f"{static_base_url.rstrip('/')}{path}"
-        if request.url.query:
-            url += f"?{request.url.query}"
-        return RedirectResponse(url, status_code=308)
+        return redirect_with_query(url, request.url.query)
     return await call_next(request)
 
 
@@ -247,49 +230,31 @@ app.add_middleware(
 
 
 @app.middleware("http")
-async def add_no_robots_to_auth_endpoints(request: Request, call_next):
-    response = await call_next(request)
-    if getattr(getattr(request.state, "cur_user", None), "status", None) == UserStatus.BANNED:
-        response.headers["Cache-Control"] = "private, no-store"
-        response.headers["X-Robots-Tag"] = "noindex, nofollow"
-        response.headers.add_vary_header("Cookie")
-    if request.url.path.rstrip("/") in WEB_AUTH_URL_ROUTES.values():
-        response.headers["X-Robots-Tag"] = "noindex, nofollow"
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["Referrer-Policy"] = "no-referrer"
-    return response
-
-
-@app.middleware("http")
 async def redirect_legacy_web_endpoints(request: Request, call_next):
     if location := legacy_topic_location(request):
         return RedirectResponse(url=location, status_code=308)
     path = request.url.path
-    replacements = (
-        ("/posts-fragment", "/articles-fragment"),
-    )
-    for old, new in replacements:
-        if old in path:
-            path = path.replace(old, new, 1)
-            url = path + (f"?{request.url.query}" if request.url.query else "")
-            return RedirectResponse(url=url, status_code=308)
+    if "/posts-fragment" in path:
+        return redirect_with_query(path.replace("/posts-fragment", "/articles-fragment", 1), request.url.query)
 
     if request.method in {"GET", "HEAD"} and not any(
-            route.matches(request.scope)[0] == Match.FULL for route in app.routes):
+            candidate_route.matches(request.scope)[0] == Match.FULL for candidate_route in app.routes):
         slugs = [part for part in path.split("/") if part]
         url = None
         if len(slugs) == 1:
-            url = get_legacy_user_redirect_url(request, slugs[0])
-        elif len(slugs) == 2:
-            url = get_legacy_article_redirect_url(request, slugs[0], slugs[1])
-        elif len(slugs) == 3 and slugs[1] == "posts":
-            url = get_legacy_article_id_redirect_url(request, slugs[0], slugs[2])
-        elif len(slugs) == 3 and slugs[0] == slugs[1]:
-            url = get_legacy_article_redirect_url(request, slugs[0], slugs[2])
+            legacy_user = await to_thread(find_user_by_username_follow_redirects, slugs[0])
+            if legacy_user:
+                url = get_user_url(request, legacy_user)
+        elif len(slugs) == 2 or (len(slugs) == 3 and slugs[1] in ("posts", slugs[0])):
+            lookup = find_article if len(slugs) == 3 and slugs[1] == "posts" else find_article_by_slug_follow_redirects
+            legacy_user, legacy_article = await asyncio.gather(
+                to_thread(find_user_by_username_follow_redirects, slugs[0]),
+                to_thread(lookup, slugs[-1]),
+            )
+            if legacy_user and legacy_article and legacy_article.user_slug == legacy_user.username:
+                url = get_article_url(request, legacy_article)
         if url:
-            if request.url.query:
-                url += f"?{request.url.query}"
-            return RedirectResponse(url=url, status_code=308)
+            return redirect_with_query(url, request.url.query)
     return await call_next(request)
 
 
@@ -306,11 +271,34 @@ async def inject_template_global_vars(request: Request, call_next):
 async def redirect_web_pagination(request: Request, call_next):
     if request.method in {"GET", "HEAD"} and "offset" in request.query_params:
         query = urlencode([(key, value) for key, value in request.query_params.multi_items() if key != "offset"])
-        return RedirectResponse(
-            str(request.url.replace(query=query)), status_code=308,
-            headers={"Cache-Control": "no-store"} if request.url.path.rstrip("/") in WEB_AUTH_URL_ROUTES.values() else None,
-        )
+        return RedirectResponse(str(request.url.replace(query=query)), status_code=308)
     return await call_next(request)
+
+
+@app.middleware("http")
+async def add_private_page_headers(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path.rstrip("/")
+    cur_user = getattr(request.state, "cur_user", None)
+    banned = cur_user and cur_user.status == UserStatus.BANNED
+    route_name = request.scope.get("route_name")
+    section = path.removeprefix("/").partition("/")[0]
+    private_page = route_name in PRIVATE_PAGE_ROUTES or section in {"messages", "notifications", "bookmarks"}
+    if path in WEB_AUTH_URL_ROUTES.values():
+        response.headers.update({"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                                 "X-Robots-Tag": "noindex, nofollow"})
+    elif banned or private_page:
+        response.headers.update({"Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow"})
+    elif cur_user or path.startswith(("/auth/actions", "/auth/welcome")) or path == "/presence":
+        if "no-store" not in response.headers.get("Cache-Control", "").lower():
+            response.headers["Cache-Control"] = "private, no-store"
+
+    if route_name in PUBLIC_HTML_ROUTES or banned:
+        vary = {value.strip().lower() for value in response.headers.get("Vary", "").split(",")}
+        for header in ("Cookie", "Accept-Encoding"):
+            if header.lower() not in vary:
+                response.headers.add_vary_header(header)
+    return response
 
 
 @app.middleware("http")
@@ -319,13 +307,6 @@ async def access_log_middleware(request: Request, call_next):
     try:
         response = await call_next(request)
         status = response.status_code
-        if request.scope.get("route_name") in PUBLIC_HTML_ROUTES:
-            vary = {value.strip().lower() for value in response.headers.get("Vary", "").split(",")}
-            for header in ("Cookie", "Accept-Encoding"):
-                if header.lower() not in vary:
-                    response.headers.add_vary_header(header)
-        if request.url.path.startswith(('/messages', '/notifications', '/bookmarks', '/auth/actions', '/auth/complete', '/auth/welcome')) or request.url.path == '/presence':
-            response.headers['Cache-Control'] = 'private, no-store'
         return response
     finally:
         logger.log(*get_access_log(request, status), extra={"context": get_request_log_context(request)})
@@ -334,12 +315,10 @@ async def access_log_middleware(request: Request, call_next):
 @app.exception_handler(StarletteHTTPException)
 async def custom_http_exception_handler(request: Request, exc: StarletteHTTPException):
     if exc.status_code == 404 and request.method in {"GET", "HEAD"} and "." not in request.url.path:
-        redirect = await to_thread(find_redirect, request.url.path)
+        redirect = await to_thread(find_redirect, request.url.path, request.url.query)
         if redirect:
-            parsed_url = urlsplit(redirect.redirect_to)
-            query = "&".join(filter(None, (parsed_url.query, request.url.query)))
-            url = urlunsplit(parsed_url._replace(query=query))
-            return RedirectResponse(url=url, status_code=308)
+            query = request.url.query if redirect.path == request.url.path else ""
+            return redirect_with_query(redirect.redirect_to, query)
     return get_error_response(exc.status_code, exc.detail, request=request)
 
 
@@ -377,154 +356,178 @@ async def not_authorized_error_handler(_request: Request, exc: NotAuthorizedErro
 @app.exception_handler(ArticleByOldSlugRequestedError)
 async def article_redirect_exception_handler(request: Request, exc: ArticleByOldSlugRequestedError):
     url = get_article_url(request, exc.article)
-    return RedirectResponse(url=url, status_code=308)
+    return redirect_with_query(url, request.url.query)
 
 
 @app.exception_handler(UserByOldSlugRequestedError)
-async def article_redirect_exception_handler(request: Request, exc: UserByOldSlugRequestedError):
+async def user_redirect_exception_handler(request: Request, exc: UserByOldSlugRequestedError):
     url = get_user_url(request, exc.user)
-    return RedirectResponse(url=url, status_code=308)
+    return redirect_with_query(url, request.url.query)
 
 
 @app.exception_handler(TopicByOldSlugRequestedError)
 async def topic_redirect_exception_handler(request: Request, exc: TopicByOldSlugRequestedError):
     if request.scope.get("route_name") == "edit-topic":
         url = get_url(request, "edit-topic", slug=exc.topic.slug)
-    else:
-        url = get_articles_url(request, topics=[exc.topic.slug])
-    return RedirectResponse(url=url, status_code=308)
+        return redirect_with_query(url, request.url.query)
+
+    # The canonical path already carries the topic and sort order.
+    sort = request.path_params.get("slugs_path", "").split("/", 1)[0]
+    if sort not in {"latest", "popular"}:
+        sort = request.query_params.get("type", "latest")
+    url = get_articles_url(request, topics=[exc.topic.slug], type=sort)
+    query = urlencode([(key, value) for key, value in request.query_params.multi_items()
+                       if key not in {"topics", "tags", "type"}])
+    return redirect_with_query(url, query)
 
 
 @route("get", "index", response_class=HTMLResponse)
 async def index(cur_user: OptCurUserDep) -> str:
     latest_articles_query = ArticleQueryDTO()
-    popular_preview_size = latest_articles_query.limit
     should_show_become_an_author = (cur_user and cur_user.published_articles_count == 0) or not cur_user
     (
-        categories,
-        (popular_topics, topic_count),
+        category_items,
+        popular_topics,
         latest_articles,
         popular_articles,
         latest_article_comments,
-        (popular_users, member_count),
+        popular_users,
+        statistics,
     ) = await asyncio.gather(
         to_thread(get_categories),
-        to_thread(get_homepage_topics),
-        to_thread(get_latest_published_articles, limit=latest_articles_query.limit),
-        to_thread(get_popular_published_articles, limit=popular_preview_size),
+        to_thread(get_popular_topics, TopicQueryDTO(limit=9), cards_only=True),
+        to_thread(get_latest_articles, latest_articles_query, cards_only=True),
+        to_thread(get_popular_articles, ArticleQueryDTO(type="popular"), cards_only=True),
         to_thread(get_latest_article_comments, limit=3),
-        to_thread(get_homepage_members, limit=11 if should_show_become_an_author else 12),
+        to_thread(get_popular_users, UserQueryDTO(limit=11 if should_show_become_an_author else 12), cards_only=True),
+        to_thread(optional_site_statistics),
     )
-    popular_articles = await to_thread(get_distinct_popular_articles, latest_articles, popular_articles,
-                                       popular_preview_size)
     return get_html_content("index.html", {
+        "page_metadata": get_index_page_metadata(statistics.published_articles_count if statistics else None),
         "cur_user": cur_user,
-        "categories": categories,
+        "categories": category_items,
         "popular_topics": popular_topics,
         "latest_articles_query": latest_articles_query,
         "latest_articles": latest_articles,
         "popular_articles": popular_articles,
         "latest_article_comments": latest_article_comments,
         "popular_users": popular_users,
-        "topic_count": topic_count,
-        "member_count": member_count,
+        "statistics": statistics,
         "should_show_become_an_author": should_show_become_an_author
     })
 
 
 @route('get', 'bookmarks', response_class=HTMLResponse)
-async def bookmarks_page(request: Request, cur_user: CurUserDep):
-    from bookmarks import list_bookmarks
+async def bookmarks(request: Request, cur_user: CurUserDep) -> HTMLResponse:
     page = await to_thread(list_bookmarks, cur_user, request.query_params.get('limit', 24),
                            request.query_params.get('offset'))
     return HTMLResponse(get_html_content('bookmarks.html', {
+        "page_metadata": get_bookmarks_page_metadata(),
         **page, 'cur_user': cur_user,
-        'bookmark_states': {article.id: True for article in page['articles']},
+        'bookmark_states': {article_item.id: True for article_item in page['articles']},
     }), headers={'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow'})
 
 
-async def _article_page(article: ArticleDep, cur_user: OptCurUserDep, request: Request) -> HTMLResponse:
-    if cur_user and cur_user.status == UserStatus.BANNED and article.status != ArticleStatus.PUBLISHED:
+async def _article(article_item: ArticleDep, cur_user: OptCurUserDep, request: Request) -> HTMLResponse:
+    if cur_user and cur_user.status == UserStatus.BANNED and article_item.status != ArticleStatus.PUBLISHED:
         raise HTTPException(404)
-    from bookmarks import bookmark_states
-    saved_bookmarks = await to_thread(bookmark_states, cur_user, [article.id]) if cur_user and cur_user.status == UserStatus.ACTIVE else {}
+
+    author_read = to_thread(find_user, article_item.user_id)
+
+    async def load_author_articles():
+        author_item = await author_read
+        return await to_thread(get_other_author_articles, author_item, article_item.id) if author_item else []
+
     (
-        (author, author_articles),
+        author,
+        author_articles,
         article_impression,
+        saved_bookmarks,
         related_articles,
         comments,
-        (article_topics, article_categories),
+        article_topics,
+        category_item,
     ) = await asyncio.gather(
-        to_thread(get_article_author_articles, article),
-        to_thread(find_article_impression, article, cur_user) if cur_user else asyncio.sleep(0, result=None),
-        get_related_articles(article),
-        to_thread(get_article_comments, article),
-        to_thread(get_catalog_entries, article.topics, [article.category]),
+        author_read,
+        load_author_articles(),
+        to_thread(find_article_impression, article_item, cur_user) if cur_user else asyncio.sleep(0, result=None),
+        to_thread(bookmark_states, cur_user, [article_item.id])
+        if cur_user and cur_user.status == UserStatus.ACTIVE and article_item.status == ArticleStatus.PUBLISHED
+        else asyncio.sleep(0, result={}),
+        get_related_articles(article_item),
+        to_thread(get_article_comments, article_item, focus=request.query_params.get("comment")),
+        to_thread(get_topics_by_slugs, article_item.topics),
+        to_thread(find_category, article_item.category) if article_item.category else asyncio.sleep(0, result=None),
     )
-    if not article_categories:
-        raise CategoryNotFoundError(f"Category '{article.category}' not found")
-    category = article_categories[0]
 
-    focused_comment_id = request.query_params.get("comment", "")
-    focused_comment = None
-    unavailable_comment = None
-    if focused_comment_id and len(focused_comment_id) <= 54 and all(item.id != focused_comment_id for item in comments):
-        focused_comment = await to_thread(find_article_comment, article.id, focused_comment_id)
-        if not focused_comment:
-            unavailable_comment = focused_comment_id.replace("#", "-")
-
-    html_content = get_html_content("article.html", {
+    return HTMLResponse(get_html_content("article.html", {
+        "page_metadata": get_article_page_metadata(article_item),
         "cur_user": cur_user,
-        "article": article,
+        "article": article_item,
         "author": author,
         "author_articles": author_articles,
         "article_impression": article_impression,
         "bookmark_states": saved_bookmarks,
         "related_articles": related_articles,
         "comments": comments,
-        "focused_comment": focused_comment,
-        "unavailable_comment": unavailable_comment,
-        "category": category,
-        "article_topics": [topic for topic in article_topics if topic],
+        "category": category_item,
+        "article_topics": [topic_item for topic_item in article_topics if topic_item],
         "article_topic_names": {
-            slug: topic.name for slug, topic in zip(article.topics, article_topics)
-            if topic
+            slug: topic_item.name for slug, topic_item in zip(article_item.topics, article_topics)
+            if topic_item
         },
         "comments_query": ArticleCommentQueryDTO()
-    })
-    return HTMLResponse(html_content, headers={"Cache-Control": "private, no-store"} if cur_user else None)
+    }))
 
 
-async def _articles_page(query_dto: ArticleQueryDTO, cur_user: OptCurUserDep) -> HTMLResponse:
+async def _articles(query_dto: ArticleQueryDTO, cur_user: OptCurUserDep) -> str:
     if cur_user and cur_user.status == UserStatus.BANNED:
         query_dto.status = ArticleStatus.PUBLISHED
     topic_slug = query_dto.topics[0] if len(query_dto.topics) == 1 else None
-    articles, categories, (article_query_topics, _), subscription = await asyncio.gather(
+    unfiltered = query_dto.status == ArticleStatus.PUBLISHED and not query_dto.category and not query_dto.topics
+    (
+        article_items,
+        category_items,
+        article_query_topics,
+        statistics,
+        sample_count,
+        subscription,
+    ) = await asyncio.gather(
         to_thread(get_articles, query_dto, cur_user, cards_only=True),
         to_thread(get_categories),
-        to_thread(get_catalog_entries, query_dto.topics),
+        to_thread(get_topics_by_slugs, query_dto.topics),
+        to_thread(optional_site_statistics) if unfiltered else asyncio.sleep(0, result=None),
+        to_thread(listing_indexing_sample_count, query_dto),
         to_thread(get_user_topic_subscription_for_topics, cur_user, query_dto.topics)
         if cur_user and query_dto.topics else asyncio.sleep(0, result=None),
     )
-    category = next((item for item in categories if item.slug == query_dto.category), None)
-    topic = article_query_topics[0] if topic_slug else None
-    if topic and topic_slug and topic.slug != topic_slug:
-        raise TopicByOldSlugRequestedError(topic_slug, topic)
+    category_item = next((item for item in category_items if item.slug == query_dto.category), None)
+    topic_item = article_query_topics[0] if topic_slug else None
+    if topic_item and topic_slug and topic_item.slug != topic_slug:
+        raise TopicByOldSlugRequestedError(topic_slug, topic_item)
 
-    article_query_topic_names = [topic.name if topic else slug for topic, slug in zip(article_query_topics, query_dto.topics)]
+    article_query_topic_names = [
+        matched_topic.name if matched_topic else slug
+        for matched_topic, slug in zip(article_query_topics, query_dto.topics)
+    ]
     article_query_topic_items = [
         {"value": slug, "name": name}
         for slug, name in zip(query_dto.topics, article_query_topic_names)
     ]
     return get_html_content("articles.html", {
+        "page_metadata": get_articles_page_metadata(
+            query_dto, article_items, category=category_item, topic=topic_item,
+            topic_names=article_query_topic_names, sample_count=sample_count,
+            total_count=statistics.published_articles_count if statistics else None,
+        ),
         "cur_user": cur_user,
         "article_query": query_dto,
         "article_query_topic_names": article_query_topic_names,
         "article_query_topic_items": article_query_topic_items,
-        "articles": articles,
-        "topic": topic,
-        "category": category,
-        "categories": categories,
+        "articles": article_items,
+        "topic": topic_item,
+        "category": category_item,
+        "categories": category_items,
         "topic_subscription": subscription,
     })
 
@@ -535,115 +538,134 @@ async def new_article(cur_user: CurUserDep) -> str:
     if cur_user.status == UserStatus.BANNED:
         raise UserBannedError
     return get_html_content("new-article.html", {
+        "page_metadata": get_new_article_page_metadata(),
         "cur_user": cur_user,
         "categories": await to_thread(get_categories),
     })
 
 
 @route("get", "articles", response_class=HTMLResponse)
-async def articles_page(query_dto: ArticleListingQueryDep, cur_user: OptCurUserDep):
-    return await _articles_page(query_dto, cur_user)
+async def articles(query_dto: ArticleListingQueryDep, cur_user: OptCurUserDep) -> str:
+    return await _articles(query_dto, cur_user)
 
 
 @route("get", "topics", response_class=HTMLResponse)
-async def topics_page(query_dto: TopicQueryDep, cur_user: OptCurUserDep) -> str:
-    topics = await to_thread(get_topics, query_dto)
+async def topics(query_dto: TopicQueryDep, cur_user: OptCurUserDep) -> str:
+    topic_items = await to_thread(get_topics, query_dto, cards_only=True)
     return get_html_content("topics.html", {
+        "page_metadata": get_topics_page_metadata(query_dto, topic_items),
         "cur_user": cur_user,
-        "topics": topics,
+        "topics": topic_items,
         "topics_query": query_dto,
     })
 
 
 @route("get", "categories", response_class=HTMLResponse)
-async def categories_page(query_dto: CategoryQueryDep, cur_user: OptCurUserDep) -> str:
+async def categories(query_dto: CategoryQueryDep, cur_user: OptCurUserDep) -> str:
+    category_items = await to_thread(get_categories, query_dto)
     return get_html_content("categories.html", {
+        "page_metadata": get_categories_page_metadata(query_dto, category_items),
         "cur_user": cur_user,
-        "categories": await to_thread(get_categories, query_dto),
+        "categories": category_items,
         "category_query": query_dto,
     })
 
 
-async def _catalog_page(entity, route_name, cur_user):
-    topic = route_name == "topic"
-    topic_slug = entity.slug if topic else None
-    scope = {"topics": [entity.slug]} if topic else {"category": entity.slug}
-    ranked = not topic or await to_thread(topic_listing_index_ready)
-    query = ArticleQueryDTO(limit=8, type="popular" if ranked else "latest", **scope)
-    popular, subscription = await asyncio.gather(
-        to_thread(get_catalog_article_page, query),
-        to_thread(get_user_topic_subscription_for_topics, cur_user, [entity.slug])
-        if topic and cur_user and cur_user.status == UserStatus.ACTIVE else asyncio.sleep(0, result=None),
-    )
-    topics, categories = get_catalog_related_slugs(popular, topic_slug=topic_slug)
-    related_topics, related_categories = await to_thread(get_catalog_entries, topics, categories)
-    related_topics = {topic.slug: topic for topic in related_topics if topic and topic.slug != topic_slug}
-    return HTMLResponse(get_html_content("catalog-entry.html", {
+@route("get", "category", response_class=HTMLResponse)
+async def category(category_item: CategoryDep, cur_user: OptCurUserDep) -> str:
+    scope = {"category": category_item.slug}
+    query = ArticleQueryDTO(limit=8, type="popular", **scope)
+    popular = await to_thread(get_catalog_article_page, query)
+    return get_html_content("catalog-entry.html", {
         "cur_user": cur_user,
-        "entity": entity,
-        "entity_route": route_name,
-        "article_count": entity.articles_count if topic else entity.published_articles_count,
+        "entity": category_item,
+        "entity_route": "category",
+        "page_metadata": get_category_page_metadata(category_item),
+        "article_count": category_item.published_articles_count,
         "article_scope": scope,
         "popular_articles": popular,
         "catalog_query": query,
-        "related_topics": list(related_topics.values()),
-        "related_categories": related_categories,
-        "topic_subscription": subscription,
-    }), headers={"Cache-Control": "private, no-store", "Vary": "Cookie"} if cur_user else {"Vary": "Cookie"})
-
-
-@route("get", "category", response_class=HTMLResponse)
-async def category_page(category: CategoryDep, cur_user: OptCurUserDep):
-    return await _catalog_page(category, "category", cur_user)
+        "related_topics": await to_thread(get_related_topics, popular),
+        "related_categories": [],
+        "topic_subscription": None,
+    })
 
 
 @route("get", "topic", response_class=HTMLResponse)
-async def topic_page(slug: str, request: Request, cur_user: OptCurUserDep):
-    topic = await to_thread(find_topic, slug)
-    if topic is None:
+async def topic(slug: str, request: Request, cur_user: OptCurUserDep) -> str | RedirectResponse:
+    topic_item = await to_thread(find_topic, slug)
+    if topic_item is None:
         raise HTTPException(404, "Topic not found")
-    if topic.slug != slug:
-        url = get_url(request, "topic", slug=topic.slug)
-        return RedirectResponse(url + (f"?{request.url.query}" if request.url.query else ""), status_code=308)
-    return await _catalog_page(topic, "topic", cur_user)
+    if topic_item.slug != slug:
+        url = get_url(request, "topic", slug=topic_item.slug)
+        return redirect_with_query(url, request.url.query)
+
+    scope = {"topics": [topic_item.slug]}
+
+    async def load_articles():
+        ranked = await to_thread(topic_listing_index_ready)
+        query = ArticleQueryDTO(limit=8, type="popular" if ranked else "latest", **scope)
+        return query, await to_thread(get_catalog_article_page, query)
+
+    (catalog_query, popular), subscription = await asyncio.gather(
+        load_articles(),
+        to_thread(get_user_topic_subscription_for_topics, cur_user, [topic_item.slug])
+        if cur_user and cur_user.status == UserStatus.ACTIVE else asyncio.sleep(0, result=None),
+    )
+    related_topics, related_categories = await asyncio.gather(
+        to_thread(get_related_topics, popular, exclude_slug=topic_item.slug),
+        to_thread(get_related_categories, popular),
+    )
+    return get_html_content("catalog-entry.html", {
+        "cur_user": cur_user,
+        "entity": topic_item,
+        "entity_route": "topic",
+        "page_metadata": get_topic_page_metadata(topic_item),
+        "article_count": topic_item.articles_count,
+        "article_scope": scope,
+        "popular_articles": popular,
+        "catalog_query": catalog_query,
+        "related_topics": related_topics,
+        "related_categories": related_categories,
+        "topic_subscription": subscription,
+    })
 
 
 @route("get", "article")
-async def article_page(article: ArticleDep, cur_user: OptCurUserDep, request: Request):
-    if article.user_slug:
-        url = get_article_url(request, article)
-        if request.url.query:
-            url += f"?{request.url.query}"
-        return RedirectResponse(url, status_code=308)
-    return await _article_page(article, cur_user, request)
+async def article(article_item: ArticleDep, cur_user: OptCurUserDep, request: Request) -> HTMLResponse | RedirectResponse:
+    if article_item.user_slug:
+        url = get_article_url(request, article_item)
+        return redirect_with_query(url, request.url.query)
+    return await _article(article_item, cur_user, request)
 
 
 @route("get", "edit-article", response_class=HTMLResponse)
-async def edit_article(article: ArticleDep, cur_user: CurUserDep) -> str:
-    verify_authorization(cur_user, Permission.UPDATE_USER, article)
+async def edit_article(article_item: ArticleDep, cur_user: CurUserDep) -> str:
+    verify_authorization(cur_user, Permission.UPDATE_ARTICLE, article_item)
     if cur_user.status == UserStatus.BANNED:
         raise UserBannedError
     return get_html_content("edit-article.html", {
+        "page_metadata": get_edit_article_page_metadata(article_item),
         "cur_user": cur_user,
-        "article": article,
+        "article": article_item,
         "categories": await to_thread(get_categories),
     })
 
 
 @route("get", "user-by-slug", response_class=HTMLResponse)
-async def user_page_by_slug(user: UserBySlugDep, articles_query_dto: ArticleQueryDep,
-                            cur_user: OptCurUserDep, request: Request) -> HTMLResponse:
-    return await _user_page(user, articles_query_dto, cur_user, request)
+async def user_by_slug(user_item: UserBySlugDep, articles_query_dto: ArticleQueryDep,
+                       cur_user: OptCurUserDep, request: Request) -> HTMLResponse:
+    return await _user(user_item, articles_query_dto, cur_user, request)
 
 
 @route("get", "article-by-slugs", response_class=HTMLResponse)
-async def article_page_by_slugs(article: ArticleBySlugsDep, cur_user: OptCurUserDep, request: Request) -> HTMLResponse:
-    return await _article_page(article, cur_user, request)
+async def article_by_slugs(article_item: ArticleBySlugsDep, cur_user: OptCurUserDep, request: Request) -> HTMLResponse:
+    return await _article(article_item, cur_user, request)
 
 
 @route("get", "articles-by-slugs", response_class=HTMLResponse)
-async def articles_page_by_slugs(query_dto: ArticleQueryBySlugsDep, cur_user: OptCurUserDep) -> HTMLResponse:
-    return await _articles_page(query_dto, cur_user)
+async def articles_by_slugs(query_dto: ArticleQueryBySlugsDep, cur_user: OptCurUserDep) -> str:
+    return await _articles(query_dto, cur_user)
 
 
 @route("get", "legacy-posts")
@@ -663,107 +685,111 @@ async def legacy_articles_redirect(request: Request) -> RedirectResponse:
         path = "/articles" + path[len("/post"):]
     elif path.endswith("/posts"):
         path = path[:-len("/posts")] + "/articles"
-    url = path + (f"?{request.url.query}" if request.url.query else "")
-    return RedirectResponse(url=url, status_code=308)
+    return redirect_with_query(path, request.url.query)
 
 
 @route("get", "contacts", response_class=HTMLResponse)
 async def contacts(cur_user: OptCurUserDep) -> str:
     return get_html_content("contacts.html", {
+        "page_metadata": get_contacts_page_metadata(),
         "cur_user": cur_user
     })
 
 
 @route("get", "edit-topic", response_class=HTMLResponse)
-async def edit_topic(topic: TopicDep, cur_user: CurUserDep) -> str:
-    verify_authorization(cur_user, Permission.UPDATE_TOPIC, topic)
+async def edit_topic(topic_item: TopicDep, cur_user: CurUserDep) -> str:
+    verify_authorization(cur_user, Permission.UPDATE_TOPIC, topic_item)
     return get_html_content("edit-topic.html", {
+        "page_metadata": get_edit_topic_page_metadata(topic_item),
         "cur_user": cur_user,
-        "topic": topic,
+        "topic": topic_item,
     })
 
 
 @route("get", "edit-category", response_class=HTMLResponse)
-async def edit_category(category: CategoryDep, cur_user: CurUserDep) -> str:
+async def edit_category(category_item: CategoryDep, cur_user: CurUserDep) -> str:
     verify_authorization(cur_user, Permission.UPDATE_CATEGORY)
     return get_html_content("edit-category.html", {
+        "page_metadata": get_edit_category_page_metadata(category_item),
         "cur_user": cur_user,
-        "category": category,
+        "category": category_item,
     })
 
 
-async def _users_page(query_dto: UserQueryDep, cur_user: OptCurUserDep) -> HTMLResponse:
+async def _users(query_dto: UserQueryDep, cur_user: OptCurUserDep) -> str:
+    user_items = await to_thread(get_users, query_dto, cur_user, cards_only=True)
     return get_html_content("users.html", {
+        "page_metadata": get_users_page_metadata(query_dto, user_items),
         "cur_user": cur_user,
         "user_query": query_dto,
-        "users": await to_thread(get_users, query_dto, cur_user, cards_only=True)
+        "users": user_items,
     })
 
 
 @route("get", "users", response_class=HTMLResponse)
-async def users_page(query_dto: UserQueryDep, cur_user: OptCurUserDep) -> str:
-    return await _users_page(query_dto, cur_user)
+async def users(query_dto: UserQueryDep, cur_user: OptCurUserDep) -> str:
+    return await _users(query_dto, cur_user)
 
 
 @route("get", "users-by-slugs", response_class=HTMLResponse)
-async def users_page_by_slugs(query_dto: UserQueryBySlugsDep, cur_user: OptCurUserDep) -> HTMLResponse:
-    return await _users_page(query_dto, cur_user)
+async def users_by_slugs(query_dto: UserQueryBySlugsDep, cur_user: OptCurUserDep) -> str:
+    return await _users(query_dto, cur_user)
 
 
-async def _user_page(user: UserDep, articles_query_dto: ArticleQueryDep, cur_user: OptCurUserDep,
-                     request: Request) -> HTMLResponse:
+async def _user(user_item: UserDep, articles_query_dto: ArticleQueryDep, cur_user: OptCurUserDep,
+                request: Request) -> HTMLResponse:
     if cur_user and cur_user.status == UserStatus.BANNED:
         articles_query_dto.status = ArticleStatus.PUBLISHED
         articles_query_dto.offset = None
-    validate_collection_offset(articles_query_dto, "post_user_status_pk", f"POST#{user.id}#{articles_query_dto.status}")
+    validate_collection_offset(articles_query_dto, "post_user_status_pk",
+                               f"POST#{user_item.id}#{articles_query_dto.status}")
     activities_year = request.query_params.get("activities_year")
     activities_year = int(activities_year) if activities_year else None
 
     (
-        articles,
+        article_items,
         user_impression,
         activities,
         topic_subscriptions,
     ) = await asyncio.gather(
-        to_thread(get_latest_articles_by_user, user, articles_query_dto, cur_user, cards_only=True),
-        to_thread(find_user_impression, user, cur_user) if cur_user else asyncio.sleep(0, result=None),
-        to_thread(get_user_activities, user, activities_year),
-        to_thread(get_user_topic_subscriptions, user),
+        to_thread(get_latest_articles_by_user, user_item, articles_query_dto, cur_user, cards_only=True),
+        to_thread(find_user_impression, user_item, cur_user) if cur_user else asyncio.sleep(0, result=None),
+        to_thread(get_user_activities, user_item, activities_year),
+        to_thread(get_user_topic_subscriptions, user_item),
     )
 
-    html_content = get_html_content("user.html", {
+    return HTMLResponse(get_html_content("user.html", {
+        "page_metadata": get_user_page_metadata(user_item, articles_query_dto),
         "cur_user": cur_user,
-        "user": user,
+        "user": user_item,
         "article_query": articles_query_dto,
-        "articles": articles,
+        "articles": article_items,
         "user_impression": user_impression,
         "activities": activities,
         "activities_year": activities_year,
         "topic_subscriptions": topic_subscriptions,
-    })
-    return HTMLResponse(html_content)
+    }))
 
 
 @route("get", "user")
-async def user_page(user: UserDep, articles_query_dto: ArticleQueryDep, cur_user: OptCurUserDep, request: Request):
-    if user.username:
-        url = get_user_url(request, user)
-        if request.url.query:
-            url += f"?{request.url.query}"
-        return RedirectResponse(url, status_code=308)
-    return await _user_page(user, articles_query_dto, cur_user, request)
+async def user(user_item: UserDep, articles_query_dto: ArticleQueryDep, cur_user: OptCurUserDep, request: Request) -> HTMLResponse | RedirectResponse:
+    if user_item.username:
+        url = get_user_url(request, user_item)
+        return redirect_with_query(url, request.url.query)
+    return await _user(user_item, articles_query_dto, cur_user, request)
 
 
 @route("get", "edit-user", response_class=HTMLResponse)
-async def edit_user(user: UserDep, cur_user: CurUserDep) -> str:
+async def edit_user(user_item: UserDep, cur_user: CurUserDep) -> str:
     from login_flow import login_providers
 
-    verify_authorization(cur_user, Permission.UPDATE_USER, user)
+    verify_authorization(cur_user, Permission.UPDATE_USER, user_item)
     if cur_user.status == UserStatus.BANNED:
         raise UserBannedError
     return get_html_content("edit-user.html", {
+        "page_metadata": get_edit_user_page_metadata(user_item),
         "cur_user": cur_user,
-        "user": user,
+        "user": user_item,
         "login_providers": login_providers(),
         "categories": await to_thread(get_categories)
     })
@@ -791,12 +817,14 @@ async def login(request: Request, cur_user: OptCurUserDep) -> HTMLResponse | Red
         if linking:
             redirect_url = get_url(request, 'edit-user', user_id=cur_user.id) + '#integrations'
         return HTMLResponse(get_html_content('email-auth.html', {
-            'cur_user': cur_user, 'meta_title': 'Connect an email login' if linking else 'Sign in with email',
+            "page_metadata": get_email_auth_page_metadata(linking),
+            'cur_user': cur_user,
             'state': state, 'return_url': redirect_url, 'linking': linking,
         }))
     if provider is None:
         return HTMLResponse(get_html_content('login.html', {
-            'cur_user': cur_user, 'meta_title': 'Sign in',
+            "page_metadata": get_login_page_metadata(),
+            'cur_user': cur_user,
             'providers': login_providers(), 'state': state, 'return_url': redirect_url,
         }))
 
@@ -840,13 +868,13 @@ async def login_callback(request: Request) -> RedirectResponse:
 
 
 @route('get', 'auth-complete', response_class=HTMLResponse)
-async def auth_complete(request: Request, cur_user: CurUserDep):
+async def auth_complete(request: Request, cur_user: CurUserDep) -> HTMLResponse:
     from login_flow import get_continuation
 
     pending = await to_thread(get_continuation, cur_user, request)
     return HTMLResponse(get_html_content('auth-complete.html', {
+        "page_metadata": get_auth_complete_page_metadata(),
         'cur_user': cur_user,
-        'meta_title': 'Completing Sign-In',
         'return_url': pending['return_url'],
     }), headers={'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex, nofollow',
                  'Referrer-Policy': 'no-referrer'})
@@ -871,7 +899,7 @@ async def logout(request: Request, cur_user: OptCurUserDep) -> RedirectResponse:
 
 
 @route("get", "logout-callback", response_class=RedirectResponse)
-async def logout_callback(request: Request):
+async def logout_callback(request: Request) -> RedirectResponse:
     from web_utils import get_auth_return_url
 
     response = RedirectResponse(get_auth_return_url(request, request.cookies.get("redirect_url")))
@@ -881,28 +909,31 @@ async def logout_callback(request: Request):
 
 
 @route("get", "account-deletion", response_class=HTMLResponse)
-async def account_deletion(cur_user: OptCurUserDep):
-    return get_html_content("account-deletion.html", {"cur_user": cur_user})
+async def account_deletion(cur_user: OptCurUserDep) -> str:
+    return get_html_content("account-deletion.html", {
+        "page_metadata": get_account_deletion_page_metadata(),
+        "cur_user": cur_user,
+    })
 
 
 @route("get", "account-deletion-status", response_class=HTMLResponse)
-async def account_deletion_status(code: str):
-    import re
+async def account_deletion_status(code: str) -> HTMLResponse:
     from shared_utils import get_dynamodb_item
 
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", code):
         raise HTTPException(404)
-    state = get_dynamodb_item("ACCOUNT_DELETE#" + code, "META", consistent_read=True)
+    state = await to_thread(get_dynamodb_item, "ACCOUNT_DELETE#" + code, "META", consistent_read=True)
     seen = set()
     while state and state.get("state") == "linked":
         target = state["code"]
         if target in seen:
             raise HTTPException(500)
         seen.add(target)
-        state = get_dynamodb_item("ACCOUNT_DELETE#" + target, "META", consistent_read=True)
+        state = await to_thread(get_dynamodb_item, "ACCOUNT_DELETE#" + target, "META", consistent_read=True)
     if not state:
         raise HTTPException(404)
     return HTMLResponse(get_html_content("account-deletion-status.html", {
+        "page_metadata": get_account_deletion_status_page_metadata(),
         "complete": state["state"] == "complete",
         "deletion_code": code,
     }), headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
@@ -912,6 +943,7 @@ async def account_deletion_status(code: str):
 @route("get", "policy", response_class=HTMLResponse)
 async def policy(cur_user: OptCurUserDep) -> str:
     return get_html_content("policy.html", {
+        "page_metadata": get_policy_page_metadata(),
         "cur_user": cur_user,
     })
 
@@ -919,6 +951,7 @@ async def policy(cur_user: OptCurUserDep) -> str:
 @route("get", "rules", response_class=HTMLResponse)
 async def rules(cur_user: OptCurUserDep) -> str:
     return get_html_content("rules.html", {
+        "page_metadata": get_rules_page_metadata(),
         "cur_user": cur_user,
     })
 
@@ -926,6 +959,7 @@ async def rules(cur_user: OptCurUserDep) -> str:
 @route("get", "terms", response_class=HTMLResponse)
 async def terms(cur_user: OptCurUserDep) -> str:
     return get_html_content("terms.html", {
+        "page_metadata": get_terms_page_metadata(),
         "cur_user": cur_user,
     })
 
@@ -933,6 +967,7 @@ async def terms(cur_user: OptCurUserDep) -> str:
 @route("get", "earn", response_class=HTMLResponse)
 async def contribute(cur_user: OptCurUserDep) -> str:
     return get_html_content("earn.html", {
+        "page_metadata": get_earn_page_metadata(),
         "cur_user": cur_user,
     })
 
@@ -941,52 +976,60 @@ async def contribute(cur_user: OptCurUserDep) -> str:
 async def utils(cur_user: CurUserDep) -> str:
     verify_authorization(cur_user, Permission.UTILS)
     return get_html_content("utils.html", {
+        "page_metadata": get_utils_page_metadata(),
         "cur_user": cur_user,
     })
 
 
 @route('post', 'user-support-link')
-async def user_support_link(user: UserDep, link_id: str, request: Request, cur_user: OptCurUserDep):
-    from web_utils import redirect_creator_link
-    return redirect_creator_link(user, link_id, request, cur_user, kind='support')
+async def user_support_link(user_item: UserDep, link_id: str, request: Request, cur_user: OptCurUserDep):
+    return redirect_creator_link(user_item, link_id, request, cur_user, kind='support')
 
 
 @route('post', 'article-support-link')
-async def article_support_link(article: ArticleDep, link_id: str, request: Request, cur_user: OptCurUserDep):
-    from shared_utils import get_user
-    from web_utils import redirect_creator_link
-    return redirect_creator_link(get_user(article.owner_id), link_id, request, cur_user, article, kind='support')
+async def article_support_link(article_item: ArticleDep, link_id: str, request: Request, cur_user: OptCurUserDep):
+    owner = await to_thread(find_user, article_item.owner_id)
+    if owner is None or owner.status != UserStatus.ACTIVE:
+        raise HTTPException(404)
+    return redirect_creator_link(owner, link_id, request, cur_user, article_item, kind='support')
 
 
 @route("get", "notification-center", response_class=HTMLResponse)
-async def notification_center(request: Request, cur_user: CurUserDep):
+async def notification_center(request: Request, cur_user: CurUserDep) -> HTMLResponse:
     from site_notifications import get_site_notifications
 
     page = await to_thread(get_site_notifications, cur_user, limit=request.query_params.get("limit", 20),
                            offset=request.query_params.get("offset"))
-    context = {**page, "cur_user": cur_user, "limit": int(request.query_params.get("limit", 20))}
-    return HTMLResponse(get_html_content("notification-center.html", context),
-                        headers={"Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow"})
+    return HTMLResponse(get_html_content("notification-center.html", {
+        "page_metadata": get_notification_center_page_metadata(),
+        **page, "cur_user": cur_user, "limit": int(request.query_params.get("limit", 20)),
+    }), headers={"Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow"})
 
 
 @route("get", "direct-messages", response_class=HTMLResponse)
-async def direct_messages_page(request: Request, cur_user: CurUserDep):
+async def direct_messages(request: Request, cur_user: CurUserDep) -> HTMLResponse:
     from direct_messages import get_message_inbox
 
-    page = await to_thread(get_message_inbox, cur_user, limit=request.query_params.get("limit", 20),
-                           offset=request.query_params.get("offset"))
-    return HTMLResponse(get_html_content("direct-messages.html", {**page, "viewer": cur_user, "cur_user": cur_user, "limit": int(request.query_params.get("limit", 20))}),
-                        headers={"Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow"})
+    page = await get_message_inbox(cur_user, limit=request.query_params.get("limit", 20),
+                                   offset=request.query_params.get("offset"))
+    return HTMLResponse(get_html_content("direct-messages.html", {
+        "page_metadata": get_direct_messages_page_metadata(),
+        **page, "viewer": cur_user, "cur_user": cur_user, "limit": int(request.query_params.get("limit", 20)),
+    }), headers={"Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow"})
 
 
 @route("get", "direct-conversation", response_class=HTMLResponse)
-async def direct_conversation_page(user_id: str, request: Request, cur_user: CurUserDep):
+async def direct_conversation(user_id: str, request: Request, cur_user: CurUserDep) -> HTMLResponse:
     from direct_messages import can_send_message, get_direct_messages, message_peer
 
     peer = await to_thread(message_peer, cur_user, user_id)
-    page = await to_thread(get_direct_messages, cur_user, user_id, limit=request.query_params.get("limit", 30),
-                           offset=request.query_params.get("offset"))
+    page, messaging_available = await asyncio.gather(
+        to_thread(get_direct_messages, cur_user, user_id, limit=request.query_params.get("limit", 30),
+                  offset=request.query_params.get("offset")),
+        to_thread(can_send_message, cur_user, peer),
+    )
     return HTMLResponse(get_html_content("direct-conversation.html", {
+        "page_metadata": get_direct_conversation_page_metadata(peer),
         **page, "peer": peer, "viewer": cur_user, "cur_user": cur_user,
-        "messaging_available": await to_thread(can_send_message, cur_user, peer),
+        "messaging_available": messaging_available,
     }), headers={"Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow"})

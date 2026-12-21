@@ -16,6 +16,7 @@ sys.path.insert(0, str(project_root / "web-lambda"))
 from web import Application, TrailingSlashMiddleware, Request, Response
 from lambda_adapter import _invoke
 import shared_utils
+import web_utils
 import api_utils
 from redirect_dtos import UpsertRedirectDTO
 
@@ -30,7 +31,11 @@ class StoredRedirectTests(unittest.TestCase):
     def test_redirect_dto_rejects_files_and_non_relative_urls(self):
         invalid_values = (
             {"path": "/old.html", "redirect_to": "/articles"},
-            {"path": "/old-page?source=legacy", "redirect_to": "/articles"},
+            {"path": "/old-page#section", "redirect_to": "/articles"},
+            {"path": "/old-page", "redirect_to": "/%2Fexample.com"},
+            {"path": "/old-page", "redirect_to": "/old-page#section"},
+            {"path": "/old-page", "redirect_to": "/articles%0a"},
+            {"path": "/old-page", "redirect_to": "/%5cexample.com"},
             {"path": "/old-page", "redirect_to": "https://example.com/articles"},
             {"path": "/old-page", "redirect_to": "//example.com/articles"},
         )
@@ -38,20 +43,33 @@ class StoredRedirectTests(unittest.TestCase):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 UpsertRedirectDTO(**values)
 
+    def test_query_specific_redirect_takes_priority_in_one_batch(self):
+        dto = UpsertRedirectDTO(path="/caf%C3%A9?x=1&x=2", redirect_to="/articles?source=legacy")
+        self.assertEqual(dto.path, "/café?x=1&x=2")
+        fallback = {"pk": "REDIRECT#/café", "redirect_to": "/topics"}
+        exact = {"pk": "REDIRECT#" + dto.path, "redirect_to": dto.redirect_to}
+        with patch.object(web_utils, "batch_read_items", return_value=[fallback, exact]) as read:
+            redirect = web_utils.find_redirect("/café", "x=1&x=2")
+        self.assertEqual(redirect, shared_utils.Redirect(dto.path, dto.redirect_to))
+        read.assert_called_once_with([{"pk": exact["pk"], "sk": "META"},
+                                      {"pk": fallback["pk"], "sk": "META"}], consistent_read=False)
+        with patch.object(web_utils, "batch_read_items", return_value=[fallback]):
+            self.assertEqual(web_utils.find_redirect("/café", "x=3"), shared_utils.Redirect("/café", "/topics"))
+
     def test_find_redirect_uses_the_request_path_as_its_key(self):
-        with patch.object(shared_utils, "get_dynamodb_item", return_value={
+        with patch.object(web_utils, "get_dynamodb_item", return_value={
             "pk": "REDIRECT#/old-page",
             "sk": "META",
             "redirect_to": "/articles",
         }) as get_item:
-            redirect = shared_utils.find_redirect("/old-page")
+            redirect = web_utils.find_redirect("/old-page")
 
         self.assertEqual(redirect, shared_utils.Redirect(path="/old-page", redirect_to="/articles"))
         get_item.assert_called_once_with("REDIRECT#/old-page", "META")
 
     def test_find_redirect_returns_none_for_an_unknown_path(self):
-        with patch.object(shared_utils, "get_dynamodb_item", return_value=None):
-            self.assertIsNone(shared_utils.find_redirect("/missing"))
+        with patch.object(web_utils, "get_dynamodb_item", return_value=None):
+            self.assertIsNone(web_utils.find_redirect("/missing"))
 
     def test_upsert_redirect_authorizes_and_writes_the_item(self):
         table = Mock()

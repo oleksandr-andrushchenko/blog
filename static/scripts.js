@@ -176,44 +176,20 @@ $.fn.clearButtonLoading = function () {
     try {
       const u = new URL(url, window.location.origin)
       u.searchParams.set("limit", limit)
-      const homeFeed = container.hasAttribute("data-home-feed")
-      const visited = new Set()
-      let fragment, newOffset
-      do {
-        const offset = btn.dataset.offset
-        visited.add(offset)
-        u.searchParams.set("offset", offset)
-        const resp = await ajaxResponse({url: u.toString(), method: "GET", dataType: "text"})
-        if (!resp.ok) {
-          console.log(`Request failed with status ${resp.status}`)
-          btn.remove()
-          return
-        }
-
-        const content = await resp.text()
-        if (!container.isConnected) return
-        fragment = document.createRange().createContextualFragment(content)
-        // The last fetched card carries the cursor even if it is already visible.
-        newOffset = fragment.lastElementChild?.dataset.offset
-        if (!newOffset || visited.has(newOffset)) newOffset = null
-        if (!homeFeed) break
-
-        const seen = new Set(Array.from(document.querySelectorAll("[data-home-feed] > [data-article-id]"),
-          card => card.dataset.articleId))
-        for (const card of fragment.querySelectorAll(".article[data-article-id]")) {
-          if (seen.has(card.dataset.articleId)) card.remove()
-          else seen.add(card.dataset.articleId)
-        }
-        if (newOffset) btn.dataset.offset = newOffset
-      } while (!fragment.childElementCount && newOffset)
-
-      const newElements = Array.from(fragment.children)
-      if (container.id === "article-comments") {
-        const focused = document.querySelector("[data-focused-comment]")
-        if (focused && newElements.some(element => element.id === "comment-" + focused.dataset.focusedComment)) {
-          focused.remove()
-        }
+      const offset = btn.dataset.offset
+      u.searchParams.set("offset", offset)
+      const resp = await ajaxResponse({url: u.toString(), method: "GET", dataType: "text"})
+      if (!resp.ok) {
+        console.log(`Request failed with status ${resp.status}`)
+        btn.remove()
+        return
       }
+
+      const content = await resp.text()
+      if (!container.isConnected) return
+      const fragment = document.createRange().createContextualFragment(content)
+      const newOffset = fragment.lastElementChild?.dataset.offset
+      const newElements = Array.from(fragment.children)
       const masonry = getMasonryInstance(container)
       container.append(fragment)
 
@@ -222,7 +198,7 @@ $.fn.clearButtonLoading = function () {
         observeMasonryItems(container, masonry)
       }
 
-      if (!newOffset) {
+      if (!newOffset || newOffset === offset) {
         btn.remove()
         return
       }

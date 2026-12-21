@@ -29,54 +29,33 @@ def test_article_html_sanitizer_keeps_allowed_elements_and_drops_unsafe_markup()
     )
 
 
-def test_homepage_directory_counts_resume_and_cache_complete_totals(monkeypatch):
-    monkeypatch.setattr(web_utils, "_directory_totals", {})
-    clock = [0.0]
-    monkeypatch.setattr(web_utils, "monotonic", lambda: clock[0])
-    calls = []
+def test_homepage_statistics_require_initialized_totals(monkeypatch):
+    from site_statistics import get_site_statistics
 
-    def query(**kwargs):
-        assert kwargs["Select"] == "COUNT"
-        assert kwargs["ScanIndexForward"] is False
-        calls.append(kwargs["ExclusiveStartKey"])
-        clock[0] += 0.3
-        if len(calls) == 1:
-            return {"Count": 20, "LastEvaluatedKey": {"pk": "next"}}
-        return {"Count": 5}
-
-    monkeypatch.setattr(web_utils, "get_dynamodb_table", lambda: SimpleNamespace(query=query))
-    preview = [SimpleNamespace(offset=shared_utils.encode_offset({"pk": "first"}))]
-    assert web_utils._directory_count(preview, "topics", None) is None
-    assert web_utils._directory_count(preview, "topics", None) == 26
-    assert web_utils._directory_count(preview, "topics", None) == 26
-    assert calls == [{"pk": "first"}, {"pk": "next"}]
-    clock[0] += 301
-    assert web_utils._directory_count(preview, "topics", None) == 6
-    assert calls[-1] == {"pk": "first"}
-    assert web_utils._directory_count([], "topics", None) == 0
-    assert web_utils._directory_count([SimpleNamespace(offset=None)], "topics", None) == 1
-    assert len(calls) == 3
+    record = {"users_count": 2}
+    monkeypatch.setattr(shared_utils, "get_dynamodb_item", lambda pk, sk, **kwargs: record)
+    assert get_site_statistics() is None
+    record.update(initialized=True, published_articles_count=12, categories_count=4, topics_count=9)
+    assert get_site_statistics().published_articles_count == 12
+    assert get_site_statistics().users_count == 2
 
 
-def test_homepage_popular_preview_refills_after_excluding_latest_articles(monkeypatch):
-    latest = [SimpleNamespace(id="new"), SimpleNamespace(id="also-new")]
-    cursor = shared_utils.encode_offset({"pk": "POST#new", "sk": "META", "post_status_pk": "POST#published",
-                                         "rating_sk": 123})
-    continuation = shared_utils.encode_offset({"pk": "POST#next-popular", "sk": "META",
-                                               "post_status_pk": "POST#published", "rating_sk": 100})
-    candidates = [SimpleNamespace(id="popular"), SimpleNamespace(id="new", offset=cursor)]
-    calls = []
+def test_publication_counts_new_directory_topics_once(monkeypatch):
+    from site_statistics import KEY
 
-    def get_more(query, *, cards_only):
-        assert cards_only
-        calls.append((query.limit, query.offset, query.type))
-        return [SimpleNamespace(id="next-popular", offset=continuation)]
-
-    monkeypatch.setattr(web_utils, "get_popular_articles", get_more)
-    result = web_utils.get_distinct_popular_articles(latest, candidates, 2)
-    assert [article.id for article in result] == ["popular", "next-popular"]
-    assert [article.offset for article in result] == [None, continuation]
-    assert calls == [(1, cursor, "popular")]
+    monkeypatch.setattr(shared_utils, "batch_read_items", lambda keys, **kwargs: [
+        {"pk": "POST_TAG#existing", "tag_type_pk": "POST_TAG"},
+    ])
+    writes = []
+    shared_utils.add_increase_topics_rating_transact(writes, ["existing", "new"], 123)
+    shared_utils.add_update_category_published_count_transact(writes, "systems", 1, 123)
+    statistics, = (write["Update"] for write in writes if write["Update"]["Key"] == KEY)
+    values = statistics["ExpressionAttributeValues"]
+    assert values[":delta_topics_count"] == values[":delta_published_articles_count"] == 1
+    assert values[":delta_revision"] == 1
+    topic_updates = {write["Update"]["Key"]["pk"]: write["Update"] for write in writes}
+    assert "attribute_not_exists" in topic_updates["POST_TAG#new"]["ConditionExpression"]
+    assert ":topic_type_pk" in topic_updates["POST_TAG#existing"]["ConditionExpression"]
 
 
 def test_catalog_preview_excludes_private_stale_and_duplicate_articles(monkeypatch):
@@ -221,22 +200,62 @@ def test_popular_topic_filter_clears_consumed_page_cursors(monkeypatch):
     assert offsets == [None, "next-page", "last-page"]
 
 
-def test_catalog_entries_batch_cards_in_caller_order_and_resolve_old_slugs(monkeypatch):
+def test_topics_batch_in_caller_order_and_resolve_old_slugs(monkeypatch):
     calls = []
 
     def batch(keys, **kwargs):
         calls.append(keys)
-        return [
-            {"pk": "CATEGORY", "sk": "data", "name": "Data"},
-            {"pk": "POST_TAG#db", "sk": "META", "tag_name_sk": "db", "rating_sk": 1},
-        ]
+        return [{"pk": "POST_TAG#db", "sk": "META", "tag_name_sk": "db", "rating_sk": 1}]
 
     monkeypatch.setattr(web_utils, "batch_read_items", batch)
     monkeypatch.setattr(web_utils, "find_topic", lambda slug: SimpleNamespace(slug="new") if slug == "old" else None)
-    topics, categories = web_utils.get_catalog_entries(["old", "missing", "db", "db"], ["deleted", "data"])
-    assert len(calls) == 1 and len(calls[0]) == 5
+    assert web_utils.get_topics_by_slugs([]) == []
+    topics = web_utils.get_topics_by_slugs(["old", "missing", "db", "db"])
+    assert calls == [[{"pk": f"POST_TAG#{slug}", "sk": "META"} for slug in ("old", "missing", "db")]]
     assert [topic.slug if topic else None for topic in topics] == ["new", None, "db", "db"]
-    assert [category.name for category in categories] == ["Data"]
+
+
+def test_categories_batch_in_caller_order_and_skip_missing_rows(monkeypatch):
+    calls = []
+
+    def batch(keys, **kwargs):
+        calls.append(keys)
+        return [{"pk": "CATEGORY", "sk": slug, "name": slug.title()} for slug in ("web", "data")]
+
+    monkeypatch.setattr(web_utils, "batch_read_items", batch)
+    assert web_utils.get_categories_by_slugs([]) == []
+    categories = web_utils.get_categories_by_slugs(["deleted", "data", "web"])
+    assert calls == [[{"pk": "CATEGORY", "sk": slug} for slug in ("deleted", "data", "web")]]
+    assert [category.name for category in categories] == ["Data", "Web"]
+
+
+@pytest.mark.parametrize("focus,exists", [
+    (None, False),
+    ("malformed", False),
+    ("123#deleted", False),
+    ("123#older", True),
+])
+def test_article_comments_start_at_existing_focus_only(monkeypatch, focus, exists):
+    post = SimpleNamespace(id="post", comments_count=60)
+    comments = [SimpleNamespace(id=focus if exists else "456#latest")]
+    reads = []
+    queries = []
+
+    def lookup(pk, sk):
+        reads.append((pk, sk))
+        return {"pk": pk, "sk": sk} if exists else None
+
+    def query(**kwargs):
+        queries.append(kwargs["key_condition_expr"])
+        return comments
+
+    monkeypatch.setattr(shared_utils, "get_dynamodb_item", lookup)
+    monkeypatch.setattr(shared_utils, "query_dynamodb_items", query)
+    assert shared_utils.get_article_comments(post, focus=focus) is comments
+    assert reads == ([("POST#post", "COMMENT#" + focus)] if focus and "#" in focus else [])
+    key = shared_utils.Key("sk")
+    bounds = key.between("COMMENT#", "COMMENT#" + focus) if exists else key.begins_with("COMMENT#")
+    assert queries == [shared_utils.Key("pk").eq("POST#post") & bounds]
 
 
 def test_homepage_comments_use_one_projected_query(monkeypatch):

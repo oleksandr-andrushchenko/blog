@@ -19,7 +19,8 @@ def test_get_topics_delegates_latest_query(monkeypatch):
     expected = ["latest"]
     calls = []
 
-    def get_latest_topics(query_dto):
+    def get_latest_topics(query_dto, *, cards_only):
+        assert not cards_only
         calls.append(query_dto)
         return expected
 
@@ -30,7 +31,7 @@ def test_get_topics_delegates_latest_query(monkeypatch):
 
 
 def test_topics_default_to_alphabetical_without_breaking_legacy_cursors(monkeypatch):
-    monkeypatch.setattr(shared_utils, "get_topics_by_name", lambda query: [query.type])
+    monkeypatch.setattr(shared_utils, "get_topics_by_name", lambda query, *, cards_only: [query.type])
     assert shared_utils.get_topics() == [TopicQueryType.ALPHABETICAL]
     offset = shared_utils.encode_offset(
         {"pk": "POST_TAG#example", "sk": "META", "tag_type_pk": "POST_TAG", "created_at": 1}
@@ -45,7 +46,8 @@ def test_get_topics_delegates_popular_query(monkeypatch):
     expected = ["popular"]
     calls = []
 
-    def get_popular_topics(query_dto):
+    def get_popular_topics(query_dto, *, cards_only):
+        assert not cards_only
         calls.append(query_dto)
         return expected
 
@@ -68,6 +70,23 @@ def test_get_popular_topics_queries_rating_index(monkeypatch):
     assert shared_utils.get_popular_topics(query) == ["popular"]
     assert calls[0]["query_dto"] is query
     assert calls[0]["index_name"] == "TAGS_BY_TYPE_RATING"
+
+
+@pytest.mark.parametrize("sort", list(TopicQueryType))
+def test_topic_cards_only_read_display_fields(monkeypatch, sort):
+    calls = []
+
+    def query(**kwargs):
+        calls.append(kwargs)
+        return []
+
+    monkeypatch.setattr(shared_utils, "query_dynamodb_items", query)
+    shared_utils.get_topics(TopicQueryDTO(type=sort), cards_only=True)
+    assert set(calls[0]["projection"]["ExpressionAttributeNames"].values()) == {
+        "tag_name_sk", "name", "rating_sk", "posts_count", "image_filename", "description",
+    }
+    shared_utils.get_topics(TopicQueryDTO(type=sort))
+    assert calls[1]["projection"] is None
 
 
 def test_topic_directory_includes_topic_content():

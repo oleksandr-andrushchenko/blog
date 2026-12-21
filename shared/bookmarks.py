@@ -34,6 +34,13 @@ def bookmark_states(user, article_ids):
     return {value: value in saved for value in ids}
 
 
+def get_bookmark_ids(pk, limit, cursor):
+    page = query_dynamodb_table(key_condition_expr=Key('pk').eq(pk) & Key('sk').begins_with('BOOKMARK_AT#'),
+                                scan_index_forward=False, limit=limit, exclusive_start_key=cursor,
+                                consistent_read=True, projection_expr="sk")
+    return [item['sk'].rsplit('#', 1)[1] for item in page.get('Items', [])], page.get('LastEvaluatedKey')
+
+
 def list_bookmarks(user, limit=24, offset=None):
     require_bookmark_user(user)
     try:
@@ -57,12 +64,8 @@ def list_bookmarks(user, limit=24, offset=None):
             raise HTTPException(422, 'Bookmark cursor does not belong to this account')
     matches = []
     while len(matches) < limit:
-        page = query_dynamodb_table(key_condition_expr=Key('pk').eq(pk) & Key('sk').begins_with('BOOKMARK_AT#'),
-                                    scan_index_forward=False, limit=limit - len(matches), exclusive_start_key=cursor,
-                                    consistent_read=True, projection_expr="sk")
-        ids = [item['sk'].rsplit('#', 1)[1] for item in page.get('Items', [])]
+        ids, cursor = get_bookmark_ids(pk, limit - len(matches), cursor)
         matches.extend(get_public_article_cards(ids))
-        cursor = page.get('LastEvaluatedKey')
         if not cursor:
             break
     return {'articles': matches, 'offset': encode_offset(cursor)}

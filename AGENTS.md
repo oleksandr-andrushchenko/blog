@@ -113,8 +113,10 @@
   before applying them and preserve unrelated timestamps, counters and content.
 - Keep category names on article cards. Guard the name when assigning a category and propagate renames through
   the category worker across all article statuses. Use `scripts/backfill_category_snapshots.py` for historical
-  labels. Batch current topic and category cards when rendering their descriptions, counts or covers, preserving
+  labels. Batch current topic and category cards separately when rendering their descriptions, counts or covers, preserving
   caller order, missing topic positions and legacy redirects.
+- Maintain `SITE / STATISTICS` in the same transactions as publication and directory membership changes.
+  Merge deltas into one update per transaction. See README.md for the revision-guarded rollout.
 - Load homepage discussions in parallel with the other sections using one descending, projected
   `POST_COMMENTS_BY_CREATED_AT` query, limit three, without hydration or pagination. Only public discussions
   carry `post_comment_pk`. Store commenter identity in `user_id` and `user_username`, article owner identity in
@@ -134,6 +136,13 @@
   `get_config()`. Keep direct environment reads in central configuration or explicit process-bootstrap code.
 - Template request state belongs in `template_request` (a `ContextVar`), never in cached Jinja environment globals.
   Pass requests explicitly to error rendering when exception handling can occur after middleware resets the context.
+
+- For managed 404 redirects, match the exact path and raw query before a path-only fallback.
+  Exact rules use just their configured destination. Path-only rules forward repeated query values
+  before the destination fragment. Keep redirect sources within DynamoDB’s partition key byte limit.
+- Keep authenticated pages private and non-cacheable in the web middleware. Reserve full topic
+  records for detail pages, editing and data APIs. Initial topic cards and API fragments use the
+  same projection including the visible description and cover.
 
 ## Authentication redirects
 
@@ -167,7 +176,7 @@
 - Serve web assets and store web uploads under the repository-level `static` directory, exposed at `/static`.
 - When changing `static/styles.css`, increment `CSS_CACHE_COUNTER` in `.env.prod`; when changing
   `static/scripts.js`, `forms.js`, `topic-input.js`, or `notifications.js`, increment `JS_CACHE_COUNTER` in `.env.prod`.
-- Use Bootstrap `bg-dark-subtle` for homepage and creator page jumbotrons and creator support cards.
+- Use Bootstrap `bg-primary-subtle` for homepage and creator page jumbotrons and creator support cards.
   On these backgrounds, use `btn-dark` for primary and support actions and `btn-secondary` for secondary actions.
 - Prefer native Bootstrap classes and components for UI changes; avoid modifying `static/styles.css` unless the requirement cannot be implemented cleanly with Bootstrap.
 - Generate responsive Bootstrap grid sizes with the Jinja `row_classes` and `col_classes` filters rather than
@@ -184,8 +193,8 @@
   Bootstrap defaults and make no font requests; keep typography out of hardcoded styles.
 - Do not underline non-link headings. Apply link decoration to anchors rather than heading containers.
 - Keep article, category and topic H1 panels borderless. Place collection browsing links below their
-  lists and pagination controls. Homepage article feeds use independent manual pagination and deduplicate
-  appended cards by article ID while retaining the response cursor.
+  lists and pagination controls. Homepage article feeds use independent manual pagination. Allow the same
+  article in both latest and popular results, including on subsequent pages.
 - Add a short, muted paragraph below a public section heading only when it explains something the heading
   and controls do not convey. Keep `mb-0` on the heading and action row when a paragraph follows.
   Otherwise put the spacing on the heading or its action row.
@@ -195,6 +204,8 @@
   querying persistence so malformed API offsets return 422 instead of 500. Web GET/HEAD requests containing
   `offset` redirect to the same URL without that parameter before page rendering or legacy redirects; preserve other
   query parameters, including repeated filters. Pagination belongs only to API endpoints.
+- Article comment links use `get_article_comments(..., focus=...)`. Start the descending page at an
+  existing target and use the normal cursor for older comments. Missing targets show the latest page.
 - Guest article reactions link to login with the current path and query as the return destination. Keep donation links
   public in the article sidebar directly after the author section. Render other article actions once in the compact
   article-controls group.
@@ -217,9 +228,7 @@
 - Category directory prefix search uses the shared category cards and a private, no-store API fragment. Match
   display names or slugs case-insensitively, and preserve the selected sort when clearing a prefix. Popularity
   orders by published article count with alphabetical ties. Filtered directory pages use the unfiltered canonical URL.
-- The homepage's ranked preview excludes the articles in the initial latest preview and fills remaining slots from
-  ranking pages. It keeps the latest listing cursor independent. Article social metadata falls back from its own
-  cover to its category cover, then the site image.
+- Article social metadata falls back from its own cover to its category cover, then the site image.
 - Article listing category controls load the category catalog for their options. Omit an empty
   category on form serialization; it is not a valid slug. Filter behavior is covered by `tests/test_article_filters_ui.cjs`.
 - Initialize Masonry through `data-masonry-options` rather than its `data-masonry` auto-initialization; keep initial and
@@ -348,6 +357,8 @@
 - Optional watermarks apply only through `upload-article-image`, used by the article editor. Generic uploads stay
   unmarked. Save originals before publishing branded bytes, outside the public static directory or in the separate
   private originals bucket. Preserve animated files.
+- Use the shared article, category, topic, user and static page eligibility functions for both robots metadata
+  and sitemap generation. Keep web copy in the web Lambda and sitemap traversal in `api-lambda/sitemap_generation.py`.
 - Sitemap generation returns 202 and runs in `sitemap_handler.handler`. Its worker shares the API artifact; refreshing
   that worker after API bundle changes requires an explicitly authorized infrastructure update.
 - Google sitemap submission uses the Search Console Domain property configured by
@@ -627,6 +638,8 @@
 - Detail guides store optional search titles, long descriptions, use cases, engineering tips, FAQ entries,
   resource links, and official websites. Keep editable guides plain text, validate HTTP(S) URLs, and use
   `--guides` to include the optional fields in reviewed catalog metadata plans.
+- Call a dedicated metadata generator for each page. Keep independent entity reads in separate
+  functions and run them concurrently in web controllers.
 - Web-owned page metadata composes existing article previews and profile headline/about values; do not
   add duplicate stored description fields to articles/users. Do not use a single-entity search summary
   for a topic/category intersection.

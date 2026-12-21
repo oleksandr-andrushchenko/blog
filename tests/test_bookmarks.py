@@ -158,9 +158,9 @@ def test_bookmark_validation_guest_signup_and_banned_accounts(library):
     private(get(guest, '/bookmarks'), 401)
     html = guest.get(WEB_TEST_BASE_URL + '/articles/' + ids[0], timeout=30)
     assert html.status_code == 200, html.text
-    signup = PyQuery(html.text)('a[aria-label="Sign up to bookmark this article"]')
+    signup = PyQuery(html.text)('a[data-auth-action="bookmark"]')
     assert signup and signup.attr('href').startswith('/login?') and 'redirect_url=' in signup.attr('href')
-    assert signup('span').eq(0).text() == 'Bookmark'
+    assert signup('span').eq(1).text() == 'Bookmark'
     assert signup.attr('title') == 'Sign up to bookmark this article'
     private(post(reader, '/bookmarks/' + ids[0], json={'saved': 'true'}), 422)
     private(post(reader, '/bookmarks/status', json={'article_ids': ids * 34}), 422)

@@ -17,7 +17,9 @@ import shared_utils
 from category_dtos import UpdateCategoryDTO
 from enrich_catalog_descriptions import apply_record, proposal
 from shared_utils import topic_from_dynamodb, category_from_dynamodb, get_dynamodb_table
-from page_metadata import get_articles_page_metadata, get_topics_page_metadata, description_summary
+from article_metadata import get_articles_page_metadata
+from catalog_metadata import get_topics_page_metadata
+from metadata_common import description_summary
 from query_dtos import ArticleQueryDTO, CategoryQueryDTO, TopicQueryDTO
 
 COPY = {'description': 'Understand data placement and consistency across replicas',
@@ -91,16 +93,16 @@ def test_reviewed_guide_compares_authored_values_before_applying():
 
 def test_collection_uses_visible_description_and_separate_search_summary():
     topic = topic_from_dynamodb({'tag_name_sk': 'replication', 'rating_sk': 1, **COPY})
-    result = get_articles_page_metadata({'article_query': ArticleQueryDTO(topics=[topic.slug]), 'topic': topic})
+    result = get_articles_page_metadata(ArticleQueryDTO(topics=[topic.slug]), [], topic=topic)
     assert result['subtitle'] == COPY['description']
     assert result['description'] == COPY['meta_description']
     assert result['heading'] == 'Replication Articles'
     category = category_from_dynamodb('data', {'name': 'Data', **COPY})
-    result = get_articles_page_metadata({'article_query': ArticleQueryDTO(category='data'), 'category': category})
+    result = get_articles_page_metadata(ArticleQueryDTO(category='data'), [], category=category)
     assert result['subtitle'] == COPY['description']
     assert result['description'] == COPY['meta_description']
-    intersection = get_articles_page_metadata({'article_query': ArticleQueryDTO(category='data', topics=['replication']),
-                                              'category': category, 'topic': topic})
+    intersection = get_articles_page_metadata(ArticleQueryDTO(category='data', topics=['replication']), [],
+                                              category=category, topic=topic)
     assert intersection['description'] != COPY['meta_description']
     assert 'Replication' in intersection['description'] and 'Data' in intersection['description']
 
@@ -198,7 +200,7 @@ def test_category_creation_accepts_separate_copy_and_validates_before_writes(mon
 
 @pytest.mark.parametrize('count,expected', [(None, ''), (True, ''), ('200', ''), (0, ''), (15, ''), (16, '16+ '), (1200, '1,200+ ')])
 def test_search_title_counts_use_known_totals_only(count, expected):
-    from page_metadata import count_prefix
+    from metadata_common import count_prefix
     assert count_prefix(count) == expected
 
 
@@ -209,8 +211,8 @@ def test_catalog_counts_never_leak_to_intersections_or_private_status():
                             (ArticleQueryDTO(topics=['replication']), '100+ '),
                             (ArticleQueryDTO(category='data', topics=['replication']), ''),
                             (ArticleQueryDTO(category='data', status='unpublished'), '')]:
-        result = get_articles_page_metadata({'article_query': query, 'category': category if query.category else None,
-                                             'topic': topic if query.topics else None})
+        result = get_articles_page_metadata(query, [], category=category if query.category else None,
+                                            topic=topic if query.topics else None)
         assert result['title'].startswith(expected or result['heading'])
         assert not result['heading'][0].isdigit()
         if query.category and query.topics:
@@ -220,15 +222,15 @@ def test_catalog_counts_never_leak_to_intersections_or_private_status():
 
 
 def test_topic_search_and_profile_search_titles():
-    from page_metadata import page_metadata_for
+    from user_metadata import get_user_page_metadata
     from types import SimpleNamespace
     search = get_topics_page_metadata(TopicQueryDTO(prefix='api'))
     assert search['heading'] == 'Search Topics'
     assert search['title'].startswith('Search System Design Topics')
-    user = SimpleNamespace(name='A Writer', username='writer', published_articles_count=200, headline='Engineer', about='')
-    profile = page_metadata_for('user.html', {'user': user, 'article_query': ArticleQueryDTO()})
+    user = SimpleNamespace(name='A Writer', username='writer', status='active', published_articles_count=200, headline='Engineer', about='')
+    profile = get_user_page_metadata(user, ArticleQueryDTO())
     assert profile['title'].startswith('200+ Articles by A Writer')
-    private = page_metadata_for('user.html', {'user': user, 'article_query': ArticleQueryDTO(status='unpublished')})
+    private = get_user_page_metadata(user, ArticleQueryDTO(status='unpublished'))
     assert not private['title'].startswith('200+')
     assert '200+' not in private['description']
 
@@ -236,6 +238,6 @@ def test_topic_search_and_profile_search_titles():
 def test_creator_summary_mentions_only_available_providers(monkeypatch):
     import page_metadata
     monkeypatch.setattr(page_metadata, 'get_publisher_enabled', lambda provider: provider == 'pinterest')
-    result = page_metadata.page_metadata_for('earn.html', {})
+    result = page_metadata.get_earn_page_metadata()
     assert 'Pinterest' in result['description']
     assert 'Threads' not in result['description'] and 'Telegram' not in result['description']

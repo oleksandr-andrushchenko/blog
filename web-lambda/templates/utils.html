@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 
 {% set title = "Utils" %}
-{% set meta_robots = "noindex, nofollow" %}
+{% set meta_robots = page_metadata.robots %}
 {% set meta_title = page_metadata.title %}
 {% set meta_desc = page_metadata.description %}
 {% set meta_canonical_url = url("utils", absolute=True) %}
@@ -108,6 +108,7 @@
 
                     <p class="small text-secondary mb-3">
                         Permanently redirect a missing page to its current root-relative URL.
+                        Include a query string to match it exactly. A path alone forwards the original query.
                     </p>
 
                     <form id="upsert-redirect-form" novalidate>

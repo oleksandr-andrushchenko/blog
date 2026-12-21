@@ -6,7 +6,7 @@
 
 
 {% set title = page_metadata.heading %}
-{% set meta_robots = "noindex, follow" if user_query.offset or user_query.status != UserStatus.ACTIVE else "index, follow" %}
+{% set meta_robots = page_metadata.robots %}
 {% set subtitle = page_metadata.subtitle %}
 {% set meta_title = page_metadata.title %}
 {% set meta_canonical_url = users_url(query=user_query, offset=None, absolute=True) %}

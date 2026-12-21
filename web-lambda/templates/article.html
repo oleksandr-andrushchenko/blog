@@ -11,7 +11,7 @@
 {% set meta_desc = page_metadata.description %}
 {% set meta_title = page_metadata.title %}
 {% set meta_author = author.name %}
-{% set meta_robots = "index, follow" if article.status == ArticleStatus.PUBLISHED else "noindex, nofollow" %}
+{% set meta_robots = page_metadata.robots %}
 {% set og_type = "article" %}
 {% set meta_canonical_url = article_canonical_url %}
 {% set og_url = meta_canonical_url %}
@@ -200,20 +200,9 @@
                 {% include "fragments/article-comment-form.html" %}
             {% endif %}
 
-            {% if focused_comment %}
-                <div data-focused-comment="{{ focused_comment.id | replace('#', '-') }}">
-                    {% with article_comment=focused_comment %}
-                        {% include "fragments/article-comment.html" %}
-                    {% endwith %}
-                </div>
-            {% elif unavailable_comment %}
-                <p id="comment-{{ unavailable_comment }}" class="small text-secondary">This comment is unavailable.</p>
-            {% endif %}
             {% if comments %}
                 <div id="article-comments" class="{{ {"def": 1} | row_classes }} g-2 mb-2">
-                    {% with article_comments=comments %}
-                        {% include "fragments/article-comments.html" %}
-                    {% endwith %}
+                    {% include "fragments/article-comments.html" %}
                 </div>
 
                 {% with limit=comments_query.limit,

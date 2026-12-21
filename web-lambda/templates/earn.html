@@ -7,7 +7,7 @@
 {% set h1 = "Share Your Knowledge. Earn Support for Your Work" %}
 
 {% set meta_title = page_metadata.title %}
-{% set meta_robots = "index, follow" %}
+{% set meta_robots = page_metadata.robots %}
 {% set meta_canonical_url = url("earn", absolute=True) %}
 {% set meta_desc = page_metadata.description %}
 
@@ -42,7 +42,7 @@
     {% set setup_url = url("edit-user", user_id=cur_user.id) ~ "#earn" if cur_user else url("login", redirect_url=url("earn")) %}
     {% set integrations_url = url("edit-user", user_id=cur_user.id) ~ "#integrations" if cur_user else url("login", redirect_url=url("earn")) %}
     <article class="d-flex flex-column gap-5">
-        <header class="bg-dark-subtle rounded-3 p-4 p-lg-5">
+        <header class="bg-primary-subtle rounded-3 p-4 p-lg-5">
             <p class="fw-semibold">For creators</p>
             <h1 class="display-5 fw-bold">{{ h1 }}</h1>
             <p>Publish system design guides, explain your decisions, and build a portfolio of useful articles.
@@ -90,7 +90,7 @@
                 Earnings are not guaranteed.</p>
         </section>
 
-        <section class="bg-dark-subtle rounded-3 p-4 p-lg-5" aria-labelledby="start-sharing">
+        <section class="bg-primary-subtle rounded-3 p-4 p-lg-5" aria-labelledby="start-sharing">
             <h2 id="start-sharing" class="h3">Your next article could start a conversation</h2>
             <ol class="ps-3 mb-4">
                 <li class="mb-2"><strong>Make it yours.</strong> Add your bio, website, and support links to your profile.</li>

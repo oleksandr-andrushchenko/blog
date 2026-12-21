@@ -27,6 +27,7 @@ from jinja2 import Environment, FileSystemLoader, pass_context, select_autoescap
 
 from starlette.routing import Route
 
+from site_statistics import add_site_counts
 from api_route_metadata import API_URL_ROUTES
 from web_route_metadata import WEB_URL_ROUTES
 from app_config import (
@@ -872,6 +873,9 @@ def jinja2_image_sources(ctx, filename, width=None, height=None, sizes=None, res
     if source_width <= 0 or source_height <= 0:
         return url, width, height, "", ""
 
+    # The local static server has original uploads only, without the CDN image resizer.
+    if not is_prod() and re.fullmatch(r"[0-9a-f-]{36}_\d+x\d+\.webp", filename):
+        return url, width, height, "", ""
     if filename.endswith(".webp") and source_width <= 160:
         return url, width, height, "", ""
     base = url.rsplit("_", 1)[0]
@@ -1197,6 +1201,8 @@ def upsert_user_by_user_token(token: UserTokenDTO, status: UserStatus = UserStat
             add_dynamodb_put_transact(transacts, (f"USER_SLUG#{username}", "META"), {"user_id": user_id},
                                       new_pk_only=True)
         add_dynamodb_put_transact(transacts, (f"USER#{user_id}", "META"), user_item)
+        if status == UserStatus.ACTIVE:
+            add_site_counts(transacts, users_count=1)
         user = user_from_dynamodb(user_item)
 
     add_dynamodb_put_transact(transacts, (f"PROVIDER_USER#{iss}#{token.sub}", "META"), {
@@ -1454,6 +1460,10 @@ def add_delete_topic_combos_transact(transacts: list, article: Article, slug: st
 
 
 def add_increase_topics_rating_transact(transacts: list, topics: list, now):
+    keys = [{"pk": f"POST_TAG#{topic}", "sk": "META"} for topic in topics]
+    indexed = {item["pk"] for item in batch_read_items(keys, projection={"ProjectionExpression": "pk, tag_type_pk"})
+               if item.get("tag_type_pk") == "POST_TAG"}
+    add_site_counts(transacts, topics_count=len(keys) - len(indexed))
     for topic in topics:
         transacts.append({
             "Update": {
@@ -1462,6 +1472,8 @@ def add_increase_topics_rating_transact(transacts: list, topics: list, now):
                     "pk": f"POST_TAG#{topic}",
                     "sk": "META"
                 },
+                "ConditionExpression": ("#new_topic_type_pk = :topic_type_pk" if f"POST_TAG#{topic}" in indexed
+                                        else "attribute_not_exists(#new_topic_type_pk)"),
                 "UpdateExpression": (
                     "SET #new_topic_name_sk = if_not_exists(#new_topic_name_sk, :topic_name_sk), "
                     "    #new_name = if_not_exists(#new_name, :name), "
@@ -1523,6 +1535,7 @@ def add_decrease_topics_rating_transact(transacts: list, topics: list, now):
 
 def add_update_category_published_count_transact(transacts: list, category_slug: str,
                                                  delta: int, now: int) -> None:
+    add_site_counts(transacts, published_articles_count=delta)
     default_count = 0 if delta > 0 else 1
     transacts.append({
         "Update": {
@@ -1873,6 +1886,11 @@ def add_dynamodb_article_update_transact(transacts: list, article: Article, chan
     add_dynamodb_obj_update_transact(transacts, article, (f"POST#{article.id}", "META"),
                                     changes=changes, deltas=deltas, add_updated_at=add_updated_at)
     article.rating = (changes or {}).get('rating_sk', previous.rating) + (deltas or {}).get('rating_sk', 0)
+    if "status" in (changes or {}) and article.status != ArticleStatus.PUBLISHED:
+        update = transacts[-1]["Update"]
+        update["ConditionExpression"] = "#prior_status = :prior_status"
+        update["ExpressionAttributeNames"]["#prior_status"] = "status"
+        update["ExpressionAttributeValues"][":prior_status"] = previous.status
     if article.status != ArticleStatus.PUBLISHED or not (
             {'rating_sk', 'category', 'topics', 'status'} & ((changes or {}).keys() | (deltas or {}).keys())):
         return
@@ -1935,15 +1953,6 @@ def get_dynamodb_item(pk: str, sk: str, *, consistent_read: bool = False) -> dic
     options = {"ConsistentRead": True} if consistent_read else {}
     resp = get_dynamodb_table().get_item(Key={"pk": pk, "sk": sk}, **options)
     return resp.get("Item")
-
-
-def redirect_from_dynamodb(path: str, item: dict[str, Any]) -> Redirect:
-    return Redirect(path=path, redirect_to=item["redirect_to"])
-
-
-def find_redirect(path: str) -> Redirect | None:
-    item = get_dynamodb_item(f"REDIRECT#{path}", "META")
-    return redirect_from_dynamodb(path, item) if item else None
 
 
 def get_user(user_id: str, cur_user: User = None) -> User:
@@ -2115,6 +2124,9 @@ _CARD_FIELDS = (
     "published_at", "redirect_to",
 )
 _CARD_PROJECTION = dynamodb_projection(*_CARD_FIELDS)
+_TOPIC_CARD_PROJECTION = dynamodb_projection(
+    "tag_name_sk", "name", "rating_sk", "posts_count", "image_filename", "description",
+)
 _USER_CARD_PROJECTION = dynamodb_projection(
     "id", "name", "username", "avatar_filename", "headline", "status", "comment", "created_at",
     "followers_count", "following_count", "published_posts_count", "article_comments_given_count",
@@ -2277,15 +2289,23 @@ def get_latest_articles_by_topics(query_dto: ArticleQueryDTO = None, cur_user: U
     return articles
 
 
-def get_article_comments(article: Article, query_dto: ArticleCommentQueryDTO | None = None) -> list[ArticleComment]:
+def get_article_comments(article: Article, query_dto: ArticleCommentQueryDTO | None = None, *,
+                         focus: str | None = None) -> list[ArticleComment]:
     if article.comments_count == 0:
         return []
     if query_dto is None:
         query_dto = ArticleCommentQueryDTO()
 
+    partition = f"POST#{article.id}"
+    sort_key = Key("sk")
+    bounds = sort_key.begins_with("COMMENT#")
+    # Start at a linked comment only if it still exists. Deleted links show the newest page.
+    if (focus and not query_dto.offset and re.fullmatch(r"[0-9]{1,20}#[A-Za-z0-9_-]{1,128}", focus)
+            and get_dynamodb_item(partition, "COMMENT#" + focus)):
+        bounds = sort_key.between("COMMENT#", "COMMENT#" + focus)
     return query_dynamodb_items(
         query_dto=query_dto,
-        key_condition_expr=Key("pk").eq(f"POST#{article.id}") & Key('sk').begins_with(f"COMMENT#"),
+        key_condition_expr=Key("pk").eq(partition) & bounds,
         map_fn=article_comment_from_dynamodb,
     )
 
@@ -2399,16 +2419,19 @@ def get_articles_by_ids(article_ids, *, consistent_read=False, cards_only=False)
     return [mapper(records[identifier]) for identifier in identifiers if identifier in records]
 
 
+def get_undeleted_user_ids(user_ids):
+    if not user_ids:
+        return set()
+    profiles = batch_read_items([{"pk": "USER#" + user_id, "sk": "META"} for user_id in user_ids],
+                                projection={"ProjectionExpression": "pk, deletion_id"})
+    return {item["pk"].removeprefix("USER#") for item in profiles if not item.get("deletion_id")}
+
+
 def get_public_article_cards(article_ids):
     """Resolve current publication and owner deletion state for saved references."""
     articles = get_articles_by_ids(article_ids, consistent_read=True, cards_only=True)
     published = [article for article in articles if article.status == ArticleStatus.PUBLISHED]
-    owners = sorted({article.user_id for article in published})
-    if not owners:
-        return []
-    profiles = batch_read_items([{"pk": "USER#" + owner, "sk": "META"} for owner in owners],
-                                projection={"ProjectionExpression": "pk, deletion_id"})
-    live = {item["pk"].removeprefix("USER#") for item in profiles if not item.get("deletion_id")}
+    live = get_undeleted_user_ids(sorted({article.user_id for article in published}))
     return [article for article in published if article.user_id in live]
 
 
@@ -2584,7 +2607,7 @@ def get_categories(query: CategoryQueryDTO | None = None) -> list[Category]:
     return sorted(categories, key=lambda category: (category.name.casefold(), category.slug))
 
 
-def get_popular_topics(query_dto: TopicQueryDTO = None) -> list[Topic]:
+def get_popular_topics(query_dto: TopicQueryDTO = None, *, cards_only: bool = False) -> list[Topic]:
     if query_dto is None:
         query_dto = TopicQueryDTO()
 
@@ -2593,10 +2616,11 @@ def get_popular_topics(query_dto: TopicQueryDTO = None) -> list[Topic]:
         index_name="TAGS_BY_TYPE_RATING",
         key_condition_expr=Key("tag_type_pk").eq("POST_TAG"),
         map_fn=topic_from_dynamodb,
+        projection=_TOPIC_CARD_PROJECTION if cards_only else None,
     )
 
 
-def get_topics_by_name(query_dto: TopicQueryDTO = None) -> list[Topic]:
+def get_topics_by_name(query_dto: TopicQueryDTO = None, *, cards_only: bool = False) -> list[Topic]:
     if query_dto is None:
         query_dto = TopicQueryDTO()
     condition = Key("tag_type_pk").eq("POST_TAG")
@@ -2608,10 +2632,11 @@ def get_topics_by_name(query_dto: TopicQueryDTO = None) -> list[Topic]:
         key_condition_expr=condition,
         scan_index_forward=True,
         map_fn=topic_from_dynamodb,
+        projection=_TOPIC_CARD_PROJECTION if cards_only else None,
     )
 
 
-def get_latest_topics(query_dto: TopicQueryDTO = None) -> list[Topic]:
+def get_latest_topics(query_dto: TopicQueryDTO = None, *, cards_only: bool = False) -> list[Topic]:
     if query_dto is None:
         query_dto = TopicQueryDTO(type=TopicQueryType.LATEST)
 
@@ -2620,17 +2645,18 @@ def get_latest_topics(query_dto: TopicQueryDTO = None) -> list[Topic]:
         index_name="TAGS_BY_TYPE_CREATED_AT",
         key_condition_expr=Key("tag_type_pk").eq("POST_TAG"),
         map_fn=topic_from_dynamodb,
+        projection=_TOPIC_CARD_PROJECTION if cards_only else None,
     )
 
 
-def get_topics(query_dto: TopicQueryDTO = None) -> list[Topic]:
+def get_topics(query_dto: TopicQueryDTO = None, *, cards_only: bool = False) -> list[Topic]:
     if query_dto is None:
         query_dto = TopicQueryDTO()
     if query_dto.prefix or query_dto.type == TopicQueryType.ALPHABETICAL:
-        return get_topics_by_name(query_dto)
+        return get_topics_by_name(query_dto, cards_only=cards_only)
     if query_dto.type == TopicQueryType.POPULAR:
-        return get_popular_topics(query_dto)
-    return get_latest_topics(query_dto)
+        return get_popular_topics(query_dto, cards_only=cards_only)
+    return get_latest_topics(query_dto, cards_only=cards_only)
 
 
 def find_topic_slug_item(slug: str) -> dict[str, Any] | None:
@@ -2696,7 +2722,7 @@ def get_latest_users(query_dto: UserQueryDTO = None, cur_user: User = None, *, c
 
 def get_users(query_dto: UserQueryDTO = None, cur_user: User = None, *, cards_only=False) -> list[User]:
     if query_dto is None:
-        query_dto = ArticleQueryDTO()
+        query_dto = UserQueryDTO()
     if query_dto.type == UserQueryType.POPULAR:
         return get_popular_users(query_dto, cur_user, cards_only=cards_only)
     return get_latest_users(query_dto, cur_user, cards_only=cards_only)

@@ -16,8 +16,8 @@
     <h2 id="homepage-how-it-works" class="h5">How it works</h2>
     <div class="{{ {"def": 1, "sm": 2, "lg": 4} | row_classes }} g-2">
         {% call guide_card('search', 'Find a problem') %}
-            Browse <a class="link-secondary" href="{{ url('categories') }}">categories</a> or pick a
-            <a class="link-secondary" href="{{ url('topics') }}">topic</a> such as caching or API design.
+            Browse <a class="link-body-emphasis" href="{{ url('categories') }}">categories</a> or pick a
+            <a class="link-body-emphasis" href="{{ url('topics') }}">topic</a> such as caching or API design.
         {% endcall %}
         {% call guide_card('sliders', 'Set your constraints') %}
             Estimate how much traffic to expect and how long a request can take.
@@ -58,7 +58,7 @@
             and can connect articles across categories.
         {% endcall %}
         {% call accordion_item('home-faq', 'bell', 'How do I follow a topic?', icon='bell') %}
-            Sign in, open a topic from the <a class="link-secondary" href="{{ url('topics') }}">topic directory</a>, and select Subscribe
+            Sign in, open a topic from the <a class="link-body-emphasis" href="{{ url('topics') }}">topic directory</a>, and select Subscribe
             to get updates about new articles on that subject.
         {% endcall %}
         {% call accordion_item('home-faq', 'clipboard-check', 'Can I use SysDesPro to prepare for interviews?', icon='clipboard-check') %}
@@ -70,7 +70,7 @@
             then decide what you would measure before adding a cache or splitting the service.
         {% endcall %}
         {% call accordion_item('home-faq', 'pencil', 'Can I contribute an article?', icon='pencil') %}
-            Yes. <a class="link-secondary" href="{{ url('new-article') if cur_user else url('login', redirect_url=url('new-article')) }}"{% if not cur_user %} rel="nofollow"{% endif %}>Start an article</a>
+            Yes. <a class="link-body-emphasis" href="{{ url('new-article') if cur_user else url('login', redirect_url=url('new-article')) }}"{% if not cur_user %} rel="nofollow"{% endif %}>Start an article</a>
             about an engineering problem, the options you considered, and the reasoning behind your design.
         {% endcall %}
     </div>

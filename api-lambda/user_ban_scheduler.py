@@ -9,6 +9,7 @@ from botocore.exceptions import ClientError
 from app_config import config, is_prod
 from moderation_email import deliver_local, queue_email
 from query_dtos import UserStatus
+from site_statistics import add_site_counts
 from shared_utils import (
     DynamoDBTransactionError, add_dynamodb_delete_transact, add_dynamodb_update_transact,
     dynamodb_transact_write, get_dynamodb_item, logger, utc_now,
@@ -79,6 +80,7 @@ def run_event(event):
         ':banned': UserStatus.BANNED, ':schedule_id': schedule_id, ':now': now,
     })
     add_dynamodb_delete_transact(writes, key)
+    add_site_counts(writes, users_count=1)
     email_key = queue_email(writes, user_id, 'expired')
     try:
         dynamodb_transact_write(writes)

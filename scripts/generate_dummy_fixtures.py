@@ -15,6 +15,7 @@ from article_dtos import (
     UpdateArticleStatusDTO, UpdateTopicDTO,
 )
 from basic_dtos import ContactMessageDTO
+from backfill_site_statistics import rebuild as rebuild_site_statistics
 from bookmark_service import set_bookmark
 from category_dtos import UpdateCategoryDTO
 from creator_click_service import record_creator_link_click
@@ -24,7 +25,7 @@ from engagement_service import PUBLISH_CHANNELS, SHARE_CHANNELS, record_article_
 from query_dtos import ArticleStatus, UserStatus
 from shared_utils import (
     Permission, add_dynamodb_put_transact, dynamodb_transact_write, find_topic, get_article,
-    get_dummy_user_token, get_static_url, get_url, get_user, upsert_user_by_user_token, utc_now,
+    get_dummy_user_token, get_dynamodb_table, get_static_url, get_url, get_user, upsert_user_by_user_token, utc_now,
 )
 from site_notification_service import mark_site_notification_read, record_presence
 from site_notifications import get_site_notifications
@@ -98,6 +99,7 @@ FIXTURE_EVENT_DRIVEN_GUIDE = {
 def create_dummy_fixtures(req=None, *, minimal=False, seed=None) -> None:
     if is_prod():
         return
+    rebuild_site_statistics(get_dynamodb_table(), apply=True)
     if seed is None:
         seed = randbits(64)
     print(f"Fixture seed: {seed}", flush=True)

@@ -1,5 +1,6 @@
 """Direct-message writes must guard privacy at commit time and avoid uncertain retries."""
 
+import asyncio
 import os
 from pathlib import Path
 import sys
@@ -17,6 +18,25 @@ import direct_messages
 from direct_messages import DirectMessageDTO
 from shared_utils import DynamoDBTransactionError, user_from_dynamodb
 from web import HTTPException
+
+
+def test_inbox_matches_receipts_and_profiles_by_peer(monkeypatch):
+    user = SimpleNamespace(id="reader")
+    peer = SimpleNamespace(id="a")
+    rows = [{"peer_id": "a", "last_incoming_key": "1"}, {"peer_id": "b", "last_incoming_key": "2"}]
+    page = {"conversations": rows, "offset": "next"}
+    monkeypatch.setattr(direct_messages, "get_direct_conversations", Mock(return_value=page))
+    receipts = Mock(return_value={"DM_READ#a": "1"})
+    peers = Mock(return_value={"a": peer})
+    monkeypatch.setattr(direct_messages, "get_message_receipts", receipts)
+    monkeypatch.setattr(direct_messages, "get_message_peers", peers)
+
+    result = asyncio.run(direct_messages.get_message_inbox(user))
+
+    receipts.assert_called_once_with(user, ["a", "b"])
+    peers.assert_called_once_with(["a", "b"])
+    assert result["offset"] == "next"
+    assert [(row["peer"], row["unread"]) for row in result["conversations"]] == [(peer, False), (None, True)]
 
 
 def test_block_check_batches_both_directions_and_projects_only_the_action(monkeypatch):

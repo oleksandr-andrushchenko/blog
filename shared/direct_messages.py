@@ -1,5 +1,6 @@
 """Participant-scoped private message reads used by both Lambdas."""
 
+import asyncio
 from dataclasses import dataclass
 import hashlib
 import json
@@ -12,6 +13,7 @@ from private_pagination import decode_cursor, validate_key_cursor
 from shared_utils import (
     batch_read_items, dynamodb_projection, encode_offset, get_dynamodb_item, get_dynamodb_table, user_from_dynamodb,
 )
+from thread_utils import to_thread
 from validation import validate_catalog_text
 from web import HTTPException
 
@@ -118,28 +120,37 @@ def get_direct_conversations(user, *, limit=20, offset=None):
     if offset:
         params["ExclusiveStartKey"] = decode_cursor(offset)
     response = get_dynamodb_table().query(**params)
-    rows = response.get("Items", [])
-    markers = batch_read_items(
-        [{"pk": partition, "sk": f"DM_READ#{row['peer_id']}"} for row in rows],
-        projection=dynamodb_projection("sk", "last_read_key"),
-    ) if rows else []
-    receipts = {item["sk"]: item for item in markers}
-    for row in rows:
-        receipt = receipts.get(f"DM_READ#{row['peer_id']}", {})
-        row["unread"] = row["last_incoming_key"] > receipt.get("last_read_key", "")
-    return {"conversations": rows,
+    return {"conversations": response.get("Items", []),
             "offset": encode_offset(response["LastEvaluatedKey"]) if response.get("LastEvaluatedKey") else None}
 
 
-def get_message_inbox(user, *, limit=20, offset=None):
-    page = get_direct_conversations(user, limit=limit, offset=offset)
+def get_message_receipts(user, peer_ids):
+    markers = batch_read_items(
+        [{"pk": f"USER#{user.id}", "sk": f"DM_READ#{peer_id}"} for peer_id in peer_ids],
+        projection=dynamodb_projection("sk", "last_read_key"),
+    )
+    return {item["sk"]: item.get("last_read_key", "") for item in markers}
+
+
+def get_message_peers(peer_ids):
+    profiles = batch_read_items(
+        [{"pk": f"USER#{peer_id}", "sk": "META"} for peer_id in peer_ids],
+        projection=dynamodb_projection("id", "name", "created_at", "deletion_id"),
+    )
+    return {item["id"]: user_from_dynamodb(item) for item in profiles if not item.get("deletion_id")}
+
+
+async def get_message_inbox(user, *, limit=20, offset=None):
+    page = await to_thread(get_direct_conversations, user, limit=limit, offset=offset)
     rows = page["conversations"]
-    if rows:
-        profiles = batch_read_items(
-            [{"pk": f"USER#{row['peer_id']}", "sk": "META"} for row in rows],
-            projection=dynamodb_projection("id", "name", "created_at", "deletion_id"),
-        )
-        peers = {item["id"]: user_from_dynamodb(item) for item in profiles if not item.get("deletion_id")}
-        for row in rows:
-            row["peer"] = peers.get(row["peer_id"])
+    if not rows:
+        return page
+    peer_ids = [row["peer_id"] for row in rows]
+    receipts, peers = await asyncio.gather(
+        to_thread(get_message_receipts, user, peer_ids),
+        to_thread(get_message_peers, peer_ids),
+    )
+    for row in rows:
+        row["unread"] = row["last_incoming_key"] > receipts.get(f"DM_READ#{row['peer_id']}", "")
+        row["peer"] = peers.get(row["peer_id"])
     return page

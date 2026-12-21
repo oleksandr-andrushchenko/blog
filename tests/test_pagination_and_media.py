@@ -17,7 +17,12 @@ from api_route_metadata import API_URL_ROUTES
 from query_dtos import ArticleCommentQueryDTO, ArticleListingQueryDTO, ArticleQueryDTO, UserQueryDTO, TopicQueryDTO
 from shared_utils import encode_offset, get_jinja2_env, get_url
 sys.path.insert(0, str(project_root / "web-lambda"))
-from page_metadata import page_metadata_for
+from account_metadata import get_account_deletion_status_page_metadata, get_bookmarks_page_metadata
+from article_metadata import get_article_page_metadata, get_articles_page_metadata
+from catalog_metadata import get_categories_page_metadata, get_topics_page_metadata
+from page_metadata import get_index_page_metadata, get_policy_page_metadata
+from query_dtos import CategoryQueryDTO
+from user_metadata import get_user_page_metadata, get_users_page_metadata
 from web import Application, Request, RequestValidationError, parse_dto
 from web_route_metadata import WEB_URL_ROUTES
 
@@ -108,19 +113,26 @@ def render():
     def render_template(template, metadata_only=False, **data):
         page = env.from_string('{% extends "' + template + '" %}{% block content %}{% endblock %}') \
             if metadata_only else env.get_template(template)
-        return page.render(request=request, cur_user=None, page_metadata=page_metadata_for(template, data), **data)
+        return page.render(request=request, cur_user=None, **data)
     return render_template
 
 
-@pytest.mark.parametrize("template,data", [
-    ("articles.html", {"article_query": ArticleQueryDTO(category="cloud-infrastructure", offset=cursor()),
-                       "articles": [], "topic": None, "category": None,
-                       "article_query_topic_names": [], "article_query_topic_items": []}),
-    ("users.html", {"user_query": UserQueryDTO(offset=encode_offset({"pk": "USER#example", "sk": "META", "user_status_pk": "USER#active", "created_at": 1})), "users": []}),
-    ("topics.html", {"topics_query": TopicQueryDTO(offset=encode_offset({"pk": "POST_TAG#example", "sk": "META", "tag_type_pk": "POST_TAG", "created_at": 1})), "topics": []}),
+@pytest.mark.parametrize("template,metadata,data", [
+    ("articles.html", lambda d: get_articles_page_metadata(d["article_query"], d["articles"]),
+     {"article_query": ArticleQueryDTO(category="cloud-infrastructure", offset=cursor()),
+      "articles": [], "topic": None, "category": None,
+      "article_query_topic_names": [], "article_query_topic_items": []}),
+    ("users.html", lambda d: get_users_page_metadata(d["user_query"], d["users"]),
+     {"user_query": UserQueryDTO(offset=encode_offset({
+         "pk": "USER#example", "sk": "META", "user_status_pk": "USER#active", "created_at": 1,
+     })), "users": []}),
+    ("topics.html", lambda d: get_topics_page_metadata(d["topics_query"], d["topics"]),
+     {"topics_query": TopicQueryDTO(offset=encode_offset({
+         "pk": "POST_TAG#example", "sk": "META", "tag_type_pk": "POST_TAG", "created_at": 1,
+     })), "topics": []}),
 ])
-def test_sort_links_restart_pagination(render, template, data):
-    html = render(template, **data)
+def test_sort_links_restart_pagination(render, template, metadata, data):
+    html = render(template, page_metadata=metadata(data), **data)
     if template == "topics.html":
         sort_links = [link.attrib for link in PyQuery(html)("#topic-sort a")]
     elif template == "articles.html":
@@ -139,11 +151,13 @@ def test_sort_links_restart_pagination(render, template, data):
 def test_article_breadcrumbs_preserve_filter_hierarchy(render, status):
     query = ArticleQueryDTO(type="popular", category="cloud-infrastructure",
                             topics=["aws", "networking"], status=status)
+    category = SimpleNamespace(name="Cloud Infrastructure", slug=query.category, description="Cloud guides",
+                               image_filename=None)
+    names = ["AWS", "Networking"]
     doc = PyQuery(render(
-        "articles.html", article_query=query, articles=[], topic=None,
-        category=SimpleNamespace(name="Cloud Infrastructure", slug=query.category, description="Cloud guides",
-                                 image_filename=None),
-        article_query_topic_names=["AWS", "Networking"], article_query_topic_items=[],
+        "articles.html", article_query=query, articles=[], topic=None, category=category,
+        page_metadata=get_articles_page_metadata(query, [], category=category, topic_names=names),
+        article_query_topic_names=names, article_query_topic_items=[],
     ))
     schema = json.loads(doc('script[type="application/ld+json"]').text())
     crumbs = schema["breadcrumb"]["itemListElement"]
@@ -170,26 +184,30 @@ def test_article_breadcrumbs_preserve_filter_hierarchy(render, status):
 
 
 def test_article_breadcrumbs_keep_duplicate_display_names(render):
+    query = ArticleQueryDTO(topics=["articles"])
     doc = PyQuery(render(
-        "articles.html", article_query=ArticleQueryDTO(topics=["articles"]), articles=[], topic=None,
+        "articles.html", article_query=query, articles=[], topic=None,
+        page_metadata=get_articles_page_metadata(query, [], topic_names=["Articles"]),
         category=None, article_query_topic_names=["Articles"], article_query_topic_items=[],
     ))
     assert [item.text() for item in doc(".breadcrumb li").items()] == ["Home", "Articles", "Articles"]
 
 
-@pytest.mark.parametrize("template,query_name,query_type,extra", [
-    ("articles.html", "article_query", ArticleQueryDTO,
+@pytest.mark.parametrize("template,query_name,query_type,metadata,extra", [
+    ("articles.html", "article_query", ArticleQueryDTO, lambda q, d: get_articles_page_metadata(q, d["articles"]),
      {"articles": [SimpleNamespace(id="example", title="Example", slug="example", user_slug="author",
                                    topics=[], status="published", created_at=1782360470433,
-                                   offset=None, rating=0, comments_count=0)],
+                                   offset=None, rating=0, comments_count=0)] * 3,
       "topic": None, "category": None, "article_query_topic_names": [], "article_query_topic_items": []}),
-    ("users.html", "user_query", UserQueryDTO, {"users": []}),
-    ("topics.html", "topics_query", TopicQueryDTO, {"topics": []}),
-    ("user.html", "article_query", ArticleQueryDTO,
+    ("users.html", "user_query", UserQueryDTO, lambda q, d: get_users_page_metadata(q, d["users"]),
+     {"users": [SimpleNamespace(id="example", username="example", name="Example")]}),
+    ("topics.html", "topics_query", TopicQueryDTO, lambda q, d: get_topics_page_metadata(q, d["topics"]),
+     {"topics": [SimpleNamespace(slug="example", name="Example")]}),
+    ("user.html", "article_query", ArticleQueryDTO, lambda q, d: get_user_page_metadata(d["user"], q),
      {"user": SimpleNamespace(id="author", username="author", name="Author", status="active",
-                              published_articles_count=0, headline="", about="", avatar_filename=None, website=None, github_username=None)}),
+                              published_articles_count=3, headline="", about="", avatar_filename=None, website=None, github_username=None)}),
 ])
-def test_cursor_listing_pages_are_not_indexable(render, template, query_name, query_type, extra):
+def test_cursor_listing_pages_are_not_indexable(render, template, query_name, query_type, metadata, extra):
     # Render the real metadata without requiring full models for the page body.
     for offset, expected in ((None, "index, follow"), ("continuation", "noindex, follow")):
         if offset:
@@ -200,20 +218,26 @@ def test_cursor_listing_pages_are_not_indexable(render, template, query_name, qu
             else:
                 partition = {"post_user_status_pk": "POST#author#published"} if template == "user.html" else {"post_status_pk": "POST#published"}
                 offset = encode_offset({"pk": "POST#example", "sk": "META", "created_at": 1, **partition})
-        html = render(template, metadata_only=True, **{query_name: query_type(offset=offset), **extra})
+        query = query_type(offset=offset)
+        html = render(template, metadata_only=True, page_metadata=metadata(query, extra), **{query_name: query, **extra})
         robots = [meta["content"] for meta in Elements(html).topics["meta"] if meta.get("name") == "robots"]
         assert robots == [expected]
 
 
+def render_categories(render, categories, **config):
+    return render("categories.html", categories=categories,
+                  page_metadata=get_categories_page_metadata(CategoryQueryDTO(), categories), **config)
+
+
 def test_analytics_requires_an_enabled_production_page(render):
     config = {"app_stage": "prod", "google_analytics_id": "G-EXAMPLE"}
-    html = render("categories.html", categories=[], **config)
+    html = render_categories(render, [], **config)
     assert PyQuery(html)("#analytics-settings")
     assert PyQuery(html)("#cookie-alert")
     assert not PyQuery(html)('script[src*="googletagmanager"]')
     for page in (render("layout.html", **config),
-                 render("categories.html", categories=[], app_stage="dev", google_analytics_id="G-EXAMPLE"),
-                 render("categories.html", categories=[], app_stage="prod", google_analytics_id="")):
+                 render_categories(render, [], app_stage="dev", google_analytics_id="G-EXAMPLE"),
+                 render_categories(render, [], app_stage="prod", google_analytics_id="")):
         assert "googletagmanager.com" not in page
         assert "analytics-settings" not in page
 
@@ -223,27 +247,28 @@ def test_page_integrations_follow_public_content_and_publisher_settings(render):
                   google_adsense_id="ca-pub-1234567890123456", google_adsense_horizontal_slot_id="1234567890")
     category = SimpleNamespace(name="Systems", slug="systems", description="Description",
                                published_articles_count=1, image_filename=None)
-    page = PyQuery(render("categories.html", categories=[category], **config))
+    page = PyQuery(render_categories(render, [category], **config))
     assert len(page('ins[data-ad-slot="1234567890"]')) == 1
     assert page('body[data-clarity-mask="true"]')
     assert not page('meta[name="google-adsense-account"]')
-    assert not PyQuery(render("categories.html", categories=[], **config))("ins[data-ad-slot]")
+    assert not PyQuery(render_categories(render, [], **config))("ins[data-ad-slot]")
     assert not PyQuery(render("fragments/categories.html", categories=[category], **config))("ins[data-ad-slot]")
     for html in (render("articles.html", metadata_only=True, article_query=ArticleQueryDTO(status="unpublished"),
+                        page_metadata=get_articles_page_metadata(ArticleQueryDTO(status="unpublished"), []),
                         articles=[], category=None, article_query_topic_names=[], article_query_topic_items=[], **config),
-                 render("bookmarks.html", metadata_only=True, **config),
-                 render("account-deletion-status.html", metadata_only=True, **config)):
+                 render("bookmarks.html", page_metadata=get_bookmarks_page_metadata(), metadata_only=True, **config),
+                 render("account-deletion-status.html", page_metadata=get_account_deletion_status_page_metadata(), metadata_only=True, **config)):
         assert "clarity.ms/tag/" not in html and "googletagmanager.com" not in html
         assert "adsbygoogle" not in html
 
     config["google_adsense_horizontal_slot_id"] = None
-    home = PyQuery(render("index.html", metadata_only=True, popular_articles=[], **config))
+    home = PyQuery(render("index.html", page_metadata=get_index_page_metadata(), metadata_only=True, popular_articles=[], **config))
     assert home('meta[name="google-adsense-account"]').attr("content") == config["google_adsense_id"]
-    policy = render("policy.html", **config)
+    policy = render("policy.html", page_metadata=get_policy_page_metadata(), **config)
     assert "Google AdSense" in policy and "Microsoft Clarity" in policy
     assert "clarity.ms/tag/" not in policy and "googletagmanager.com" not in policy and "adsbygoogle" not in policy
     config["google_adsense_id"] = "ca-pub-123"
-    assert "google-adsense-account" not in render("index.html", metadata_only=True, popular_articles=[], **config)
+    assert "google-adsense-account" not in render("index.html", page_metadata=get_index_page_metadata(), metadata_only=True, popular_articles=[], **config)
 
 
 @pytest.mark.parametrize("content,highlight", [
@@ -256,7 +281,7 @@ def test_article_highlighting_assets(render, content, highlight):
                               created_at=1000, updated_at=1000, published_at=1000, status="published",
                               content=content, comments_count=0, is_premium=False, preview="Example")
     author = SimpleNamespace(id="author", username=None, name="An Author", website=None)
-    html = render("article.html", metadata_only=True, article=article, author=author, category=None, comments=[])
+    html = render("article.html", page_metadata=get_article_page_metadata(article), metadata_only=True, article=article, author=author, category=None, comments=[])
     assert ("prism-core.min.js" in html) == highlight
     assert ("prism.css" in html) == highlight
 
@@ -265,7 +290,7 @@ def test_category_covers_have_safe_standalone_and_listing_loading(render):
     categories = [SimpleNamespace(name=f"Category {i}", slug=f"category-{i}", description="Description",
                                   published_articles_count=0, image_filename=f"category-{i}_1200x800.jpg")
                   for i in range(3)]
-    doc = PyQuery(render("categories.html", categories=categories))
+    doc = PyQuery(render_categories(render, categories))
     images = [dict(image.attrib) for image in doc("main img")]
     assert [image["loading"] for image in images] == ["eager", "lazy", "lazy"]
     assert images[0]["fetchpriority"] == "high"
@@ -287,7 +312,7 @@ def test_article_social_cover_follows_the_fallback_order(render, cover, category
                               content="<p>Example</p>", comments_count=0, is_premium=False, preview="Example")
     author = SimpleNamespace(id="author", username=None, name="An Author", website=None)
     category = SimpleNamespace(name="Systems", image_filename=category_cover)
-    doc = PyQuery(render("article.html", metadata_only=True, article=article, author=author,
+    doc = PyQuery(render("article.html", page_metadata=get_article_page_metadata(article), metadata_only=True, article=article, author=author,
                          category=category, comments=[], site_img_filename="site_1200x630.png"))
     assert doc('meta[property="og:image"]').attr("content").endswith("/" + expected)
     assert doc('meta[name="twitter:image"]').attr("content").endswith("/" + expected)
@@ -347,7 +372,9 @@ def test_topic_search_form_and_results_preserve_pagination(render, has_results):
                             "tag_name_sk": "system-design-example"})
     topic = SimpleNamespace(name="System Design", slug="system-design", image_filename=None,
                           description="Engineering concepts", articles_count=0, offset=offset)
-    doc = PyQuery(render("topics.html", topics_query=query, topics=[topic] if has_results else []))
+    topics = [topic] if has_results else []
+    doc = PyQuery(render("topics.html", topics_query=query, topics=topics,
+                         page_metadata=get_topics_page_metadata(query, topics)))
     form = doc('form[aria-label="Filter topics"]')
     assert form.attr("action") == "/topics"
     assert form.attr("method") == "get"

@@ -7,7 +7,7 @@
 {% set title = page_metadata.heading %}
 {% set subtitle = page_metadata.subtitle %}
 {% set meta_title = page_metadata.title %}
-{% set meta_robots = "noindex, follow" if topics_query.offset or topics_query.prefix else "index, follow" %}
+{% set meta_robots = page_metadata.robots %}
 {% set meta_canonical_url = url("topics", type=None if topics_query.type == TopicQueryDTO.DEFAULT_TYPE else topics_query.type,
     prefix=topics_query.prefix,
     limit=topics_query.limit if topics_query.limit != TopicQueryDTO.DEFAULT_LIMIT else None, absolute=True) %}

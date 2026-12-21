@@ -3,7 +3,7 @@
 <div class="article-meta d-flex flex-wrap align-items-center gap-2 {{ meta_class | default('') }}">
     {% if metadata_author %}
         <small class="text-secondary"><i class="bi bi-person" aria-hidden="true"></i>
-            <a href="{{ user_url(metadata_author) }}" class="link-secondary">{{ metadata_author.name }}</a>
+            <a href="{{ user_url(metadata_author) }}" class="link-body-emphasis d-inline-block py-1">{{ metadata_author.name }}</a>
         </small>
     {% endif %}
     <small class="text-secondary"><i class="bi bi-calendar2" aria-hidden="true"></i>

@@ -5,6 +5,7 @@ from thread_utils import to_thread
 
 from starlette.responses import HTMLResponse
 
+from page_metadata import get_error_page_metadata
 from shared_deps import OptCurUserDep
 from query_dtos import ArticleListingQueryDTO, UserQueryDTO, UserQueryType
 from shared_utils import Article, User, ArticleNotFoundError, UserNotFoundError, get_html_content
@@ -25,6 +26,7 @@ def get_error_response(status_code: int, details: dict | str = None, request: Re
 
     content = get_html_content("error.html", {
         **public_data,
+        "page_metadata": get_error_page_metadata(status_enum),
         **({"request": request} if request is not None else {}),
     })
 

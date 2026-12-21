@@ -16,6 +16,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 
 from app_config import config, is_prod
+from site_statistics import add_site_counts
 from shared_utils import (
     logger,
     DynamoDBTransactionError, add_decrease_topics_rating_transact,
@@ -74,7 +75,15 @@ def request_deletion(user_id, *, dedup_key=None):
             state.update(user_id=user_id, phase='articles', version=uuid4().hex)
             add_dynamodb_update_transact(writes, (f'USER#{user_id}', 'META'),
                                         {'deletion_id': code, 'user_status_pk': None}, add_updated_at=False)
-            writes[-1]['Update']['ConditionExpression'] = 'attribute_exists(pk) AND attribute_not_exists(deletion_id)'
+            guard = writes[-1]['Update']
+            guard['ConditionExpression'] = 'attribute_exists(pk) AND attribute_not_exists(deletion_id)'
+            if 'user_status_pk' in profile:
+                guard['ConditionExpression'] += ' AND user_status_pk = :directory'
+                guard['ExpressionAttributeValues'][':directory'] = profile['user_status_pk']
+                if profile['user_status_pk'] == 'USER#active':
+                    add_site_counts(writes, users_count=-1)
+            else:
+                guard['ConditionExpression'] += ' AND attribute_not_exists(user_status_pk)'
         add_dynamodb_put_transact(writes, (PREFIX + code, 'META'), state, new_pk_only=True)
         if profile:
             add_dynamodb_put_transact(writes, (QUEUE, code))
@@ -467,7 +476,11 @@ def _remove(code, state, item, phase):
         # A self comment changes both counters on one user; merge before adding.
         if article_owner != item.get('user_id'):
             _user_deltas(writes, uid, article_owner, {'article_comments_received_count': -1})
-    elif is_content and sk == 'META' and item.get('status') == 'published':
+    elif is_content and sk == 'META':
+        guard['ConditionExpression'] += ' AND #status = :status'
+        guard['ExpressionAttributeNames'] = {'#status': 'status'}
+        guard['ExpressionAttributeValues'] = {':status': item['status']}
+    if is_content and sk == 'META' and item.get('status') == 'published':
         article = article_from_dynamodb(item)
         now = utc_now()
         add_decrease_topics_rating_transact(writes, article.topics, now)

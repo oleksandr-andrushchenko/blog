@@ -118,6 +118,12 @@ def test_dummy_fixture_cli_completes_without_http_request(tmp_path):
             break
         cursor = {"ExclusiveStartKey": page["LastEvaluatedKey"]}
     assert statuses == {"published": 96, "unpublished": 3, "rejected": 3}
+    statistics = dynamodb_table.get_item(Key={"pk": "SITE", "sk": "STATISTICS"}, ConsistentRead=True)["Item"]
+    assert statistics["initialized"] is True
+    assert statistics["published_articles_count"] == statuses["published"]
+    assert statistics["categories_count"] == catalog_entities["category"]
+    assert statistics["topics_count"] == catalog_entities["topic"]
+    assert statistics["users_count"] == len(authors)
     assert len(authors) == 8
     assert covers == set(FIXTURE_IMAGES) | {None}
     assert not videos

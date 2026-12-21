@@ -43,6 +43,28 @@
               {% if layout_assets.defer_tagify_css %}media="print" onload="this.media='all'"{% endif %}>
     {% endif %}
 
+    <!--bs-->
+    <script src="{{ static_url('vendor/bootstrap-5.3.7/bootstrap.bundle.min.js') }}"
+            integrity="sha384-ndDqU0Gzau9qJ1lfW4pNLlhNTkCfHzAVBReH9diLvGRem5+R9g2FzA8ZGN954O5Q"
+            crossorigin="anonymous" defer></script>
+    <!--form validation-->
+    {% if layout_assets.validation | default(false) %}
+        <script src="{{ static_url('vendor/just-validate-4.3.0/just-validate.production.min.js') }}" defer></script>
+    {% endif %}
+    {% if layout_assets.tagify | default(false) %}
+        <!-- topics input -->
+        <script src="{{ static_url('vendor/tagify-4.39.0/tagify.js') }}" defer></script>
+    {% endif %}
+    <!--jquery-->
+    <script src="{{ static_url('vendor/jquery-3.7.1/jquery.min.js') }}"
+            integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous" defer></script>
+    {% if layout_assets.masonry | default(false) %}
+        <script src="{{ static_url('vendor/masonry-layout-4.2.2/masonry.pkgd.min.js') }}"
+                integrity="sha384-GNFwBvfVxBkLMJpYMOABq3c+d3KnQxudP/mGPkzpZSTYykLBNsZEnG2D9G/X/+7D"
+                crossorigin="anonymous" defer></script>
+    {% endif %}
+    <script src="{{ static_url('scripts.js', _=js_cache_counter) }}" defer></script>
+
     {% if not banned_session and adsense_id and integrations.adsense_verification %}
         <meta name="google-adsense-account" content="{{ adsense_id }}"/>
     {% endif %}
@@ -356,21 +378,6 @@
     {% include "fragments/analytics-consent.html" %}
 {% endif %}
 
-<!--bs-->
-<script src="{{ static_url('vendor/bootstrap-5.3.7/bootstrap.bundle.min.js') }}"
-        integrity="sha384-ndDqU0Gzau9qJ1lfW4pNLlhNTkCfHzAVBReH9diLvGRem5+R9g2FzA8ZGN954O5Q"
-        crossorigin="anonymous" defer></script>
-<!--form validation-->
-{% if layout_assets.validation | default(false) %}
-    <script src="{{ static_url('vendor/just-validate-4.3.0/just-validate.production.min.js') }}" defer></script>
-{% endif %}
-{% if layout_assets.tagify | default(false) %}
-    <!-- topics input -->
-    <script src="{{ static_url('vendor/tagify-4.39.0/tagify.js') }}" defer></script>
-{% endif %}
-<!--jquery-->
-<script src="{{ static_url('vendor/jquery-3.7.1/jquery.min.js') }}"
-        integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous" defer></script>
 <!--editor-->
 {% if tinymce_api_key and layout_assets.editor | default(false) %}
     <script src="https://cdn.tiny.cloud/1/{{ tinymce_api_key }}/tinymce/8/tinymce.min.js" referrerpolicy="origin"
@@ -407,18 +414,19 @@
 </script>
 <!-- Code samples highlight -->
 {% if layout_assets.prism | default(false) %}
+    <style>
+        .article-content .token:is(.string, .selector, .attr-name, .char, .builtin, .inserted) { color: #487000 }
+        .article-content .token:is(.keyword, .atrule, .attr-value) { color: #006798 }
+        .article-content .token:is(.comment, .prolog, .doctype, .cdata, .punctuation) { color: #586675 }
+        .article-content .token:is(.function, .class-name) { color: #bc3150 }
+        .article-content .token:is(.regex, .important, .variable) { color: #925600 }
+    </style>
     <link rel="preload" href="https://cdn.jsdelivr.net/npm/prismjs@1.x/themes/prism.css" as="style"
           onload="this.onload=null;this.rel='stylesheet'">
     <noscript>
         <link href="https://cdn.jsdelivr.net/npm/prismjs@1.x/themes/prism.css" rel="stylesheet">
     </noscript>
 {% endif %}
-{% if layout_assets.masonry | default(false) %}
-    <script src="{{ static_url('vendor/masonry-layout-4.2.2/masonry.pkgd.min.js') }}"
-            integrity="sha384-GNFwBvfVxBkLMJpYMOABq3c+d3KnQxudP/mGPkzpZSTYykLBNsZEnG2D9G/X/+7D"
-            crossorigin="anonymous" defer></script>
-{% endif %}
-<script src="{{ static_url('scripts.js', _=js_cache_counter) }}" defer></script>
 {% if layout_assets.validation or layout_assets.forms %}
     <script src="{{ static_url('forms.js', _=js_cache_counter) }}" defer></script>
 {% endif %}

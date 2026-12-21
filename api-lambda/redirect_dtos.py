@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 
 @dataclass(slots=True)
@@ -13,14 +13,24 @@ class UpsertRedirectDTO:
             if not isinstance(value, str):
                 raise ValueError(f"{field} must be a string")
             value = value.strip()
-            if not value or len(value) > 2048:
-                raise ValueError(f"{field} must contain between 1 and 2048 characters")
+            decoded = unquote(value)
+            if not 1 <= len(value) <= 2048 or any(ord(c) < 32 or ord(c) == 127 for c in decoded):
+                raise ValueError(f"{field} must contain 1–2048 characters without control characters")
+            parts = urlsplit(value)
+            if not value.startswith("/") or decoded.startswith("//") or "\\" in decoded or parts.netloc:
+                raise ValueError(f"{field} must be a root-relative URL")
+            if field == "path":
+                path = unquote(parts.path)
+                if parts.fragment or "?" in path or "#" in path:
+                    raise ValueError("path must identify a page with an optional query and no fragment")
+                if "." in path:
+                    raise ValueError("path must not identify a file")
+                value = urlunsplit(("", "", path, parts.query, ""))
+                if len(("REDIRECT#" + value).encode()) > 2048:
+                    raise ValueError("path exceeds the redirect key size limit")
             setattr(self, field, value)
 
-        source = urlsplit(self.path)
-        if source.scheme or source.netloc or source.query or source.fragment or not self.path.startswith("/"):
-            raise ValueError("path must be a root-relative URL path without a query or fragment")
-        if "." in self.path:
-            raise ValueError("path must not identify a file")
-        if not self.redirect_to.startswith("/") or self.redirect_to.startswith("//"):
-            raise ValueError("redirect_to must be a root-relative URL")
+        target = urlsplit(self.redirect_to)
+        destination = urlunsplit(("", "", unquote(target.path), target.query, ""))
+        if self.path == destination or self.path == unquote(target.path):
+            raise ValueError("a redirect cannot point to itself")

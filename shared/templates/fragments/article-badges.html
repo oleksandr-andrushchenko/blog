@@ -10,7 +10,7 @@
 <div class="article-badges d-flex {{ 'flex-nowrap flex-md-wrap' if extended else 'flex-wrap' }} align-items-center gap-2 {{ badges_class | default('') }}">
     {% if article.category %}
         <a href="{{ url('category', slug=article.category) }}" title="Browse articles in {{ category_label }}"
-           class="{{ 'btn btn-light btn-sm' if extended else 'badge text-bg-light border text-wrap text-break text-decoration-none' }}">
+           class="{{ 'btn btn-light btn-sm' if extended else 'badge text-bg-light border lh-sm text-wrap text-break text-decoration-none' }}">
             <i class="bi bi-collection" aria-hidden="true"></i> {{ category_label }}
         </a>
     {% endif %}
@@ -18,12 +18,12 @@
     {% for topic in visible_topics %}
         {% set display_topic = (article_topic_names | default({})).get(topic, topic) if extended else topic %}
         <a href="{{ url('topic', slug=topic) }}" title="Browse articles about {{ display_topic }}"
-           class="{{ 'btn btn-light btn-sm' if extended else 'badge text-bg-light border text-wrap text-break text-decoration-none' }}">
+           class="{{ 'btn btn-light btn-sm' if extended else 'badge text-bg-light border lh-sm text-wrap text-break text-decoration-none' }}">
             <i class="bi bi-tags" aria-hidden="true"></i> {{ display_topic }}
         </a>
     {% endfor %}
     {% if not extended and article.topics | length > 1 %}
-        <a href="{{ (card_url or article_url(article)) }}" class="badge text-bg-light border text-wrap text-break text-decoration-none"
+        <a href="{{ (card_url or article_url(article)) }}" class="badge text-bg-light border lh-sm text-wrap text-break text-decoration-none"
            title="View all {{ article.topics | length }} topics">
             <i class="bi bi-tags" aria-hidden="true"></i> +{{ article.topics | length - 1 }}
         </a>

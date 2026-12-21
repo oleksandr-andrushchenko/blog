@@ -6,7 +6,7 @@
 {% set meta_desc = page_metadata.description %}
 {% set category_prefix = category_query.prefix if category_query is defined else "" %}
 {% set category_sort = category_query.type if category_query is defined else "alphabetical" %}
-{% set meta_robots = "noindex, follow" if category_prefix else "index, follow" %}
+{% set meta_robots = page_metadata.robots %}
 {% set popular = category_sort == "popular" %}
 {% set meta_canonical_url = url("categories", absolute=True, type="popular" if popular and not category_prefix else none) %}
 

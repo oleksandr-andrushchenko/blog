@@ -3,7 +3,7 @@
 
 
 {% set title = ("Edit " ~ user.name) | trim %}
-{% set meta_robots = "noindex, nofollow" %}
+{% set meta_robots = page_metadata.robots %}
 {% set meta_title = page_metadata.title %}
 {% set meta_desc = page_metadata.description %}
 {% set meta_canonical_url = url("edit-user", user_id=user.id, absolute=True) %}

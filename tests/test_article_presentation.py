@@ -94,26 +94,22 @@ def test_image_caption_can_differ_from_alt_text_with_legacy_fallback(templates, 
 
 
 def test_author_selection_is_public_bounded_and_excludes_current_article(monkeypatch):
-    sys.path.insert(0, str(ROOT / 'web-lambda'))
     import shared_utils
-    import web_utils
 
     author = SimpleNamespace(id='author', status='active')
     current = SimpleNamespace(id='current', user_id=author.id)
     calls = []
-    monkeypatch.setattr(web_utils, 'find_user', lambda user_id: author)
 
     def selection(user, query, *, cards_only):
         assert cards_only
         calls.append((user.id, query.limit, query.status))
         return [current, *[SimpleNamespace(id=str(index)) for index in range(8)]]
     monkeypatch.setattr(shared_utils, 'get_latest_articles_by_user', selection)
-    result_author, articles = web_utils.get_article_author_articles(current)
-    assert result_author is author
+    articles = shared_utils.get_other_author_articles(author, current.id)
     assert len(articles) == 8 and all(article.id != current.id for article in articles)
     assert calls == [('author', 9, ArticleStatus.PUBLISHED)]
     author.status = 'banned'
-    assert web_utils.get_article_author_articles(current) == (author, [])
+    assert shared_utils.get_other_author_articles(author, current.id) == []
     assert len(calls) == 1
 
 

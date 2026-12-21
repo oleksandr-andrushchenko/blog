@@ -29,7 +29,7 @@
 {% if article_query.type == ArticleQueryType.LATEST and article_query.status == ArticleStatus.PUBLISHED %}
     {% set articles_title = "Recently Added Articles" %}
 {% endif %}
-{% set meta_robots = ("noindex, follow" if article_query.offset else "index, follow") if user.status == UserStatus.ACTIVE and article_query.status == ArticleStatus.PUBLISHED else "noindex, nofollow" %}
+{% set meta_robots = page_metadata.robots %}
 {% set articles_subtitle = ([val_map[article_query.type]["subtitle"]] + [val_map[article_query.status]["subtitle"]] + ["Articles"]) | select | join(" ") | title %}
 {% set meta_title = page_metadata.title %}
 {% set meta_desc = page_metadata.description %}

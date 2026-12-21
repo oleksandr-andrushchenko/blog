@@ -1,6 +1,7 @@
 {% extends 'layout.html' %}
 {% set layout_assets = {'validation': cur_user and cur_user.status == UserStatus.BANNED} %}
 {% set title = 'Account deletion' %}
+{% set meta_robots = page_metadata.robots %}
 {% set meta_title = page_metadata.title %}
 {% set meta_desc = page_metadata.description %}
 {% block breadcrumbs %}

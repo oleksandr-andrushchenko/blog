@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-import api_utils
+import sitemap_generation
 import sitemap_service
 from sitemap_handler import get_web_request, handler
 from app_config import get_config
@@ -19,7 +19,7 @@ def test_sitemap_dispatch_is_async_and_checks_permission(monkeypatch):
     client.invoke.return_value = {'StatusCode': 202}
     monkeypatch.setattr(sitemap_service.boto3, 'client', lambda _: client)
     generate = Mock()
-    monkeypatch.setattr(api_utils, 'generate_sitemap', generate)
+    monkeypatch.setattr(sitemap_generation, 'generate_sitemap', generate)
     user = SimpleNamespace(id='admin')
     result = sitemap_service.submit_sitemap(user, get_web_request())
     assert result['status'] == 'accepted'
@@ -39,7 +39,7 @@ def test_sitemap_worker_reloads_actor_and_does_not_hide_failure(monkeypatch):
     load = Mock(return_value=user)
     monkeypatch.setattr(sitemap_service, 'get_user', load)
     generate = Mock(side_effect=PermissionError('revoked'))
-    monkeypatch.setattr(api_utils, 'generate_sitemap', generate)
+    monkeypatch.setattr(sitemap_generation, 'generate_sitemap', generate)
     with pytest.raises(PermissionError, match='revoked'):
         handler({'task': 'generate-sitemap', 'payload': {'actor_user_id': user.id}}, None)
     load.assert_called_once_with('admin')

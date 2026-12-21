@@ -10,7 +10,7 @@
 {% set meta_title = page_metadata.title %}
 {% set meta_desc = page_metadata.description %}
 {% set main_class = "" %}
-{% set meta_robots = "index, follow" %}
+{% set meta_robots = page_metadata.robots %}
 {% set meta_canonical_url = url("index", absolute=True) %}
 {% block meta_schema %}
     {{- {
@@ -31,20 +31,20 @@
         {% endwith %}
     {% endif %}
 
-    <section class="py-5 bg-dark-subtle text-dark mb-4">
+    <section class="py-5 bg-primary-subtle text-dark mb-4">
         <div class="container text-center">
             <h1 class="d-inline">{{ page_metadata.heading }}</h1>
             <span class="mt-2 fw-bold mb-3">&mdash; {{ site_short_desc }}</span>
             <p class="mt-3 mb-4">{{ page_metadata.subtitle }}</p>
             {% include "fragments/article-search.html" %}
-            {% set published_article_count = categories | sum(attribute='published_articles_count') | int %}
+            {% set article_count = statistics.published_articles_count if statistics else categories | sum(attribute='published_articles_count') | int %}
             <dl aria-label="Catalog statistics" style="max-width: 32rem"
                 class="{{ {'def': 2, 'sm': 4} | row_classes }} gy-3 gx-1 mx-auto mt-2 mb-0">
                 {% for route, href, icon, label, count, preview in [
-                    ('articles', articles_url(), 'pencil', 'Articles', published_article_count, []),
-                    ('categories', url('categories'), 'collection', 'Categories', categories | length, []),
-                    ('topics', url('topics'), 'tags', 'Topics', topic_count, popular_topics),
-                    ('users', users_url(), 'people', 'Members', member_count, popular_users)
+                    ('articles', articles_url(), 'pencil', 'Articles', article_count, []),
+                    ('categories', url('categories'), 'collection', 'Categories', statistics.categories_count if statistics else categories | length, []),
+                    ('topics', url('topics'), 'tags', 'Topics', statistics.topics_count if statistics else none, popular_topics),
+                    ('users', users_url(), 'people', 'Members', statistics.users_count if statistics else none, popular_users)
                 ] %}
                     <div class="col d-flex flex-column-reverse position-relative">
                         <dt class="small fw-normal">
@@ -54,7 +54,7 @@
                             </a>
                         </dt>
                         <dd id="home-{{ route }}-count" class="h5 d-flex align-items-center justify-content-center gap-1 mb-0">
-                            {% if count is number %}{{ "{:,}".format(count) }}{% else %}{{ preview | length }}+{% endif %}
+                            {% if count is number %}{{ "{:,}".format(count) }}{% else %}{{ preview | length }}{% if preview and preview[-1].offset %}+{% endif %}{% endif %}
                             <i class="bi bi-{{ icon }} fs-6" aria-hidden="true"></i>
                         </dd>
                     </div>
@@ -68,7 +68,7 @@
         {% if popular_articles %}
             <section class="mb-4" aria-labelledby="popular-articles-heading">
                 <h2 id="popular-articles-heading" class="h5">Popular articles</h2>
-                <div id="popular-articles" data-article-grid data-home-feed class="{{ homepage_article_grid }} g-1"
+                <div id="popular-articles" data-article-grid class="{{ homepage_article_grid }} g-1"
                      data-masonry-options='{"percentPosition": true }'>
                     {% with articles=popular_articles,
                             first_row=true, eager_article_images=1 %}
@@ -125,7 +125,7 @@
         {% if latest_articles %}
             <section class="mb-4" aria-labelledby="latest-articles-heading">
                 <h2 class="h5" id="latest-articles-heading">Latest articles</h2>
-                <div id="articles" data-article-grid data-home-feed class="{{ homepage_article_grid }} g-1"
+                <div id="articles" data-article-grid class="{{ homepage_article_grid }} g-1"
                      data-masonry-options='{"percentPosition": true }'>
                     {% with articles=latest_articles,
                             first_row=not popular_articles, eager_article_images=0 if popular_articles else 1 %}

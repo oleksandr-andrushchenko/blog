@@ -10,15 +10,6 @@ from validation import validate_catalog_text, validate_http_url
 TEXT_LIMITS = {"meta_title": 80, "long_description": 10000, "use_cases": 4000, "engineering_tips": 4000}
 ENTRY_LIMITS = {"faq": {"question": 250, "answer": 1000}, "resources": {"title": 200, "url": 2048}}
 GUIDE_FIELDS = (*TEXT_LIMITS, *ENTRY_LIMITS, "official_url")
-MIN_INDEXABLE_ARTICLES = 3
-
-
-def index_catalog_entry(published_count):
-    return published_count >= MIN_INDEXABLE_ARTICLES
-
-
-def index_article_archive(published_count, *, offset=None):
-    return not offset and published_count > 0
 
 
 @dataclass(slots=True, kw_only=True)

@@ -1783,6 +1783,7 @@ def test_admin_page_sitemap_and_cache_endpoints_success_and_failure(guest_client
 
     utils_success = get(root_client, "/utils")
     assert utils_success.status_code == 200
+    assert utils_success.headers["Cache-Control"] == "private, no-store"
     utils = pq(utils_success.text)
     grid = utils('[data-masonry-options]')
     assert utils('script[src*="masonry-layout"]')
@@ -1793,6 +1794,8 @@ def test_admin_page_sitemap_and_cache_endpoints_success_and_failure(guest_client
     assert grid('#upsert-redirect-form')
     utils_failure = get(guest_client, "/utils")
     assert utils_failure.status_code == 401
+    assert utils_failure.headers["Cache-Control"] == "private, no-store"
+    assert utils_failure.headers["X-Robots-Tag"] == "noindex, nofollow"
 
     redirect_success = post(root_client, "/redirects", json={
         "path": "/legacy-page",
@@ -1806,6 +1809,16 @@ def test_admin_page_sitemap_and_cache_endpoints_success_and_failure(guest_client
     redirected = get(guest_client, "/legacy-page?campaign=test", allow_redirects=False)
     assert redirected.status_code == 308
     assert redirected.headers["location"] == "/articles?source=legacy&campaign=test#current"
+    exact_rule = post(root_client, "/redirects", json={
+        "path": "/legacy-page?campaign=old",
+        "redirect_to": "/topics?type=popular#current",
+    })
+    assert exact_rule.status_code == 200
+    exact_redirect = get(guest_client, "/legacy-page?campaign=old", allow_redirects=False)
+    assert exact_redirect.status_code == 308
+    assert exact_redirect.headers["location"] == "/topics?type=popular#current"
+    fallback = get(guest_client, "/legacy-page?a=1&a=2", allow_redirects=False)
+    assert fallback.headers["location"] == "/articles?source=legacy&a=1&a=2#current"
     redirect_failure = post(regular_client, "/redirects", json={
         "path": "/another-legacy-page",
         "redirect_to": "/articles",
@@ -2180,7 +2193,7 @@ def test_guest_article_controls_preserve_return_url_and_keep_support_public(gues
         canonical = urlsplit(response.url)
         destination = canonical.path + "?" + canonical.query
         for label in ("Sign in to like this article", "Sign in to dislike this article"):
-            link = doc(f'#article-controls a[aria-label="{label}"]')
+            link = doc(f'#article-controls a[title="{label}"]')
             assert len(link) == 1
             login = urlsplit(link.attr("href"))
             assert login.path == "/login"

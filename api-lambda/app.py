@@ -521,7 +521,7 @@ async def _update_category(update_category_dto: UpdateCategoryDTODep,
 @route("get", "topics-fragment", response_class=HTMLResponse)
 async def topics_fragment(query_dto: TopicQueryDep, cur_user: OptCurUserDep) -> HTMLResponse:
     return HTMLResponse(get_html_content("fragments/topics.html", {
-        "topics": await to_thread(get_topics, query_dto),
+        "topics": await to_thread(get_topics, query_dto, cards_only=True),
         "cur_user": cur_user,
     }), headers={"Cache-Control": "private, no-store"})
 
@@ -1361,7 +1361,7 @@ async def telegram_share_state(article: ArticleDep, cur_user: CurUserDep):
 @route('get', 'direct-conversations-fragment')
 async def direct_conversations_fragment(request: Request, cur_user: CurUserDep):
     from direct_messages import get_message_inbox
-    page = await to_thread(get_message_inbox, cur_user, limit=request.query_params.get('limit', 20),
-                           offset=request.query_params.get('offset'))
+    page = await get_message_inbox(cur_user, limit=request.query_params.get('limit', 20),
+                                   offset=request.query_params.get('offset'))
     return HTMLResponse(get_html_content('fragments/direct-conversation-list.html', {**page, 'viewer': cur_user}),
                         headers={'Cache-Control': 'private, no-store'})

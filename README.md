@@ -306,6 +306,26 @@ Run offline logging checks with:
 Exception-handler routing checks are in `tests/test_exception_handlers.py` and
 run with the normal test suite (they require the application dependencies).
 
+## Public social profiles
+
+Add the site's public accounts to the ordered `contact_socials` array in ignored `shared/data.json`.
+Each entry has a Bootstrap icon name without the `bi-` prefix, a display name, and a public HTTPS URL.
+Replace the example account before use.
+
+```json
+{
+  "contact_socials": [
+    {"icon": "linkedin", "name": "LinkedIn", "url": "https://www.linkedin.com/company/example/"}
+  ]
+}
+```
+
+Valid `SITE_PINTEREST_PROFILE_URL`, `SITE_TELEGRAM_CHANNEL_URL`, and `SITE_THREADS_PROFILE_URL`
+settings replace entries for the corresponding networks. The footer, Contacts page, homepage and article
+Follow sections, and article publisher schema use this list. Empty lists hide the link sections.
+Publishing connections are separate. Restart the web process after changing settings.
+Rebuild the Bootstrap Icons subset if a selected icon is missing.
+
 ## Page integrations
 
 Page integrations run only in production and exclude banned sessions. Set the following public
@@ -605,6 +625,38 @@ The web Lambda receives only capability flags; publisher credentials remain
 API-owned. Profile connections still use the API's `configured` status.
 Topic listing filters submit on change. Profile activity uses scrollable HTML
 cells with accessible dates and counts instead of a scaled SVG.
+
+## Search indexing
+
+Page metadata and the sitemap worker use the same eligibility functions in `shared`.
+Published articles qualify individually. An archive, category or topic detail, or active author
+profile needs at least three published articles. Both archive sort orders qualify. Only nonempty,
+default directories qualify, excluding prefix searches and pagination. A display limit below three
+triggers a bounded sample of the matching archive without changing the visible page or cursor.
+
+The sitemap counts archive inventory during its existing published article pass. Detail pages and
+profiles use the same stored counts as the web renderer. Deploy both Lambdas and refresh the sitemap
+worker before regenerating the sitemap.
+
+## Homepage site statistics
+
+The homepage and unfiltered public article listings each read one strongly consistent DynamoDB item
+with `pk=SITE` and `sk=STATISTICS`. Their search titles use the published article count when it exceeds 15.
+It counts published articles, all categories, indexed topics (including those with no remaining
+articles), and active members in the directory. Until initialized, the homepage derives article
+and category totals from categories and shows preview counts with a plus sign for truncated lists.
+
+Deploy the web, API and background writers together and let old invocations finish. Preview the totals
+before initializing the item or repairing drift.
+
+```sh
+docker compose -f docker-compose.scripts.production.yml run --rm scripts-production python scripts/backfill_site_statistics.py --production
+```
+
+After review, repeat with `--apply` and run the preview again to verify `changed` is false.
+If a concurrent counter change fails the revision check, start with a fresh preview.
+For local data use `docker compose exec -T scripts python scripts/backfill_site_statistics.py`.
+New dummy fixtures initialize the item before inserting data.
 
 ## Homepage discussion rollout
 

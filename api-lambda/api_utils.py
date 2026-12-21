@@ -1,12 +1,10 @@
 from activity_service import add_activity_counter
 from dataclasses import asdict, replace
-from datetime import datetime, timezone
 from functools import lru_cache
 from html.parser import HTMLParser
 from re import fullmatch
 from urllib.parse import unquote, urlparse
 from uuid import uuid4
-from xml.etree.ElementTree import Element, SubElement, tostring
 
 from app_config import (
     get_cloudfront_distribution_id, get_config, get_contact_topic_arn, get_static_base_url,
@@ -17,7 +15,6 @@ from article_dtos import (
     UpdateArticleImpressionDTO, UpdateArticleStatusDTO, UpdateTopicDTO,
 )
 from basic_dtos import ContactMessageDTO, FileDTO, ImageFileDTO, UNSET
-from catalog_content import index_article_archive, index_catalog_entry
 from category_dtos import UpdateCategoryDTO
 from category_snapshots import guard_category, queue_category
 from comment_snapshots import add_comment_sync, guard_comment_profiles, guard_snapshot, parent_snapshot, refresh_comments
@@ -27,21 +24,20 @@ from user_ban_scheduler import arm as arm_user_ban, disarm as disarm_user_ban, e
 from profile_sync_service import add_profile_sync, dispatch_profile_sync, dispatch_sync
 from engagement_service import add_statistics_update, guard_reaction, write_reaction
 from redirect_dtos import UpsertRedirectDTO
-from search_engine_submissions import notify_search_engines, submit_sitemap_to_search_engines
+from search_engine_submissions import notify_search_engines
 from shared_utils import *
+from site_statistics import add_site_counts
 from shared_utils import (
     Article, Topic, User, find_article, find_article_by_slug_follow_redirects, find_user_by_username_follow_redirects,
     Category, Permission, Redirect, UserStatus, add_dynamodb_update_transact, find_category, get_category,
     add_update_category_published_count_transact, get_articles, get_dynamodb_item,
-    get_categories, get_topics, logger, get_user, get_article, ArticleNotFoundError, ArticleComment,
-    get_url, get_articles_url, get_article_url, get_article_comment_url, get_users_url, get_user_url,
+    logger, get_user, get_article, ArticleNotFoundError, ArticleComment,
+    get_url, get_articles_url, get_article_url, get_article_comment_url, get_user_url,
     add_dynamodb_user_update_transact, add_dynamodb_put_transact, add_dynamodb_delete_transact, utc_now,
     DynamoDBTransactionError,
-    get_static_url, get_latest_articles, get_latest_users, verify_authorization,
+    verify_authorization,
 )
-from query_dtos import (
-    ArticleQueryDTO, ArticleQueryType, ArticleStatus, TopicQueryDTO, UserQueryDTO, UserQueryType,
-)
+from query_dtos import ArticleQueryDTO, ArticleStatus
 from topic_subscription_dtos import TopicSubscriptionDTO
 from user_dtos import (
     BAN_DURATIONS_MS, UpdateUserDTO, UpdateUserImpressionDTO, UpdateUserStatusDTO,
@@ -294,117 +290,6 @@ def _notify_article_search_engines(req, article: Article) -> None:
     notify_search_engines(get_article_url(req, article, absolute=True))
 
 
-SITEMAP_MAX_URLS = 50_000
-SITEMAP_MAX_BYTES = 50 * 1024 * 1024
-SITEMAP_INDEX_MAX_SITEMAPS = 50_000
-SITEMAP_NAMESPACE = "http://www.sitemaps.org/schemas/sitemap/0.9"
-
-
-def _save_sitemap(entries, req) -> tuple[int, str]:
-    """Serialize bounded URL sets; publish the index after all its parts exist."""
-    header = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="{SITEMAP_NAMESPACE}">'.encode()
-    footer = b"</urlset>"
-    parts, filenames, seen = [], [], set()
-    size = len(header) + len(footer)
-    count = 0
-
-    def save_part(filename):
-        return save_public_file(FileDTO(content=header + b"".join(parts) + footer,
-                                        filename=filename), filename=filename)
-
-    for loc, modified in entries:
-        if loc in seen:
-            continue
-        seen.add(loc)
-        node = Element("url")
-        SubElement(node, "loc").text = loc
-        if modified:
-            SubElement(node, "lastmod").text = modified
-        entry = tostring(node, encoding="utf-8")
-        if len(header) + len(entry) + len(footer) > SITEMAP_MAX_BYTES:
-            raise ValueError("A sitemap entry exceeds the byte limit")
-        if parts and (len(parts) >= SITEMAP_MAX_URLS or size + len(entry) > SITEMAP_MAX_BYTES):
-            filenames.append(save_part(f"sitemap-{len(filenames) + 1}.xml"))
-            parts = []
-            size = len(header) + len(footer)
-        parts.append(entry)
-        size += len(entry)
-        count += 1
-
-    if not filenames:
-        filename = save_part("sitemap.xml")
-    else:
-        if parts:
-            filenames.append(save_part(f"sitemap-{len(filenames) + 1}.xml"))
-        index = Element("sitemapindex", xmlns=SITEMAP_NAMESPACE)
-        for filename in filenames:
-            node = SubElement(index, "sitemap")
-            SubElement(node, "loc").text = get_static_url(req, filename, absolute=True)
-        content = tostring(index, encoding="utf-8", xml_declaration=True)
-        if len(filenames) > SITEMAP_INDEX_MAX_SITEMAPS or len(content) > SITEMAP_MAX_BYTES:
-            raise ValueError("Sitemap index exceeds protocol limits")
-        filename = save_public_file(FileDTO(content=content, filename="sitemap.xml"), filename="sitemap.xml")
-    return count, get_static_url(req, filename, absolute=True)
-
-
-def generate_sitemap(user: User, req) -> tuple[int, str]:
-    verify_authorization(user, Permission.GENERATE_SITEMAP)
-
-    def lastmod(ts_ms, fallback_ts_ms=None):
-        ts_ms = ts_ms or fallback_ts_ms
-        if not ts_ms:
-            return None
-        return datetime.fromtimestamp(float(ts_ms) / 1000, tz=timezone.utc).date().isoformat()
-
-    def entries():
-        for route in ("index", "topics", "categories", "contacts", "policy", "rules", "terms", "earn"):
-            yield get_url(req, route, True), None
-        for directory in ("topics", "categories"):
-            yield get_url(req, directory, True, type="popular"), None
-        for type_ in ArticleQueryType:
-            yield get_articles_url(req, type=type_, topics=[], absolute=True), None
-        offset = None
-        while topics := get_topics(TopicQueryDTO(limit=1000, offset=offset)):
-            for topic in topics:
-                if index_catalog_entry(topic.articles_count):
-                    yield get_url(req, "topic", True, slug=topic.slug), None
-                if index_article_archive(topic.articles_count):
-                    for type_ in ArticleQueryType:
-                        yield get_articles_url(req, type=type_, topics=[topic.slug], absolute=True), None
-            offset = topics[-1].offset
-            if not offset:
-                break
-        for category in get_categories():
-            if index_catalog_entry(category.published_articles_count):
-                yield get_url(req, "category", True, slug=category.slug), None
-            if index_article_archive(category.published_articles_count):
-                for type_ in ArticleQueryType:
-                    yield get_articles_url(req, type=type_, topics=[], category=category.slug, absolute=True), None
-        offset = None
-        while articles := get_latest_articles(
-                ArticleQueryDTO(status=ArticleStatus.PUBLISHED, limit=1000, offset=offset), cards_only=True):
-            for article in articles:
-                yield get_article_url(req, article, absolute=True), lastmod(article.updated_at, article.published_at or article.created_at)
-            offset = articles[-1].offset
-            if not offset:
-                break
-        for type_ in UserQueryType:
-            yield get_users_url(req, type=type_, absolute=True), None
-        offset = None
-        while users := get_latest_users(UserQueryDTO(status=UserStatus.ACTIVE, limit=1000, offset=offset)):
-            for user_ in users:
-                yield get_user_url(req, user_, absolute=True), lastmod(user_.updated_at, user_.created_at)
-            offset = users[-1].offset
-            if not offset:
-                break
-
-    count, sitemap_url = _save_sitemap(entries(), req)
-    if is_prod():
-        safe_execute("CF invalidation", _drop_cdn_cache, ["/sitemap*"])
-    safe_execute("Sitemap submission", submit_sitemap_to_search_engines, sitemap_url)
-    return count, sitemap_url
-
-
 def create_topic_subscription(dto: TopicSubscriptionDTO, user: User, *, req=None, completion_writes=()) -> TopicSubscription:
     topic_subscription_id, now, key = str(uuid.uuid4()), utc_now(), topic_subscription_key(dto.topics)
     transacts = list(completion_writes)
@@ -586,6 +471,7 @@ def create_category(slug: str, name: str, description: str, cur_user: User, *,
     }
     transacts = []
     add_dynamodb_put_transact(transacts, ("CATEGORY", slug), values, new_pk_only=True)
+    add_site_counts(transacts, categories_count=1)
     dynamodb_transact_write(transacts)
     context = get_articles_url(req, category=slug, absolute=True) if req is not None else {
         "category_slug": slug, "user_id": cur_user.id,
@@ -1172,6 +1058,7 @@ def update_user_status(user: User, update_user_status_dto: UpdateUserStatusDTO, 
         if previous_status == UserStatus.ACTIVE else ' AND #new_status = :previous_status'
     )
     guard['ExpressionAttributeValues'][':previous_status'] = previous_status
+    add_site_counts(transacts, users_count=int(status == UserStatus.ACTIVE) - int(previous_status == UserStatus.ACTIVE))
     if previous_schedule:
         guard['ConditionExpression'] += ' AND #new_ban_schedule_id = :previous_schedule'
         guard['ExpressionAttributeValues'][':previous_schedule'] = previous_schedule

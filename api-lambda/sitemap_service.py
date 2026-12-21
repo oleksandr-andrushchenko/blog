@@ -36,7 +36,7 @@ def run_sitemap_event(event):
     if not isinstance(payload, dict) or not isinstance(payload.get("actor_user_id"), str) or not payload[
         "actor_user_id"]:
         raise ValueError("Sitemap task requires an actor_user_id")
-    from api_utils import generate_sitemap
+    from sitemap_generation import generate_sitemap
 
     actor_user_id = payload["actor_user_id"]
     started = time.monotonic()

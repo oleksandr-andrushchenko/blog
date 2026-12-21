@@ -2,7 +2,7 @@
 {% set meta_title = page_metadata.title %}
 {% set meta_desc = page_metadata.description %}
 {% set title = "Messages" %}
-{% set meta_robots = "noindex, nofollow" %}
+{% set meta_robots = page_metadata.robots %}
 {% block breadcrumbs %}
     {% with breadcrumbs = {"Home": url("index"), "Messages": None} %}
         {% include "fragments/breadcrumbs.html" %}
