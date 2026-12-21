@@ -456,8 +456,10 @@ def _post_permalink(post_id, token):
 def _remember_share(article, result, token, article_url, actor, request):
     if result.get('shared') is not True:
         return result
+    if link := _post_permalink(result['post_id'], token):
+        result['post_url'] = link
     return remember_article_share(article, 'threads', result, actor=actor, request=request, article_url=article_url,
-                                 post_url=_post_permalink(result['post_id'], token))
+                                 post_url=result.get('post_url'))
 
 
 def _decode_media_share(continuation, article, actor, connection):

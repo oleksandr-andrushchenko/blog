@@ -7,6 +7,9 @@ def handler(event, context):
         from moderation_email import run_stream_event
         return run_stream_event(event)
     task = event.get('task')
+    if task == 'publish-scheduled-article':
+        from social_scheduler import run_event
+        return run_event(event)
     if task == 'expire-user-ban':
         from user_ban_scheduler import run_event
         return run_event(event)

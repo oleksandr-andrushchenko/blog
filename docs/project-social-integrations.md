@@ -1,6 +1,8 @@
-# Project social accounts
+# Personal and project social accounts
 
-Active operators with both `utils` and `manage-project-social` can connect or replace the project's Telegram, Threads, Pinterest, LinkedIn, Instagram, and X accounts in **Utils**. The existing Facebook Page card keeps its `manage-facebook-page` permission. Root includes both permissions. **Project social accounts** remains visible to authorized operators when no provider is configured. Public site follow links and personal connections have their own settings and records.
+Active operators with both `utils` and `manage-project-social` can connect or replace the project's Telegram, Threads, Pinterest, LinkedIn, Instagram, TikTok, and X accounts in **Utils**. The existing Facebook Page card keeps its `manage-facebook-page` permission. Root includes both permissions. **Social accounts** remains visible to authorized operators when no provider is configured. Public site follow links and personal connections have their own settings and records.
+
+Authors connect personal destinations under **Edit profile → Integrations**. Only owners can use their connections for their own published articles.
 
 An authorized operator can share any published article from its **Publish to project accounts** panel. Article owners also see their personal publishing options. Project and personal posts have independent receipts, share history, and counts. The provider receives the article title, public preview, canonical link, and, where supported, its cover. Instagram and Pinterest need a public cover. LinkedIn creates a link post as the connected member or Company Page.
 
@@ -8,6 +10,8 @@ An authorized operator can share any published article from its **Publish to pro
 
 | Destination | Application setup |
 | --- | --- |
+| Facebook Page | Use the Facebook Page app and choose a Page with publishing access. Personal and project selections are independent. |
+| TikTok | Configure `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, and a persistent Fernet `TIKTOK_TOKEN_ENCRYPTION_KEY`. Verify the static domain and use a JPEG or WebP article cover. |
 | Telegram | Use the existing publisher bot and webhook. Connect in Utils and use the bot's channel picker. The connecting Telegram account and the bot need posting access. |
 | Threads | Use the existing Threads OAuth app with `threads_basic` and `threads_content_publish`. |
 | Pinterest | Use the existing Pinterest app and publishing scopes. Pick a public board owned by the connected account in Utils. |
@@ -15,9 +19,9 @@ An authorized operator can share any published article from its **Publish to pro
 | Instagram | Configure `INSTAGRAM_APP_ID`, `INSTAGRAM_CONFIG_ID`, `INSTAGRAM_APP_SECRET`, and `INSTAGRAM_TOKEN_ENCRYPTION_KEY`. Use Facebook Login for Business and select one Professional Instagram account with content publishing access. |
 | X | Configure `X_CLIENT_ID`, `X_CLIENT_SECRET`, and `X_TOKEN_ENCRYPTION_KEY`. Enable OAuth 2.0 with `tweet.read tweet.write users.read media.write offline.access`. |
 
-Register the exact callback `/integrations/project/<provider>/callback` on the HTTPS API origin for each OAuth provider. Use the lowercase provider name from its Utils card ID, such as `x` or `instagram`. Existing personal callback URLs continue to serve personal connections. Both application origins need HTTPS. For local OAuth development, use HTTPS origins configured in both Lambdas.
+Register the exact callback `/integrations/project/<provider>/callback` on the HTTPS API origin for each project OAuth provider except Facebook. Both Facebook modes use `/integrations/facebook-page/callback`. Personal Instagram, TikTok and X use the corresponding project callback with account-bound state. Use the lowercase provider name from its Utils card ID, such as `x` or `instagram`. Existing personal callback URLs continue to serve personal connections. Both application origins need HTTPS. For local OAuth development, use HTTPS origins configured in both Lambdas.
 
-The Instagram and X app secrets and persistent Fernet keys belong in production SecureString parameters. App and configuration IDs are String parameters. Deployment injects credentials into the API Lambda and sends capability flags to the web Lambda. Deploy the API, web, and CloudFormation changes together after authorization.
+The Instagram, TikTok and X app secrets and persistent Fernet keys belong in production SecureString parameters. App and configuration IDs are String parameters. Deployment injects credentials into the API Lambda, supplies the background worker with credentials for scheduled providers and sends capability flags to the web Lambda. Deploy the API, web, and CloudFormation changes together after authorization.
 
 Instagram can use a public JPEG cover. App-hosted covers are sized for Instagram and staged as JPEGs in the private originals bucket under `project-publishing/`. The presigned URL is valid for an hour and the bucket lifecycle removes the temporary object. X uploads app-hosted covers and can publish a link post when the cover uses an external URL.
 
@@ -27,4 +31,14 @@ Each explicit share uses a UUID. The API claims each publishing step before call
 
 A connecting operator's account erasure removes the associated project connection. A replacement recorded by another operator remains valid. Disconnecting or erasing the local connection leaves previous provider posts in place.
 
-TikTok Direct Post excludes tools limited to accounts managed by the app operator or their team. The project integration follows that restriction. [TikTok developer guidelines](https://developers.tiktok.com/docs/en/content-sharing-guidelines).
+## TikTok review
+
+Inbox delivery uses `user.info.basic` and `video.upload`. The creator completes the post in TikTok. Inbox delivery is recorded separately from confirmed publication. For approved Direct Post use, set `tiktok_direct_post` to true in the shared site configuration and reconnect with `video.publish`. Review the creator account, preview, privacy, comments, disclosures and consent for each post. Keep this mode disabled for tools limited to operator-managed accounts. Follow the [TikTok developer guidelines](https://developers.tiktok.com/docs/en/content-sharing-guidelines).
+
+## Scheduled project publishing
+
+In Utils, enable scheduling for each connected destination and choose an interval from 1 to 168 hours. Scheduling starts disabled with a three-hour interval. TikTok and personal accounts use manual sharing only. On a published article, preview the next available time and confirm it. Use the article controls to cancel a reservation or retry a failed schedule setup. Check the remote account before dismissing an unconfirmed outcome.
+
+Production uses one-time EventBridge Scheduler triggers targeting the API background worker. Deploy the infrastructure, worker, API, web and static changes together after authorization. The worker rechecks the operator, connection and article before posting. Changing the destination requires a new reservation.
+
+Local bookings stay in DynamoDB. Inspect jobs with `docker compose exec -T api-lambda python - threads < scripts/run_scheduled_publish.py`. Substitute the provider key as needed. To dispatch one due job after authorization, add its quoted job ID and `--apply` after the provider. This can publish to a real account.

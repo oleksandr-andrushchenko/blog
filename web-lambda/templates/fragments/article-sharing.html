@@ -1,197 +1,65 @@
-{% set can_share_personally = cur_user and cur_user.id == article.owner_id %}
-{% set can_use_project_sharing = cur_user and cur_user.status == UserStatus.ACTIVE and check_auth(cur_user, Permission.UTILS) %}
-{% set can_share = cur_user and cur_user.status == UserStatus.ACTIVE and article.status == ArticleStatus.PUBLISHED %}
-{% if can_use_project_sharing %}
-    {% include "fragments/project-article-sharing.html" %}
-{% endif %}
-{% if can_share_personally %}
-    {% set connection_url = url('edit-user', user_id=cur_user.id) ~ '#integrations' %}
-    {% set sharing_platforms = [
-        {'key': 'telegram', 'name': 'Telegram', 'icon': 'telegram', 'route': 'share-article-telegram',
-         'enabled': telegram_publisher_enabled, 'connected': cur_user.has_telegram_integration, 'shared': false},
-        {'key': 'threads', 'name': 'Threads', 'icon': 'threads', 'route': 'share-article-threads',
-         'enabled': threads_publisher_enabled, 'connected': cur_user.has_threads_integration,
-         'shared': article.threads_shared_at, 'profile_base': 'https://www.threads.com/@'},
-        {'key': 'pinterest', 'name': 'Pinterest', 'icon': 'pinterest', 'route': 'share-article-pinterest',
-         'enabled': pinterest_publisher_enabled, 'connected': cur_user.has_pinterest_integration,
-         'shared': article.pinterest_shared_at, 'profile_base': 'https://www.pinterest.com/'},
-        {'key': 'linkedin', 'name': 'LinkedIn', 'icon': 'linkedin', 'route': 'share-article-linkedin',
-         'enabled': linkedin_publisher_enabled, 'connected': cur_user.has_linkedin_integration,
-         'shared': article.linkedin_shared_at}
-    ] %}
-    <section class="card bg-light shadow-sm article-sharing" aria-labelledby="article-sharing-heading">
-        <div class="card-body">
-            <h2 id="article-sharing-heading" class="h5 card-title mb-0">
-                Publish to your accounts
-            </h2>
-            <p class="small text-secondary mb-3">Share to your connected accounts and channels.</p>
-            {% if not can_share %}
-                <p class="small mb-3" id="article-sharing-notice">
-                    {% if cur_user.status != UserStatus.ACTIVE %}An active account is required to share articles.
-                    {% else %}Publish this article to share it.{% endif %}
-                </p>
-            {% endif %}
-            <div class="d-flex flex-wrap gap-2">
-                {% include "fragments/article-share-actions.html" %}
-            </div>
-            <p class="small mt-2 mb-0 d-none" id="article-sharing-status" role="status" aria-live="polite"></p>
-        </div>
-    </section>
-{% endif %}
-{% if can_share_personally or (can_use_project_sharing and check_auth(cur_user, Permission.MANAGE_FACEBOOK_PAGE)) %}
-    <script>
-      document.addEventListener('DOMContentLoaded', () => {
-        function message(text, button, username) {
-          const status = document.getElementById(button.dataset.statusId || 'article-sharing-status')
-          status.textContent = text
-          status.classList.remove('d-none')
-          if (button.dataset.profileBase && typeof username === 'string' && username) {
-            const link = document.createElement('a')
-            link.href = button.dataset.profileBase + encodeURIComponent(username)
-            link.target = '_blank'
-            link.rel = 'nofollow noopener noreferrer'
-            link.className = 'ms-1'
-            link.textContent = `Open ${button.dataset.platformName} profile`
-            status.append(link)
-          }
-          return status
-        }
-
-        function state(button, name, text, style = 'dark') {
-          button.dataset.state = name
-          button.querySelector('[data-share-state]').textContent = text
-          button.classList.remove('btn-dark', 'btn-success', 'btn-danger', 'btn-light')
-          button.classList.add(`btn-${style}`)
-          const action = name === 'unavailable' ? `${button.dataset.platformName} sharing is not available` :
-            name === 'shared' ? `Share again to ${button.dataset.platformName}` :
-            name === 'unconfirmed' ? `Check ${button.dataset.platformName} before sharing again` :
-              `Share to ${button.dataset.platformName}`
-          button.setAttribute('aria-label', action)
-          button.title = action
-        }
-
-        document.querySelectorAll('.article-share-action[data-share-url]').forEach(button => {
-          const name = button.dataset.platformName
-          if (button.dataset.connectionStatusUrl) {
-            fetch(button.dataset.connectionStatusUrl, {credentials: 'include', cache: 'no-store'})
-              .then(async response => {
-                if (!response.ok) throw new Error('Unable to load connection')
-                const data = await response.json()
-                if (data.configured !== true) {
-                  state(button, 'unavailable', 'Unavailable', 'light')
-                  return
-                }
-                if (data.connected !== true) {
-                  button.classList.add('d-none')
-                  button.parentElement.querySelector('[data-connect-action]').classList.remove('d-none')
-                  return
-                }
-                const shared = button.dataset.state === 'shared'
-                state(button, shared ? 'shared' : 'connected', shared ? 'Shared' : 'Connected', shared ? 'success' : 'dark')
-                button.disabled = button.dataset.canShare !== 'true'
-              })
-              .catch(() => {
-                state(button, 'unavailable', 'Unavailable', 'light')
-                message('Could not load the Facebook Page connection. Refresh before sharing.', button)
-              })
-          } else if (button.disabled) return
-          if (button.dataset.shareStateUrl) {
-            button.disabled = true
-            fetch(button.dataset.shareStateUrl, {credentials: 'include', cache: 'no-store'})
-              .then(async response => {
-                if (!response.ok) throw new Error('Unable to load channel history')
-                const data = await response.json()
-                state(button, data.shared ? 'shared' : 'connected', data.shared ? 'Shared' : 'Connected', data.shared ? 'success' : 'dark')
-                button.disabled = false
-                if (data.shared && data.post_url) {
-                  const destination = new URL(data.post_url)
-                  if (destination.protocol === 'https:' && destination.hostname === 't.me' && !destination.username && !destination.password) {
-                    const status = message(`Previously shared to ${data.channel_title}.`, button)
-                    const link = document.createElement('a')
-                    link.href = destination.href
-                    link.target = '_blank'
-                    link.rel = 'nofollow noopener noreferrer'
-                    link.className = 'ms-1'
-                    link.textContent = 'Open Telegram post'
-                    status.append(link)
-                  }
-                }
-              }).catch(() => message('Could not load Telegram channel history. Refresh before sharing.', button))
-          }
-          button.addEventListener('click', async () => {
-            if (button.disabled) return
-            button.disabled = true
-            button.setAttribute('aria-busy', 'true')
-            state(button, 'sharing', 'Sharing…')
-            message(`Sharing to ${name}…`, button)
-            let preparingMedia = false
-            try {
-              let payload = ['pinterest', 'facebook'].includes(button.dataset.platform) ? {event_id: crypto.randomUUID()} : {}
-              let data
-              let claimRetries = 0
-              do {
-                const response = await fetch(button.dataset.shareUrl, {
-                  method: 'POST', credentials: 'include', headers: {'Content-Type': 'application/json'},
-                  body: JSON.stringify(payload),
-                  ...(button.dataset.platform === 'facebook' ? {signal: AbortSignal.timeout(45000)} : {})
-                })
-                data = await response.json()
-                if (response.status === 429 && data.details?.code === 'threads_claim_busy'
-                    && button.dataset.platform === 'threads' && claimRetries < 2) {
-                  claimRetries += 1
-                  await new Promise(resolve => setTimeout(resolve, 1000 * claimRetries))
-                  data = {status: 'processing'}
-                  continue
-                }
-                if (!response.ok) {
-                  const error = new Error(typeof data.details === 'string' ? data.details : 'Could not share this article.')
-                  error.canRetry = !preparingMedia && [401, 403, 404, 409, 413, 415, 422, 429].includes(response.status)
-                  throw error
-                }
-                if (data.status === 'processing') {
-                  if (button.dataset.platform !== 'threads') throw new Error('Unexpected share status')
-                  preparingMedia = true
-                  if (typeof data.continuation !== 'string') throw new Error('Missing share progress')
-                  state(button, 'preparing', 'Preparing…')
-                  message(`Preparing your attachments for ${name}… Keep this page open.`, button)
-                  payload = {continuation: data.continuation}
-                  await new Promise(resolve => setTimeout(resolve, Math.max(0, Math.min(60, data.retry_after || 0)) * 1000))
-                }
-              } while (data.status === 'processing')
-              if (data.status === 'unconfirmed') {
-                state(button, 'unconfirmed', 'Check account', 'danger')
-                message(`${name} has not confirmed this share yet. Check ${button.dataset.platform === 'facebook' ? 'the Page' : 'your account'} before trying again.`, button, data.username)
-                return
-              }
-              if (data.shared !== true) throw new Error('Unconfirmed share')
-              state(button, 'shared', 'Shared', 'success')
-              const destination = data.page_name || data.channel_title || (data.username ? `@${data.username}` : name)
-              const status = message(`Shared to ${destination}.`, button)
-              if (typeof data.post_url === 'string') {
-                const destinationUrl = new URL(data.post_url)
-                if (destinationUrl.protocol === 'https:' &&
-                    ['www.facebook.com', 'www.pinterest.com', 'www.linkedin.com', 'www.threads.com', 'www.threads.net', 't.me'].includes(destinationUrl.hostname) &&
-                    !destinationUrl.username && !destinationUrl.password) {
-                  const link = document.createElement('a')
-                  link.href = destinationUrl.href
-                  link.target = '_blank'
-                  link.rel = 'nofollow noopener noreferrer'
-                  link.className = 'ms-1'
-                  link.textContent = `Open ${name} post`
-                  status.append(link)
-                }
-              }
-              button.disabled = false
-            } catch (error) {
-              state(button, error.canRetry ? 'retry' : 'unconfirmed', error.canRetry ? 'Try again' : 'Check account', 'danger')
-              const destination = button.dataset.platform === 'facebook' ? 'the Facebook Page' : `your ${name} account`
-              message(error.canRetry ? error.message : `Could not confirm this share. Check ${destination} before trying again.`, button)
-              button.disabled = !error.canRetry
-            } finally {
-              button.removeAttribute('aria-busy')
-            }
-          })
-        })
-      })
-    </script>
+{% from "fragments/article-share-actions.html" import sharing_card, sharing_row %}
+{% import "fragments/project-social-destinations.html" as social with context %}
+{% set project_providers = social.project | selectattr('3') | list %}
+{% set personal_providers = social.destinations | selectattr('3') | list if cur_user and cur_user.id == article.owner_id else [] %}
+{% if project_providers or personal_providers %}
+    {% set can_share = cur_user.status == UserStatus.ACTIVE and article.status == ArticleStatus.PUBLISHED %}
+    {% set notice = '' if can_share else 'An active account is required to publish to social accounts'
+        if cur_user.status != UserStatus.ACTIVE else 'Publish this article before sharing it' %}
+    {% for project, providers, title in [
+        (true, project_providers, 'Publish to project accounts'),
+        (false, personal_providers, 'Publish to your accounts')] if providers %}
+        {% set scope = 'project' if project else 'personal' %}
+        {% set scheduling_url = url('article-publishing-schedules', article_id=article.id, absolute=True)
+            if project and can_share else none %}
+        {% call sharing_card(scope, title, notice, scheduling_url) %}
+            {% for provider, name, icon, enabled in providers %}
+                {% set row_key = scope ~ '-' ~ provider %}
+                {% set settings_url = url('utils') ~ '#' ~ ('facebook-page' if provider == 'facebook-page' else row_key)
+                    if project else url('edit-user', user_id=cur_user.id) ~ '#integrations' %}
+                {% set history = ((article.project_shares if project else article.personal_shares) | default({})).get(
+                    'facebook' if provider == 'facebook-page' else provider, {}) %}
+                {% set shared_at = history.shared_at %}
+                {% set history_url = none %}
+                {% if provider == 'facebook-page' %}
+                    {% set prefix = '' if project else 'personal-' %}
+                    {% set status_url = url(prefix ~ 'facebook-page-connection', absolute=True) %}
+                    {% set share_url = url('share-article-' ~ prefix ~ 'facebook-page', article_id=article.id, absolute=True) %}
+                    {% if project %}{% set shared_at = article.facebook_shared_at %}{% endif %}
+                {% elif project or provider in social.personal_oauth %}
+                    {% set status_url = url(scope ~ '-social-connection', provider=provider, absolute=True) %}
+                    {% set share_url = url('share-article-' ~ scope ~ '-social', article_id=article.id, provider=provider, absolute=True) %}
+                {% else %}
+                    {% set row_key = provider %}
+                    {% set status_url = url(provider ~ '-connection', user_id=cur_user.id, absolute=True)
+                        if cur_user | attr('has_' ~ provider ~ '_integration') else none %}
+                    {% set share_url = url('share-article-' ~ provider, article_id=article.id, absolute=True) %}
+                    {% if provider == 'telegram' %}
+                        {% set history_url = url('telegram-share-state', article_id=article.id, absolute=True) if status_url and can_share else none %}
+                    {% else %}
+                        {% set shared_at = article | attr(provider ~ '_shared_at') %}
+                    {% endif %}
+                {% endif %}
+                {% set direct = provider == 'tiktok' and tiktok_direct_post | default(false) %}
+                {% if provider == 'tiktok' and not direct %}
+                    {% set shared_at = article.tiktok_site_inbox_at if project else article.tiktok_inbox_at %}
+                    {% set history = {} %}
+                {% endif %}
+                {% set schedule_url = url('schedule-article-publication', article_id=article.id, provider=provider, absolute=True)
+                    if scheduling_url and provider != 'tiktok' else none %}
+                {% call sharing_row(row_key, name, icon, share_url, settings_url, can_share, shared_at, status_url,
+                    history_url=history_url, project=project, provider=provider, post_url=history.post_url,
+                    profile_base={'threads': 'https://www.threads.com/@', 'pinterest': 'https://www.pinterest.com/'}.get(provider),
+                    direct=direct, schedule_url=schedule_url) %}
+                    {% if provider == 'tiktok' and can_share %}
+                        {% include "fragments/tiktok-post-dialog.html" %}
+                    {% endif %}
+                {% endcall %}
+            {% endfor %}
+        {% endcall %}
+    {% endfor %}
+    {% if project_providers and can_share %}
+        {% include "fragments/publishing-scheduler-script.html" %}
+    {% endif %}
+    {% include "fragments/article-publishing-script.html" %}
 {% endif %}

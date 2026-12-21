@@ -1,4 +1,4 @@
-"""Administrator-managed site Facebook Page connection and explicit article publishing."""
+"""Personal and project Facebook Page connection and explicit article publishing."""
 import hashlib
 import hmac
 import json
@@ -17,7 +17,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from account_write_guards import add_account_guard
 from api_route_metadata import API_URL_ROUTES
 from app_config import config, get_dynamodb_table_name, get_static_files_dir, get_static_s3_bucket
-from article_sharing import article_media, remember_article_share
+from article_sharing import article_media, authorize_article_owner, remember_article_share
 from query_dtos import ArticleStatus, UserStatus
 from shared_utils import (
     DynamoDBTransactionError, Permission, add_dynamodb_delete_transact,
@@ -48,8 +48,9 @@ class FacebookUnconfirmed(HTTPException):
     """A remote write may have succeeded; never repeat it automatically."""
 
 
-def _authorize(actor):
-    verify_authorization(actor, Permission.MANAGE_FACEBOOK_PAGE)
+def _authorize(actor, personal):
+    if not personal:
+        verify_authorization(actor, Permission.MANAGE_FACEBOOK_PAGE)
     if actor.status != UserStatus.ACTIVE:
         raise HTTPException(403, 'An active account is required')
 
@@ -116,7 +117,7 @@ def facebook_call(path, *, method='GET', token=None, form=None, photo=None, **pa
         if error.code >= 500 or 300 <= error.code < 400:
             raise FacebookUnconfirmed(502, 'Facebook did not confirm the request. Check the Page before retrying') from None
         if code == 190 or error.code in (401, 403):
-            raise HTTPException(409, 'Reconnect Facebook in Utils and allow Page publishing access') from None
+            raise HTTPException(409, 'Reconnect Facebook and allow Page publishing access') from None
         if error.code == 429 or code in (4, 17, 32, 613):
             raise HTTPException(429, 'Facebook rate limit reached. Wait before trying again') from None
         raise HTTPException(422, 'Facebook rejected the request. Check Page access and permissions') from None
@@ -159,26 +160,36 @@ def _encrypt(actor_id, session, token, **identity):
         'app_id': config['facebook_page_app_id'], 'access_token': token, **identity}).encode()).decode()
 
 
-def _decrypt(actor_id, record):
+def _decrypt(actor_id, record, *, personal=False):
     try:
         value = json.loads(_cipher().decrypt(record['encrypted_token'].encode()))
-        if (value['owner_id'] != actor_id or value['session_hash'] != record['session_hash']
+        if (value.get('personal', False) != personal or value['owner_id'] != actor_id or value['session_hash'] != record['session_hash']
                 or value['app_id'] != config['facebook_page_app_id'] or record['app_id'] != value['app_id']
                 or value.get('page_id') != record.get('page_id') or not value['access_token']):
             raise ValueError('Identity mismatch')
         return value['access_token']
     except (InvalidToken, KeyError, ValueError, TypeError):
-        raise HTTPException(409, 'Reconnect Facebook in Utils') from None
+        raise HTTPException(409, 'Reconnect Facebook') from None
 
 
-def _connection():
-    pointer = get_dynamodb_item(*SITE_KEY, consistent_read=True)
+def _key(key, personal):
+    return key + '#personal' if personal else key
+
+
+def _pointer_key(actor, personal):
+    return ('USER#' + actor.id, 'FACEBOOK_PERSONAL') if personal else SITE_KEY
+
+
+def _connection(actor=None, personal=False):
+    pointer = get_dynamodb_item(*_pointer_key(actor, personal), consistent_read=True)
     if not pointer:
         return None, None
     if not pointer.get('owner_id'):
         return pointer, None
+    if personal and pointer['owner_id'] != actor.id:
+        return pointer, None
     owner = _read(pointer['owner_id'], 'META')
-    record = _read(pointer['owner_id'], INTEGRATION_KEY)
+    record = _read(pointer['owner_id'], _key(INTEGRATION_KEY, personal))
     if (not owner or owner.get('deletion_id') or owner.get('status', 'active') != 'active'
             or not record or record.get('session_hash') != pointer['session_hash']
             or record.get('app_id') != config['facebook_page_app_id']):
@@ -186,36 +197,38 @@ def _connection():
     return pointer, record
 
 
-def connection_status(actor, auth_cookie):
-    _authorize(actor)
+def connection_status(actor, auth_cookie, *, personal=False):
+    _authorize(actor, personal)
     try:
         _settings()
     except HTTPException:
         return {'configured': False, 'connected': False, 'can_select': False}
-    _, record = _connection()
-    selection = _read(actor.id, SELECTION_KEY)
+    _, record = _connection(actor, personal)
+    selection = _read(actor.id, _key(SELECTION_KEY, personal))
     return {'configured': True, 'connected': bool(record),
             'page_name': record['page_name'] if record else None,
             'page_id': record['page_id'] if record else None,
             'can_select': _can_select(selection, auth_cookie)}
 
 
-def begin_connection(actor, auth_cookie):
-    _authorize(actor)
+def begin_connection(actor, auth_cookie, *, personal=False):
+    _authorize(actor, personal)
     _settings()
     if not auth_cookie:
         raise HTTPException(401)
     state, binding = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    if personal:
+        state = 'user.' + state
     expires = utc_now() + CONNECT_LIFETIME_MS
-    pointer, _ = _connection()
+    pointer, _ = _connection(actor, personal)
     record = {'site_session': pointer['session_hash'] if pointer else '',
               'session_hash': hashlib.sha256(state.encode()).hexdigest(),
               'binding_hash': hashlib.sha256(binding.encode()).hexdigest(),
               'auth_hash': hashlib.sha256(auth_cookie.encode()).hexdigest(),
               'expires_at': expires, 'ttl': expires // 1000}
     writes = []
-    add_dynamodb_put_transact(writes, ('USER#' + actor.id, PENDING_KEY), record)
-    add_dynamodb_delete_transact(writes, ('USER#' + actor.id, SELECTION_KEY))
+    add_dynamodb_put_transact(writes, ('USER#' + actor.id, _key(PENDING_KEY, personal)), record)
+    add_dynamodb_delete_transact(writes, ('USER#' + actor.id, _key(SELECTION_KEY, personal)))
     _active_guard(writes, actor.id)
     _write(writes)
     url = 'https://www.facebook.com/' + config['facebook_page_api_version'] + '/dialog/oauth?' + urlencode({
@@ -225,20 +238,20 @@ def begin_connection(actor, auth_cookie):
     return {'connect_url': url}, binding
 
 
-def complete_connection(actor, *, state, binding, code, auth_cookie, denied=False):
-    _authorize(actor)
+def complete_connection(actor, *, state, binding, code, auth_cookie, denied=False, personal=False):
+    _authorize(actor, personal)
     _settings()
     if not state or not binding or not auth_cookie or len(state) > 128 or len(binding) > 128:
-        raise HTTPException(409, 'Facebook connection expired. Connect again in Utils')
-    pending = _read(actor.id, PENDING_KEY)
+        raise HTTPException(409, 'Facebook connection expired. Connect again')
+    pending = _read(actor.id, _key(PENDING_KEY, personal))
     digest = hashlib.sha256(state.encode()).hexdigest()
     if (not pending or pending['expires_at'] <= utc_now() or pending.get('claimed')
             or not hmac.compare_digest(pending['session_hash'], digest)
             or not hmac.compare_digest(pending['binding_hash'], hashlib.sha256(binding.encode()).hexdigest())
             or not hmac.compare_digest(pending['auth_hash'], hashlib.sha256(auth_cookie.encode()).hexdigest())):
-        raise HTTPException(409, 'Facebook connection expired. Connect again in Utils')
+        raise HTTPException(409, 'Facebook connection expired. Connect again')
     writes = []
-    add_dynamodb_put_transact(writes, ('USER#' + actor.id, PENDING_KEY), {**pending, 'claimed': True})
+    add_dynamodb_put_transact(writes, ('USER#' + actor.id, _key(PENDING_KEY, personal)), {**pending, 'claimed': True})
     operation = writes[-1]['Put']
     _guard(operation, pending)
     operation['ConditionExpression'] += ' AND expires_at > :now AND attribute_not_exists(claimed)'
@@ -267,15 +280,15 @@ def complete_connection(actor, *, state, binding, code, auth_cookie, denied=Fals
         raise HTTPException(409, 'Reconnect Facebook and allow all requested Page permissions')
     expires = utc_now() + CONNECT_LIFETIME_MS
     record = {'site_session': pending['site_session'], 'session_hash': digest, 'app_id': config['facebook_page_app_id'],
-              'encrypted_token': _encrypt(actor.id, digest, access), 'expires_at': expires,
+              'encrypted_token': _encrypt(actor.id, digest, access, personal=personal), 'expires_at': expires,
               'auth_hash': pending['auth_hash'], 'ttl': expires // 1000}
     writes = []
-    add_dynamodb_delete_transact(writes, ('USER#' + actor.id, PENDING_KEY))
+    add_dynamodb_delete_transact(writes, ('USER#' + actor.id, _key(PENDING_KEY, personal)))
     operation = writes[-1]['Delete']
     _guard(operation, pending)
     operation['ConditionExpression'] += ' AND claimed = :yes AND expires_at > :now'
     operation['ExpressionAttributeValues'].update({':yes': True, ':now': utc_now()})
-    add_dynamodb_put_transact(writes, ('USER#' + actor.id, SELECTION_KEY), record)
+    add_dynamodb_put_transact(writes, ('USER#' + actor.id, _key(SELECTION_KEY, personal)), record)
     _active_guard(writes, actor.id)
     _write(writes)
     return True
@@ -286,13 +299,13 @@ def _can_select(selection, auth_cookie):
                 and hmac.compare_digest(selection['auth_hash'], hashlib.sha256(auth_cookie.encode()).hexdigest()))
 
 
-def _pages(actor, auth_cookie):
-    _authorize(actor)
+def _pages(actor, auth_cookie, *, personal=False):
+    _authorize(actor, personal)
     _settings()
-    selection = _read(actor.id, SELECTION_KEY)
+    selection = _read(actor.id, _key(SELECTION_KEY, personal))
     if not _can_select(selection, auth_cookie):
         raise HTTPException(409, 'Connect Facebook again to choose a Page')
-    token = _decrypt(actor.id, selection)
+    token = _decrypt(actor.id, selection, personal=personal)
     pages, after, seen = [], None, set()
     for _ in range(100):
         params = {'fields': 'id,name,access_token,tasks', 'limit': 100}
@@ -320,57 +333,57 @@ def _pages(actor, auth_cookie):
     raise HTTPException(502, 'Could not finish loading Facebook Pages')
 
 
-def list_pages(actor, auth_cookie):
-    _, pages = _pages(actor, auth_cookie)
+def list_pages(actor, auth_cookie, *, personal=False):
+    _, pages = _pages(actor, auth_cookie, personal=personal)
     return {'pages': [{'id': str(page['id']), 'name': str(page.get('name') or 'Page')[:180]} for page in pages]}
 
 
-def select_page(actor, page_id, auth_cookie):
-    _authorize(actor)
+def select_page(actor, page_id, auth_cookie, *, personal=False):
+    _authorize(actor, personal)
     if not isinstance(page_id, str) or not re.fullmatch(r'[0-9]{1,30}', page_id):
         raise HTTPException(422, 'Choose a Facebook Page')
-    selection, pages = _pages(actor, auth_cookie)
+    selection, pages = _pages(actor, auth_cookie, personal=personal)
     page = next((page for page in pages if str(page['id']) == page_id), None)
     if not page:
         raise HTTPException(422, 'Choose a Page where you have publishing access')
-    pointer, _ = _connection()
+    pointer, _ = _connection(actor, personal)
     if (pointer['session_hash'] if pointer else '') != selection['site_session']:
-        raise HTTPException(409, 'The site Page changed. Connect Facebook again')
+        raise HTTPException(409, 'The Page changed. Connect Facebook again')
     session = secrets.token_hex(32)
     record = {'session_hash': session, 'app_id': config['facebook_page_app_id'],
               'page_id': page_id, 'page_name': str(page.get('name') or 'Page')[:180],
-              'encrypted_token': _encrypt(actor.id, session, page['access_token'], page_id=page_id)}
+              'encrypted_token': _encrypt(actor.id, session, page['access_token'], page_id=page_id, personal=personal)}
     writes = []
-    add_dynamodb_delete_transact(writes, ('USER#' + actor.id, SELECTION_KEY))
+    add_dynamodb_delete_transact(writes, ('USER#' + actor.id, _key(SELECTION_KEY, personal)))
     operation = writes[-1]['Delete']
     _guard(operation, selection)
     operation['ConditionExpression'] += ' AND expires_at > :now'
     operation['ExpressionAttributeValues'][':now'] = utc_now()
-    add_dynamodb_put_transact(writes, ('USER#' + actor.id, INTEGRATION_KEY), record)
+    add_dynamodb_put_transact(writes, ('USER#' + actor.id, _key(INTEGRATION_KEY, personal)), record)
     if pointer and pointer.get('owner_id') and pointer['owner_id'] != actor.id:
-        previous = _read(pointer['owner_id'], INTEGRATION_KEY)
+        previous = _read(pointer['owner_id'], _key(INTEGRATION_KEY, personal))
         if previous and previous['session_hash'] == pointer['session_hash']:
-            add_dynamodb_delete_transact(writes, ('USER#' + pointer['owner_id'], INTEGRATION_KEY))
+            add_dynamodb_delete_transact(writes, ('USER#' + pointer['owner_id'], _key(INTEGRATION_KEY, personal)))
             _guard(writes[-1]['Delete'], previous)
-    add_dynamodb_put_transact(writes, SITE_KEY, {'owner_id': actor.id, 'session_hash': session})
+    add_dynamodb_put_transact(writes, _pointer_key(actor, personal), {'owner_id': actor.id, 'session_hash': session})
     _guard(writes[-1]['Put'], pointer)
     _active_guard(writes, actor.id)
     _write(writes)
-    return connection_status(actor, auth_cookie)
+    return connection_status(actor, auth_cookie, personal=personal)
 
 
-def disconnect(actor):
-    _authorize(actor)
-    pointer, _ = _connection()
+def disconnect(actor, *, personal=False):
+    _authorize(actor, personal)
+    pointer, _ = _connection(actor, personal)
     writes = []
-    add_dynamodb_put_transact(writes, SITE_KEY, {'session_hash': secrets.token_hex(32)})
+    add_dynamodb_put_transact(writes, _pointer_key(actor, personal), {'session_hash': secrets.token_hex(32)})
     _guard(writes[-1]['Put'], pointer)
     if pointer and pointer.get('owner_id'):
-        record = _read(pointer['owner_id'], INTEGRATION_KEY)
+        record = _read(pointer['owner_id'], _key(INTEGRATION_KEY, personal))
         if record and record['session_hash'] == pointer['session_hash']:
-            add_dynamodb_delete_transact(writes, ('USER#' + pointer['owner_id'], INTEGRATION_KEY))
+            add_dynamodb_delete_transact(writes, ('USER#' + pointer['owner_id'], _key(INTEGRATION_KEY, personal)))
             _guard(writes[-1]['Delete'], record)
-    for key in (PENDING_KEY, SELECTION_KEY):
+    for key in (_key(PENDING_KEY, personal), _key(SELECTION_KEY, personal)):
         add_dynamodb_delete_transact(writes, ('USER#' + actor.id, key))
     _active_guard(writes, actor.id)
     _write(writes)
@@ -426,15 +439,17 @@ def _caption(article, link=None):
     return '\n\n'.join(part for part in (article.title, preview, link, ' '.join(hashtags.values())) if part)
 
 
-def _confirmed_share(article, actor, request, target, connection, post_id):
+def _confirmed_share(article, actor, request, target, connection, post_id, *, personal=False):
     response = {'shared': True, 'post_id': post_id, 'page_name': connection['page_name'],
                 'post_url': 'https://www.facebook.com/' + post_id}
-    return remember_article_share(article, 'facebook', response, actor=actor, request=request,
+    return remember_article_share(article, 'facebook_personal' if personal else 'facebook', response, actor=actor, request=request,
                                   article_url=target, post_url=response['post_url'], event_id=post_id)
 
 
-def share_article(article, actor, request, event_id):
-    _authorize(actor)
+def share_article(article, actor, request, event_id, *, personal=False, expected_session=None):
+    _authorize(actor, personal)
+    if personal:
+        authorize_article_owner(article, actor)
     if article.status != ArticleStatus.PUBLISHED:
         raise HTTPException(404, 'Publish this article before sharing it')
     _settings()
@@ -442,32 +457,34 @@ def share_article(article, actor, request, event_id):
         event_id = str(uuid.UUID(event_id))
     except (ValueError, TypeError, AttributeError):
         raise HTTPException(422, 'Invalid Facebook sharing request') from None
-    pointer, connection = _connection()
+    pointer, connection = _connection(actor, personal)
+    if expected_session and (not connection or connection['session_hash'] != expected_session):
+        raise HTTPException(409, 'The scheduled Page changed')
     if not connection:
-        raise HTTPException(409, 'Connect a Facebook Page in Utils first')
+        raise HTTPException(409, 'Connect a Facebook Page first')
     target = get_article_url(request, article, absolute=True)
-    key = ('USER#' + actor.id, 'FACEBOOK_PUBLISH#' + event_id)
+    key = ('USER#' + actor.id, ('FACEBOOK_PERSONAL_PUBLISH#' if personal else 'FACEBOOK_PUBLISH#') + event_id)
     previous = get_dynamodb_item(*key, consistent_read=True)
     if previous:
         if previous.get('article_id') != article.id or previous.get('session_hash') != connection['session_hash']:
             raise HTTPException(409, 'This request belongs to another article or Page connection')
         if previous.get('post_id'):
-            return _confirmed_share(article, actor, request, target, connection, previous['post_id'])
+            return _confirmed_share(article, actor, request, target, connection, previous['post_id'], personal=personal)
         return {'shared': False, 'status': 'unconfirmed'}
 
-    token = _decrypt(pointer['owner_id'], connection)
+    token = _decrypt(pointer['owner_id'], connection, personal=personal)
     media = article_media(article, request)
     cover = _cover_for_upload(media[0]) if media else None
     page_path = '/' + connection['page_id']
     page = facebook_call(page_path, token=token, fields='id')
     if str(page.get('id')) != connection['page_id']:
-        raise HTTPException(409, 'Reconnect Facebook in Utils')
+        raise HTTPException(409, 'Reconnect Facebook')
 
     writes = []
     add_dynamodb_put_transact(writes, key, {'article_id': article.id, 'session_hash': connection['session_hash'],
                                           'created_at': utc_now()}, new_pk_only=True)
     table = get_dynamodb_table_name()
-    for record_key in (SITE_KEY, ('USER#' + pointer['owner_id'], INTEGRATION_KEY)):
+    for record_key in (_pointer_key(actor, personal), ('USER#' + pointer['owner_id'], _key(INTEGRATION_KEY, personal))):
         writes.append({'ConditionCheck': {
             'TableName': table, 'Key': {'pk': record_key[0], 'sk': record_key[1]},
             'ConditionExpression': 'session_hash = :session',
@@ -518,4 +535,4 @@ def share_article(article, actor, request, event_id):
         _write(receipt_writes)
     except Exception:
         logger.warning('Could not save confirmed Facebook share receipt')
-    return _confirmed_share(article, actor, request, target, connection, post_id)
+    return _confirmed_share(article, actor, request, target, connection, post_id, personal=personal)

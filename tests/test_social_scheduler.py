@@ -1,0 +1,186 @@
+"""Scheduled project posts keep their slot, actor, and destination across deliveries."""
+import json
+import os
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from boto3.dynamodb.conditions import Key
+import pytest
+
+ROOT = Path(os.environ.get('PROJECT_ROOT', Path(__file__).resolve().parents[1]))
+for directory in ('shared', 'api-lambda'):
+    sys.path.insert(0, str(ROOT / directory))
+
+import social_scheduler as scheduler
+from query_dtos import ArticleStatus, UserStatus
+from shared_utils import Permission
+from test_utils import dynamodb_table, recreate_dynamodb_table
+from web import HTTPException
+
+
+@pytest.fixture
+def publishing(monkeypatch):
+    try:
+        dynamodb_table.load()
+    except dynamodb_table.meta.client.exceptions.ResourceNotFoundException:
+        recreate_dynamodb_table()
+    monkeypatch.setattr(scheduler, 'get_dynamodb_table', lambda: dynamodb_table)
+    monkeypatch.setattr(scheduler, 'get_dynamodb_item', lambda pk, sk, **options: dynamodb_table.get_item(
+        Key={'pk': pk, 'sk': sk}, ConsistentRead=True).get('Item'))
+    clock = [1_800_000_000_000]
+    monkeypatch.setattr(scheduler, 'utc_now', lambda: clock[0])
+    monkeypatch.setattr(scheduler, '_arm', Mock())
+    monkeypatch.setattr(scheduler, '_disarm', Mock())
+    monkeypatch.setattr(scheduler.project_social_service, 'publish', Mock(return_value={
+        'shared': True, 'post_url': 'https://www.threads.com/@example/post/sample',
+    }))
+    actor = SimpleNamespace(id='scheduler-admin', status=UserStatus.ACTIVE, permissions=[Permission.ROOT])
+    article = SimpleNamespace(id='sample', status=ArticleStatus.PUBLISHED, source=None, title='Sample article')
+    monkeypatch.setattr(scheduler, 'user_from_dynamodb', lambda _: actor)
+    monkeypatch.setattr(scheduler, 'get_article', lambda _: article)
+    monkeypatch.setattr(scheduler, '_ready', lambda *_: True)
+    import shared_utils
+    monkeypatch.setattr(shared_utils, 'get_dynamodb_table', lambda: dynamodb_table)
+    # Keep scheduler state and connection pointers isolated from other provider tests.
+    before = []
+    partitions = ['POST#sample', 'POST#another', *(f'POST#queued-{i}' for i in range(13)),
+                  'SOCIAL_SCHEDULE#threads', 'SOCIAL_SCHEDULE#telegram',
+                  'SITE_PUBLISHER#threads', 'SITE_PUBLISHER#telegram', 'USER#scheduler-admin']
+    for partition in partitions:
+        items = dynamodb_table.query(KeyConditionExpression=Key('pk').eq(partition), ConsistentRead=True)['Items']
+        before.extend(items)
+        for item in items:
+            dynamodb_table.delete_item(Key={'pk': item['pk'], 'sk': item['sk']})
+    try:
+        for provider in ('threads', 'telegram'):
+            dynamodb_table.put_item(Item={'pk': 'SITE_PUBLISHER#' + provider, 'sk': 'META',
+                                         'session_hash': 'test-' + provider, 'owner_id': actor.id})
+        dynamodb_table.put_item(Item={'pk': 'USER#' + actor.id, 'sk': 'META'})
+        for key in partitions:
+            if key.startswith('POST#'):
+                dynamodb_table.put_item(Item={'pk': key, 'sk': 'META', 'status': 'published'})
+        yield actor, article, clock
+    finally:
+        for partition in partitions:
+            for item in dynamodb_table.query(KeyConditionExpression=Key('pk').eq(partition), ConsistentRead=True)['Items']:
+                dynamodb_table.delete_item(Key={'pk': item['pk'], 'sk': item['sk']})
+        for item in before:
+            dynamodb_table.put_item(Item=item)
+
+
+def enable(actor):
+    scheduler.update_settings(actor, {'provider': 'threads', 'enabled': True, 'hours': 3})
+    scheduler.update_settings(actor, {'provider': 'telegram', 'enabled': True, 'hours': 2})
+
+
+def reserve(provider, actor, article):
+    slot = scheduler.preview(provider, actor, article)['scheduled_at']
+    return scheduler.book(provider, actor, article, slot)
+
+
+def test_disabled_by_default_and_reservations_are_per_account(publishing):
+    actor, article, _ = publishing
+    assert not scheduler.overview(actor)['accounts']['threads']['enabled']
+    with pytest.raises(HTTPException):
+        reserve('threads', actor, article)
+    enable(actor)
+    assert scheduler.overview(actor, article)['accounts']['threads']['can_schedule']
+    first = reserve('telegram', actor, article)
+    assert reserve('threads', actor, article)['scheduled_at'] == first['scheduled_at']
+    with pytest.raises(HTTPException, match='already'):
+        scheduler.book('threads', actor, article, first['scheduled_at'])
+    article.id = 'another'
+    assert reserve('threads', actor, article)['scheduled_at'] == first['scheduled_at'] + 3 * scheduler.HOUR
+
+
+def test_large_queue_can_be_booked_and_reconciled_across_pages(publishing, monkeypatch):
+    actor, article, _ = publishing
+    enable(actor)
+    jobs = set()
+    for number in range(13):
+        article.id = f'queued-{number}'
+        jobs.add(reserve('threads', actor, article)['job_id'])
+
+    query = dynamodb_table.query
+    scheduler._arm.reset_mock()
+    with monkeypatch.context() as patch:
+        patch.setattr(dynamodb_table, 'query', lambda **options: query(Limit=7, **options))
+        scheduler.update_settings(actor, {'provider': 'threads', 'enabled': True, 'hours': 4})
+        queued = list(scheduler._query('threads', 'PENDING#'))
+
+    assert {job['sk'] for job in queued} == jobs
+    assert {call.args[1] for call in scheduler._arm.call_args_list} == jobs
+    assert scheduler._arm.call_count == len(jobs)
+
+
+def test_pause_invalidates_old_delivery_and_worker_publishes_once(publishing, caplog):
+    actor, article, clock = publishing
+    enable(actor)
+    post = reserve('threads', actor, article)
+    key = ('SOCIAL_SCHEDULE#threads', post['job_id'])
+    event = {'task': scheduler.TASK, 'provider': 'threads', 'job_id': key[1],
+             'revision': scheduler._read(key)['revision']}
+    scheduler.update_settings(actor, {'provider': 'threads', 'enabled': False, 'hours': 3})
+    assert scheduler.overview(actor)['accounts']['telegram']['enabled']
+    clock[0] = post['scheduled_at']
+    scheduler.run_event(event)
+    scheduler.project_social_service.publish.assert_not_called()
+    scheduler.update_settings(actor, {'provider': 'threads', 'enabled': True, 'hours': 3})
+    latest = scheduler._read(key)
+    assert latest['revision'] != event['revision']
+    assert int(latest['run_at']) > clock[0]
+    clock[0] = int(latest['run_at'])
+    event['revision'] = latest['revision']
+    with caplog.at_level('INFO', logger=scheduler.logger.name):
+        scheduler.run_event(event)
+    scheduler.run_event(event)
+    scheduler.project_social_service.publish.assert_called_once()
+    assert scheduler.project_social_service.publish.call_args.kwargs['expected_session'] == 'test-threads'
+    assert 'job' not in scheduler.overview(actor, article)['accounts']['threads']
+    records = [record.context for record in caplog.records
+               if record.getMessage() == 'Scheduled project publishing finished']
+    assert len(records) == 1 and records[0]['outcome'] == 'published'
+    assert records[0]['post_url'] == 'https://www.threads.com/@example/post/sample'
+
+
+def test_one_time_trigger_contains_only_the_worker_task_reference(monkeypatch):
+    transport = Mock()
+    monkeypatch.setattr(scheduler, '_transport', lambda: transport)
+    for key, value in {
+        'background_function_arn': 'arn:example:worker',
+        'social_schedule_role': 'arn:example:role',
+        'social_schedule_group': 'publishing',
+    }.items():
+        monkeypatch.setitem(scheduler.config, key, value)
+    job_id = f"PENDING#{0:020d}#{'a' * 32}"
+    scheduler._arm('threads', job_id, {'run_at': 0, 'revision': 'b' * 32})
+    request = transport.create_schedule.call_args.kwargs
+    assert request['ScheduleExpression'] == 'at(1970-01-01T00:00:00)'
+    assert request['ScheduleExpressionTimezone'] == 'UTC'
+    assert request['ActionAfterCompletion'] == 'DELETE'
+    assert request['Target']['Arn'] == 'arn:example:worker'
+    assert json.loads(request['Target']['Input']) == {
+        'task': scheduler.TASK, 'provider': 'threads', 'job_id': job_id, 'revision': 'b' * 32,
+    }
+
+
+def test_unconfirmed_job_cannot_be_automatically_rebooked(publishing):
+    actor, article, clock = publishing
+    enable(actor)
+    post = reserve('threads', actor, article)
+    key = ('SOCIAL_SCHEDULE#threads', post['job_id'])
+    clock[0] = post['scheduled_at']
+    publish = scheduler.project_social_service.publish
+    publish.return_value = {'status': 'unconfirmed', 'shared': False}
+    event = {'task': scheduler.TASK, 'provider': 'threads', 'job_id': key[1],
+             'revision': scheduler._read(key)['revision']}
+    scheduler.run_event(event)
+    scheduler.update_settings(actor, {'provider': 'threads', 'enabled': True, 'hours': 4})
+    scheduler.run_event(event)
+    publish.assert_called_once()
+    assert scheduler.preview('threads', actor, article)['state'] == 'unconfirmed'
+    with pytest.raises(HTTPException):
+        scheduler.manage_job('threads', key[1], actor, 'retry')
+    assert scheduler.manage_job('threads', key[1], actor, 'cancel') == {'job': None}

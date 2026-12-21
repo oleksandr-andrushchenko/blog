@@ -1,4 +1,4 @@
-"""Administrator-managed publishing destinations and article share receipts."""
+"""Project and personal publishing destinations and article share receipts."""
 
 import hashlib
 import hmac
@@ -14,7 +14,7 @@ import project_social_providers as providers
 from account_guard import add_account_guard
 from api_route_metadata import API_URL_ROUTES
 from app_config import get_config, get_dynamodb_table_name
-from article_sharing import article_media, remember_article_share
+from article_sharing import article_media, authorize_article_owner, remember_article_share
 from query_dtos import ArticleStatus, UserStatus
 from shared_utils import (
     DynamoDBTransactionError, Permission, add_dynamodb_delete_transact, add_dynamodb_put_transact,
@@ -29,17 +29,28 @@ RECEIPT_SECONDS = 86_400
 COOKIE_NAME = 'project_social_binding'
 
 
-def authorize(actor, provider):
-    verify_authorization(actor, Permission.UTILS)
-    verify_authorization(actor, Permission.MANAGE_PROJECT_SOCIAL)
+def authorize(actor, provider, *, personal=False):
+    if personal:
+        if provider not in {'instagram', 'x', 'tiktok'}:
+            raise HTTPException(404, 'Unknown personal publisher')
+    else:
+        verify_authorization(actor, Permission.UTILS)
+        verify_authorization(actor, Permission.MANAGE_PROJECT_SOCIAL)
     if actor.status != UserStatus.ACTIVE:
         raise HTTPException(403, 'An active account is required')
     if provider not in providers.PROVIDERS:
         raise HTTPException(404, 'Unknown project publisher')
 
 
-def connection_key(provider):
+def connection_key(provider, owner_id=None):
+    if owner_id:
+        return _user_key(owner_id, f'INTEGRATION#{provider}')
     return f'SITE_PUBLISHER#{provider}', 'META'
+
+
+def _oauth_key(actor, provider, personal):
+    prefix = 'PERSONAL_OAUTH' if personal else 'PROJECT_OAUTH'
+    return _user_key(actor.id, f'{prefix}#{provider}')
 
 
 def _user_key(user_id, sk):
@@ -89,12 +100,15 @@ def write(writes):
                     or getattr(error.__context__, 'response', None) or {})
         reasons = {item.get('Code') for item in response.get('CancellationReasons', [])}
         if getattr(error, 'is_conditional', lambda: False)() or 'ConditionalCheckFailed' in reasons:
-            raise HTTPException(409, 'The project connection or article changed. Refresh and check it') from None
+            raise HTTPException(409, 'The connection or article changed. Refresh and check it') from None
         raise
 
 
-def _active_connection(provider):
-    connection = read(connection_key(provider))
+def _active_connection(provider, owner_id=None):
+    connection = read(connection_key(provider, owner_id))
+    if connection and (bool(connection.get('personal')) != bool(owner_id)
+                       or owner_id and connection.get('owner_id') != owner_id):
+        return None
     if connection and connection.get('owner_id'):
         owner = read(_user_key(connection['owner_id'], 'META'))
         if owner and not owner.get('deletion_id') and owner.get('status', UserStatus.ACTIVE) == UserStatus.ACTIVE:
@@ -104,6 +118,8 @@ def _active_connection(provider):
 
 def _identity(provider, connection):
     identity = [provider, *(connection[field] for field in ('owner_id', 'account_id', 'app_id', 'session_hash'))]
+    if connection.get('personal'):
+        identity.append('personal')
     if provider == 'linkedin' and connection.get('page'):
         identity.append('organization')
     return identity
@@ -125,9 +141,11 @@ def _unseal(provider, connection):
         tokens = decoded['tokens']
         if provider == 'instagram' and tokens.get('config_id') != get_config()['instagram_config_id']:
             raise ValueError()
+        if provider == 'tiktok' and tokens.get('direct_post') != (get_config().get('tiktok_direct_post') is True):
+            raise ValueError()
         return tokens
     except (InvalidToken, ValueError, KeyError, TypeError):
-        raise HTTPException(409, 'Reconnect the project account in Utils') from None
+        raise HTTPException(409, 'Reconnect the account') from None
 
 
 def _oauth_settings(provider):
@@ -135,7 +153,7 @@ def _oauth_settings(provider):
     try:
         return client_id, Fernet(cipher_key.encode())
     except (ValueError, TypeError):
-        raise HTTPException(503, 'Project publishing is unavailable') from None
+        raise HTTPException(503, 'Publishing is unavailable') from None
 
 
 def callback_path(provider):
@@ -146,9 +164,9 @@ def _callback_url(provider):
     return get_config()['api_base_url'].rstrip('/') + callback_path(provider)
 
 
-def connection_status(provider, actor, auth_cookie=None):
-    authorize(actor, provider)
-    connection = _active_connection(provider)
+def connection_status(provider, actor, auth_cookie=None, *, personal=False):
+    authorize(actor, provider, personal=personal)
+    connection = _active_connection(provider, actor.id if personal else None)
     if provider == 'telegram':
         from telegram_service import project_connection_status
 
@@ -179,8 +197,8 @@ def connection_status(provider, actor, auth_cookie=None):
     return result
 
 
-def begin_connection(provider, actor, auth_cookie, page=False):
-    authorize(actor, provider)
+def begin_connection(provider, actor, auth_cookie, page=False, *, personal=False):
+    authorize(actor, provider, personal=personal)
     if provider == 'telegram':
         from telegram_service import begin_connection as begin_telegram
 
@@ -189,9 +207,11 @@ def begin_connection(provider, actor, auth_cookie, page=False):
     if not auth_cookie:
         raise HTTPException(401, 'Sign in again')
     state, binding = (secrets.token_urlsafe(32) for _ in range(2))
+    if personal:
+        state = 'user.' + state
     verifier = secrets.token_urlsafe(32) if provider == 'x' else None
     now = utc_now()
-    key = connection_key(provider)
+    key = connection_key(provider, actor.id if personal else None)
     revision = (read(key) or {}).get('session_hash')
     pending = {'session_hash': _digest(state), 'binding_hash': _digest(binding),
                'auth_hash': _digest(auth_cookie), 'app_id': client_id,
@@ -204,31 +224,34 @@ def begin_connection(provider, actor, auth_cookie, page=False):
         pending['site_revision'] = revision
     if verifier:
         pending['verifier'] = verifier
+    if provider == 'tiktok':
+        pending['direct_post'] = get_config().get('tiktok_direct_post') is True
     if provider == 'instagram':
         pending['config_id'] = get_config()['instagram_config_id']
     writes = []
-    add_dynamodb_put_transact(writes, _user_key(actor.id, f'PROJECT_OAUTH#{provider}'), pending)
+    add_dynamodb_put_transact(writes, _oauth_key(actor, provider, personal), pending)
     add_active_guards(writes, actor.id)
     write(writes)
     return {'connect_url': providers.authorize_url(provider, _callback_url(provider), state, verifier, page)}, binding
 
 
-def complete_connection(provider, actor, *, state, binding, auth_cookie, code, denied):
-    authorize(actor, provider)
+def complete_connection(provider, actor, *, state, binding, auth_cookie, code, denied, personal=False):
+    authorize(actor, provider, personal=personal)
     if provider == 'telegram':
         raise HTTPException(404, 'This publisher uses Telegram to connect')
     client_id, _ = _oauth_settings(provider)
     if not state or not binding or not auth_cookie or len(state) > 128 or len(binding) > 128:
-        raise HTTPException(409, 'Start a new project connection in Utils')
-    pending_key = _user_key(actor.id, f'PROJECT_OAUTH#{provider}')
-    key = connection_key(provider)
+        raise HTTPException(409, 'Start a new connection')
+    pending_key = _oauth_key(actor, provider, personal)
+    key = connection_key(provider, actor.id if personal else None)
     pending = read(pending_key)
     now = utc_now()
     if (not pending or pending['expires_at'] <= now or pending.get('claimed') or pending['app_id'] != client_id
             or any(not hmac.compare_digest(pending[field], _digest(value)) for field, value in (
                 ('session_hash', state), ('binding_hash', binding), ('auth_hash', auth_cookie)))
+            or provider == 'tiktok' and pending.get('direct_post') != (get_config().get('tiktok_direct_post') is True)
             or provider == 'instagram' and pending.get('config_id') != get_config()['instagram_config_id']):
-        raise HTTPException(409, 'Start a new project connection in Utils')
+        raise HTTPException(409, 'Start a new connection')
     if not denied and (not code or len(code) > 4096):
         raise HTTPException(422, 'The provider did not approve the connection')
     revision = pending.get('site_revision')
@@ -254,6 +277,8 @@ def complete_connection(provider, actor, *, state, binding, auth_cookie, code, d
         tokens, account_id, label = providers.exchange_code(provider, code, _callback_url(provider), pending.get('verifier'))
         connection = {'owner_id': actor.id, 'session_hash': pending['session_hash'],
                       'account_id': account_id, 'app_id': client_id, 'label': label, 'created_at': utc_now()}
+        if personal:
+            connection['personal'] = True
         connection['encrypted_token'] = _seal(provider, connection, tokens)
         add_dynamodb_put_transact(writes, key, connection)
         revision_guard(writes[-1]['Put'], revision)
@@ -285,28 +310,29 @@ def select_linkedin_page(actor, auth_cookie, body):
     return {'connected': True}
 
 
-def disconnect(provider, actor):
-    authorize(actor, provider)
-    key = connection_key(provider)
+def disconnect(provider, actor, *, personal=False):
+    authorize(actor, provider, personal=personal)
+    key = connection_key(provider, actor.id if personal else None)
     current = read(key)
     writes = []
     add_dynamodb_put_transact(writes, key, {'session_hash': secrets.token_hex(32)})
     revision_guard(writes[-1]['Put'], (current or {}).get('session_hash'))
     add_active_guards(writes, actor.id)
     write(writes)
-    return {'connected': False, 'configured': connection_status(provider, actor)['configured']}
+    return {'connected': False, 'configured': connection_status(provider, actor, personal=personal)['configured']}
 
 
-def _require_connection(provider):
-    connection = _active_connection(provider)
+def _require_connection(provider, owner_id=None):
+    connection = _active_connection(provider, owner_id)
     if not connection:
-        raise HTTPException(409, 'Connect the project account in Utils')
+        raise HTTPException(409, 'Connect the account')
     return connection
 
 
 def _update_connection(provider, actor, connection, changes, condition=None, values=None):
     writes = []
-    add_dynamodb_update_transact(writes, connection_key(provider), changes, add_updated_at=False)
+    key = connection_key(provider, actor.id if connection.get('personal') else None)
+    add_dynamodb_update_transact(writes, key, changes, add_updated_at=False)
     operation = writes[-1]['Update']
     revision_guard(operation, connection['session_hash'])
     if condition:
@@ -321,7 +347,7 @@ def _access_token(provider, actor, connection):
     now = utc_now()
     if not providers.should_refresh(provider, tokens, now):
         if tokens.get('expires_at', now + 1) <= now:
-            raise HTTPException(409, 'Reconnect the expired project account in Utils')
+            raise HTTPException(409, 'Reconnect the expired account')
         return tokens['access_token']
 
     lease = now + 60_000
@@ -358,7 +384,7 @@ def select_pinterest_board(actor, board_id):
 
 
 def _guard_publish(writes, provider, connection, article, actor):
-    guard = _check(writes, connection_key(provider))
+    guard = _check(writes, connection_key(provider, actor.id if connection.get('personal') else None))
     revision_guard(guard, connection['session_hash'])
     if provider == 'pinterest':
         guard['ConditionExpression'] += ' AND board_id = :board'
@@ -376,17 +402,39 @@ def _save_receipt(key, changes):
     write(writes)
 
 
-def _remember(provider, article, actor, request, link, result):
+def _remember(provider, article, actor, request, link, result, personal):
+    if result.get('status') == 'delivered':
+        field = 'tiktok_inbox_at' if personal else 'tiktok_site_inbox_at'
+        try:
+            writes = []
+            add_dynamodb_update_transact(writes, (f'POST#{article.id}', 'META'),
+                                         {field: result['delivered_at']}, add_updated_at=False)
+            operation = writes[-1]['Update']
+            operation['ConditionExpression'] = ('user_id = :owner AND #status = :published AND '
+                                                '(attribute_not_exists(#delivery) OR #delivery < :time)')
+            operation['ExpressionAttributeNames'].update({'#delivery': field, '#status': 'status'})
+            operation['ExpressionAttributeValues'].update({':time': result['delivered_at'], ':owner': article.owner_id,
+                                                           ':published': ArticleStatus.PUBLISHED})
+            write(writes)
+        except HTTPException as error:
+            if error.status_code != 409:
+                logger.warning('Could not save TikTok inbox delivery')
+        except Exception:
+            logger.warning('Could not save TikTok inbox delivery')
+        return result
     if result.get('shared'):
         return remember_article_share(
-            article, f'{provider}_site', result, actor=actor, request=request,
+            article, provider if personal else f'{provider}_site', result, actor=actor, request=request,
             article_url=link, event_id=result['event_marker'], post_url=result.get('post_url'),
         )
     return result
 
 
-def publish(provider, article, actor, request, event_id):
-    authorize(actor, provider)
+def publish(provider, article, actor, request, event_id, *, personal=False, payload=None,
+            expected_session=None, expected_board=None):
+    authorize(actor, provider, personal=personal)
+    if personal:
+        authorize_article_owner(article, actor)
     if article.status != ArticleStatus.PUBLISHED:
         raise HTTPException(404, 'Only published articles can be shared')
     try:
@@ -394,7 +442,8 @@ def publish(provider, article, actor, request, event_id):
     except (TypeError, ValueError, AttributeError):
         raise HTTPException(422, 'Invalid publishing request') from None
     link = get_article_url(request, article, absolute=True)
-    key = _user_key(actor.id, f'PROJECT_PUBLISH#{provider}#{event_id}')
+    prefix = 'PERSONAL_PUBLISH' if personal else 'PROJECT_PUBLISH'
+    key = _user_key(actor.id, f'{prefix}#{provider}#{event_id}')
     now = utc_now()
     previous = read(key)
     if previous:
@@ -404,15 +453,18 @@ def publish(provider, article, actor, request, event_id):
             result = previous['result']
             if result['status'] == 'failed':
                 raise HTTPException(int(result['code']), result['message'])
-            return _remember(provider, article, actor, request, link, result)
+            return _remember(provider, article, actor, request, link, result, personal)
         if previous.get('running') or previous['expires_at'] <= now:
             return {'shared': False, 'status': 'unconfirmed'}
         if previous['next_at'] > now:
             return {'shared': False, 'status': 'processing', 'retry_after': (int(previous['next_at']) - now + 999) // 1000}
 
-    connection = _require_connection(provider)
+    connection = _require_connection(provider, actor.id) if personal else _require_connection(provider)
+    if expected_session and (connection['session_hash'] != expected_session or
+                             provider == 'pinterest' and connection.get('board_id') != expected_board):
+        raise HTTPException(409, 'The scheduled destination changed')
     if previous and previous['session_hash'] != connection['session_hash']:
-        raise HTTPException(409, 'The project connection changed. Check the destination before starting again')
+        raise HTTPException(409, 'The connection changed. Check the destination before starting again')
     if provider == 'pinterest' and (not connection.get('board_id') or
             previous and previous.get('board_id') != connection['board_id']):
         raise HTTPException(409, 'Choose a public project board in Utils and start a new publishing request')
@@ -421,6 +473,23 @@ def publish(provider, article, actor, request, event_id):
         'title': article.title, 'description': html_to_text(article.preview or '')[:500],
         'link': link, 'media': article_media(article, request),
     }
+    if provider == 'tiktok' and not previous:
+        payload = payload or {}
+        cover = providers.tiktok_cover(state['media'])
+        direct = get_config().get('tiktok_direct_post') is True
+        review_key = _digest(json.dumps([article.id, connection['session_hash'], cover, direct]))
+        creator = providers.tiktok_creator(token) if direct else {'nickname': connection['label']}
+        if payload.get('prepare') is True:
+            return {'status': 'review', 'creator': creator, 'review_key': review_key, 'cover': cover,
+                    'direct': direct, 'title': state['title'][:90], 'description': state['description']}
+        if payload.get('acknowledged') is not True or payload.get('review_key') != review_key:
+            raise HTTPException(422, 'Review the current cover and confirm sharing it to TikTok')
+        state.update(direct=direct, post_info={})
+        if direct:
+            settings = payload.get('settings')
+            info = providers.tiktok_post_info(creator, settings)
+            state.update(post_info=info, username=creator['username'], ai_generated=settings.get('ai_generated') is True,
+                         public=info['privacy_level'] == 'PUBLIC_TO_EVERYONE')
     writes = []
     if previous:
         add_dynamodb_update_transact(writes, key, {'running': True, 'step': int(previous['step']) + 1},
@@ -457,11 +526,13 @@ def publish(provider, article, actor, request, event_id):
         return {'shared': False, 'status': 'processing', 'retry_after': delay}
     confirmed = bool(result.get('post_id'))
     result.update(shared=confirmed, status='published' if confirmed else 'unconfirmed')
+    if result.get('draft_id'):
+        result.update(status='delivered', delivered_at=utc_now())
     if confirmed:
         result['event_marker'] = f"{connection['account_id']}:{result['post_id']}"
         result['shared_at'] = utc_now()
     try:
         _save_receipt(key, {'result': result, 'progress': None})
     except Exception:
-        logger.warning('Could not save project %s publishing receipt', provider)
-    return _remember(provider, article, actor, request, link, result)
+        logger.warning('Could not save %s publishing receipt', provider)
+    return _remember(provider, article, actor, request, link, result, personal)

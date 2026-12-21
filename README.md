@@ -533,6 +533,11 @@ Authorized administrators can connect a site-wide Facebook Page in **Utils** and
 articles they own from the article’s sharing panel. See the
 [Facebook Page setup and publishing guide](docs/facebook-page-integration.md).
 
+### Social accounts and scheduling
+
+See [personal and project social accounts](docs/project-social-integrations.md) for provider registration,
+TikTok Inbox and Direct Post, per-account schedules, and local worker dispatch.
+
 ### LinkedIn publishing
 
 Owners can connect a LinkedIn profile or Company Page under **Edit profile → Integrations**, then

@@ -1,0 +1,180 @@
+<script>
+document.addEventListener('DOMContentLoaded', async () => {
+    const settingsUrl = {{ url('publishing-schedules', absolute=True) | tojson }}
+    const actionUrl = {{ url('manage-scheduled-publication', provider='PROVIDER', absolute=True) | tojson }}
+    const date = new Intl.DateTimeFormat(undefined, {
+        year: 'numeric', month: 'short', day: 'numeric',
+        hour: 'numeric', minute: '2-digit', timeZoneName: 'short'
+    })
+    const request = async (url, method = 'GET', payload) => {
+        const options = {method, credentials: 'include', signal: AbortSignal.timeout(55000)}
+        if (payload) {
+            options.headers = {'Content-Type': 'application/json'}
+            options.body = JSON.stringify(payload)
+        }
+        const response = await fetch(url, options)
+        const data = await response.json()
+        if (!response.ok) throw new Error(typeof data.details === 'string' ? data.details : 'Could not update publishing')
+        return data
+    }
+
+    const forms = [...document.querySelectorAll('[data-scheduler-settings]')]
+    if (forms.length) {
+        try {
+            const {accounts} = await request(settingsUrl)
+            for (const form of forms) {
+                const provider = form.dataset.provider
+                let saved = accounts[provider]
+                if (!saved) continue
+                const {enabled, hours} = form.elements
+                const label = form.querySelector('label')
+                const accountRow = form.closest('section')
+                const status = accountRow.querySelector('[data-scheduler-status]')
+                let saving = false
+                let savingToggle = false
+                let pending
+                const updateControls = () => {
+                    const connected = accountRow.hasAttribute('data-publishing-connected')
+                    hours.disabled = !connected
+                    enabled.disabled = savingToggle || (!connected && !saved.enabled)
+                    label.title = savingToggle ? 'Saving scheduling settings' :
+                        enabled.disabled ? 'Connect the project account to enable scheduled publishing' :
+                            enabled.checked ? 'Disable scheduled publishing' : 'Enable scheduled publishing'
+                }
+                const paint = () => {
+                    enabled.checked = saved.enabled
+                    hours.value = saved.hours
+                    updateControls()
+                }
+                const save = async (fromToggle = false) => {
+                    if (saving) {
+                        pending = fromToggle || Boolean(pending)
+                        return
+                    }
+                    updateControls()
+                    if (enabled.disabled || (hours.disabled && enabled.checked)) {
+                        paint()
+                        return
+                    }
+                    if (!hours.disabled && (!Number.isInteger(hours.valueAsNumber) ||
+                        hours.valueAsNumber < 1 || hours.valueAsNumber > 168)) {
+                        status.textContent = 'Choose a whole number from 1 to 168 hours'
+                        return
+                    }
+                    const payload = {provider, enabled: enabled.checked,
+                        hours: hours.disabled ? saved.hours : hours.valueAsNumber}
+                    saving = true
+                    savingToggle = fromToggle
+                    if (fromToggle) $(label).setButtonLoading('Saving…')
+                    updateControls()
+                    form.setAttribute('aria-busy', 'true')
+                    status.textContent = fromToggle ? '' : 'Saving scheduling settings…'
+                    try {
+                        saved = await request(settingsUrl, 'PATCH', payload)
+                        status.textContent = 'Scheduling settings saved'
+                    } catch (error) {
+                        status.textContent = error.message
+                    } finally {
+                        saving = false
+                        savingToggle = false
+                        if (fromToggle) $(label).clearButtonLoading()
+                        form.removeAttribute('aria-busy')
+                        if (pending !== undefined) {
+                            const queuedToggle = pending
+                            pending = undefined
+                            save(queuedToggle)
+                        } else {
+                            paint()
+                        }
+                    }
+                }
+                paint()
+                new MutationObserver(updateControls).observe(accountRow, {
+                    attributes: true, attributeFilter: ['data-publishing-connected']
+                })
+                form.addEventListener('change', event => save(event.target === enabled))
+                form.addEventListener('submit', event => {
+                    event.preventDefault()
+                    save()
+                })
+            }
+        } catch (error) {
+            for (const form of forms) {
+                form.closest('section').querySelector('[data-scheduler-status]').textContent = error.message
+            }
+        }
+    }
+
+    const article = document.querySelector('[data-article-scheduling]')
+    if (!article) return
+    let accounts
+    try {
+        ({accounts} = await request(article.dataset.articleScheduling))
+    } catch (_) {
+        return
+    }
+    const labels = {scheduled: 'Scheduled', paused: 'Paused', running: 'Publishing', setup_failed: 'Retry needed',
+                    overdue: 'Overdue', unconfirmed: 'Needs review'}
+    for (const button of article.querySelectorAll('[data-schedule-publication]')) {
+        const provider = button.dataset.scheduleProvider
+        const account = accounts[provider]
+        if (!account) continue
+        let job = account.job
+        const label = button.querySelector('[data-schedule-label]')
+        const status = button.closest('[data-article-sharing]').querySelector('[data-scheduling-status]')
+        const message = (text = '') => {status.textContent = text}
+        const paint = () => {
+            button.hidden = !account.can_schedule && !job
+            button.disabled = Boolean(job)
+            label.textContent = job ? labels[job.state] : 'Schedule'
+            message(job?.state === 'scheduled' ? 'Scheduled for ' + date.format(job.scheduled_at) : '')
+            if (!job || job.state === 'running') return
+            if (job.state === 'unconfirmed') message('Check the destination before scheduling again')
+            const addAction = (action, text, confirmation) => {
+                const control = document.createElement('button')
+                control.type = 'button'
+                control.className = 'btn btn-sm btn-link p-0 ms-2'
+                control.textContent = text
+                control.addEventListener('click', async () => {
+                    if (control.disabled || (confirmation && !window.confirm(confirmation))) return
+                    $(control).setButtonLoading(action === 'retry' ? 'Rescheduling…' :
+                        job.state === 'unconfirmed' ? 'Dismissing…' : 'Canceling…')
+                    for (const item of status.querySelectorAll('button')) item.disabled = true
+                    try {
+                        ({job} = await request(actionUrl.replace('PROVIDER', provider), 'POST', {job_id: job.job_id, action}))
+                        paint()
+                    } catch (error) {
+                        paint()
+                        status.prepend(error.message + ' ')
+                    }
+                })
+                status.append(control)
+            }
+            if (account.can_schedule && ['setup_failed', 'overdue'].includes(job.state)) {
+                addAction('retry', 'Retry schedule')
+            }
+            addAction('cancel', job.state === 'unconfirmed' ? 'Dismiss' : 'Cancel schedule',
+                      job.state === 'unconfirmed' ? 'Dismiss this job after checking the destination?' : undefined)
+        }
+        paint()
+        button.addEventListener('click', async () => {
+            if (button.disabled) return
+            $(button).setButtonLoading('Scheduling…')
+            try {
+                const slot = await request(button.dataset.schedulePublication)
+                if (slot.job_id) {
+                    job = slot
+                } else {
+                    job = await request(button.dataset.schedulePublication, 'POST', {scheduled_at: slot.scheduled_at})
+                }
+            } catch (error) {
+                message(error.message)
+                return
+            } finally {
+                $(button).clearButtonLoading()
+            }
+            paint()
+        })
+    }
+})
+</script>

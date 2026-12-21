@@ -13,6 +13,12 @@ services:
     environment:
       TEST_EXTERNAL_CALL_LOG: "/test-audit/external-calls.jsonl"
       APP_STAGE: local
+      TIKTOK_CLIENT_KEY: ""
+      TIKTOK_CLIENT_SECRET: ""
+      TIKTOK_TOKEN_ENCRYPTION_KEY: ""
+      TIKTOK_PUBLISHER_ENABLED: "false"
+      INSTAGRAM_PUBLISHER_ENABLED: "false"
+      X_PUBLISHER_ENABLED: "false"
       FACEBOOK_PAGE_APP_ID: ""
       FACEBOOK_PAGE_APP_SECRET: ""
       FACEBOOK_PAGE_TOKEN_ENCRYPTION_KEY: ""
@@ -80,6 +86,12 @@ services:
     environment:
       TEST_EXTERNAL_CALL_LOG: "/test-audit/external-calls.jsonl"
       APP_STAGE: local
+      TIKTOK_CLIENT_KEY: ""
+      TIKTOK_CLIENT_SECRET: ""
+      TIKTOK_TOKEN_ENCRYPTION_KEY: ""
+      TIKTOK_PUBLISHER_ENABLED: "false"
+      INSTAGRAM_PUBLISHER_ENABLED: "false"
+      X_PUBLISHER_ENABLED: "false"
       FACEBOOK_PAGE_APP_ID: ""
       FACEBOOK_PAGE_APP_SECRET: ""
       FACEBOOK_PAGE_TOKEN_ENCRYPTION_KEY: ""
@@ -159,6 +171,12 @@ services:
       AWS_ACCESS_KEY_ID: dummy
       AWS_SECRET_ACCESS_KEY: dummy
       DYNAMODB_ENDPOINT: "http://dynamodb:8000"
+      TIKTOK_CLIENT_KEY: ""
+      TIKTOK_CLIENT_SECRET: ""
+      TIKTOK_TOKEN_ENCRYPTION_KEY: ""
+      TIKTOK_PUBLISHER_ENABLED: "false"
+      INSTAGRAM_PUBLISHER_ENABLED: "false"
+      X_PUBLISHER_ENABLED: "false"
       FACEBOOK_PAGE_APP_ID: ""
       FACEBOOK_PAGE_APP_SECRET: ""
       FACEBOOK_PAGE_TOKEN_ENCRYPTION_KEY: ""

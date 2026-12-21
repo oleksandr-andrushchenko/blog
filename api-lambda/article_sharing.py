@@ -24,7 +24,7 @@ def remember_article_share(article, platform, result, *, actor, request, article
     except Exception:
         logger.exception('Could not save %s share state for article %s', platform, article.id)
     else:
-        if recorded and not platform.endswith('_site'):
+        if recorded and hasattr(article, field):
             setattr(article, field, now)
     return result
 

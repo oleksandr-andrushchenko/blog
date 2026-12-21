@@ -1,0 +1,29 @@
+<div class="d-flex flex-wrap align-items-center gap-2">
+    <div class="btn-group btn-group-sm" role="group" aria-label="{{ label }} connection">
+        <button type="button" class="btn btn-light" id="{{ provider }}-connect" data-project-connect disabled>
+            <i class="bi bi-{{ icon }} me-1" aria-hidden="true"></i><span id="{{ provider }}-connect-label" data-connect-label>Connect</span>
+        </button>
+        <button type="button" class="btn btn-outline-danger" id="{{ provider }}-disconnect" data-project-disconnect disabled
+                title="Disconnect {{ label }}" aria-label="Disconnect {{ label }}">
+            <i class="bi bi-x-circle{% if personal %} me-1{% endif %}" aria-hidden="true"></i>{% if personal %}Disconnect{% endif %}
+        </button>
+    </div>
+    {% if not personal and provider != 'tiktok' %}
+        <form class="input-group input-group-sm w-auto" novalidate data-scheduler-settings data-provider="{{ provider }}"
+              aria-label="{{ label }} scheduled publishing">
+            <input class="form-control" type="number" name="hours" value="3" placeholder="3"
+                   style="width:3.5rem" title="Hours between scheduled posts"
+                   aria-label="Hours between scheduled {{ label }} posts" disabled>
+            <span class="input-group-text">hrs</span>
+            <input class="btn-check" type="checkbox" name="enabled" id="{{ provider }}-scheduling-enabled"
+                   autocomplete="off" disabled>
+            <label class="btn btn-light" for="{{ provider }}-scheduling-enabled" title="Enable scheduled publishing">
+                <i class="bi bi-calendar-check" aria-hidden="true"></i>
+                <span class="visually-hidden">Enable scheduled {{ label }} publishing</span>
+            </label>
+        </form>
+    {% endif %}
+</div>
+{% if not personal and provider != 'tiktok' %}
+    <p class="small mb-0" data-scheduler-status role="status"></p>
+{% endif %}

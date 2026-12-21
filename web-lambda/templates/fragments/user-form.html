@@ -205,6 +205,7 @@
         {% if user and cur_user and user.id == cur_user.id %}
             <div class="tab-pane py-3" id="integrations" role="tabpanel" aria-labelledby="integrations-tab" tabindex="0">
                 {% include "fragments/login-methods.html" %}
+                {% with personal=true %}{% include "fragments/project-social-integrations.html" %}{% endwith %}
                 {% include "fragments/telegram-integration.html" %}
                 {% include "fragments/threads-integration.html" %}
                 {% include "fragments/linkedin-integration.html" %}

@@ -1,0 +1,64 @@
+<dialog class="border rounded p-0 shadow {{ {"def": 11, "sm": 8, "lg": 5} | col_classes }}"
+        aria-labelledby="{{ row_key }}-post-heading" data-tiktok-post>
+    <form class="p-3" novalidate>
+        <h2 class="h5 mb-0" id="{{ row_key }}-post-heading">Publish to TikTok</h2>
+        <p class="small text-secondary" data-tiktok-destination></p>
+        <img class="d-block w-50 mb-3 rounded" data-tiktok-media alt="Article cover for TikTok">
+        {% if direct %}
+            <label class="d-block mb-2">
+                <span class="form-label" data-tiktok-title-label>Title</span>
+                <textarea class="form-control" name="title" rows="2" placeholder="Introduce your post"></textarea>
+            </label>
+            <label class="d-block mb-2" data-tiktok-description>
+                <span class="form-label">Caption</span>
+                <textarea class="form-control" name="description" rows="3" placeholder="Write a caption for your photos"></textarea>
+            </label>
+            <label class="d-block mb-2">
+                <span class="form-label">Who can see this post</span>
+                <select class="form-select" name="privacy"></select>
+            </label>
+            <fieldset class="bg-body-tertiary rounded-3 p-2 small mb-2">
+                <legend class="fs-6 mb-2">Interactions</legend>
+                <label class="form-check">
+                    <input class="form-check-input" type="checkbox" name="allow_comment"> Allow comments
+                </label>
+            </fieldset>
+            <label class="form-check small mb-2">
+                <input class="form-check-input" type="checkbox" name="ai_generated"> This media is AI-generated
+            </label>
+            <label class="form-check small mb-2">
+                <input class="form-check-input" type="checkbox" name="commercial"> This post promotes a brand, product, or service
+            </label>
+            <div class="ms-3 small mb-2" data-tiktok-commercial hidden>
+                <label class="form-check">
+                    <input class="form-check-input" type="checkbox" name="own_brand"> Your brand
+                </label>
+                <label class="form-check">
+                    <input class="form-check-input" type="checkbox" name="brand_content"> Branded content
+                </label>
+                <p class="text-secondary mb-2" data-tiktok-disclosure></p>
+            </div>
+        {% else %}
+            <p class="small text-secondary">Send the cover as a draft, then open your TikTok inbox to edit and publish it</p>
+        {% endif %}
+        <label class="form-check small mb-2">
+            <input class="form-check-input" type="checkbox" name="acknowledged">
+            I can share this cover and it has no promotional watermarks
+        </label>
+        {% if direct %}
+            <p class="small text-secondary mb-2">
+                By posting, you agree to TikTok’s
+                <span data-tiktok-brand-policy hidden><a href="https://www.tiktok.com/legal/page/global/bc-policy/en"
+                    target="_blank" rel="nofollow noopener noreferrer">Branded Content Policy</a> and</span>
+                <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en"
+                   target="_blank" rel="nofollow noopener noreferrer">Music Usage Confirmation</a>
+            </p>
+            <p class="small text-secondary mb-2">TikTok may take a few minutes to process the post</p>
+        {% endif %}
+        <p class="small text-danger mb-2" role="status" data-tiktok-form-status hidden></p>
+        <div class="d-flex justify-content-end gap-2">
+            <button type="button" class="btn btn-light btn-sm" data-tiktok-cancel>Cancel</button>
+            <button type="submit" class="btn btn-dark btn-sm">{{ 'Publish to TikTok' if direct else 'Send draft' }}</button>
+        </div>
+    </form>
+</dialog>

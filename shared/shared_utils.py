@@ -296,6 +296,9 @@ class Article:
     linkedin_shared_at: int | None = None
     facebook_shared_at: int | None = None
     pinterest_shared_at: int | None = None
+    tiktok_inbox_at: int | None = None
+    tiktok_site_inbox_at: int | None = None
+    personal_shares: dict = field(default_factory=dict)
     project_shares: dict = field(default_factory=dict)
     support_wallets: list[str] | None = None
     support_providers: list[str] | None = None
@@ -1015,7 +1018,7 @@ def get_jinja2_env():
     jinja2_env.globals.update(get_config())
     from app_config import get_publisher_enabled
     jinja2_env.globals.update({provider + '_publisher_enabled': get_publisher_enabled(provider)
-                              for provider in ('telegram', 'threads', 'linkedin', 'pinterest', 'facebook_page', 'instagram', 'x')})
+                              for provider in ('telegram', 'threads', 'linkedin', 'pinterest', 'facebook_page', 'instagram', 'x', 'tiktok')})
     jinja2_env.globals.update({
         "static_url": jinja2_static_url,
         "image_sources": jinja2_image_sources,
@@ -1352,6 +1355,10 @@ def article_from_dynamodb(d_item: dict[str, Any]) -> Article:
         linkedin_shared_at=d_item.get("linkedin_shared_at"),
         facebook_shared_at=d_item.get("facebook_shared_at"),
         pinterest_shared_at=d_item.get("pinterest_shared_at"),
+        tiktok_inbox_at=d_item.get("tiktok_inbox_at"),
+        tiktok_site_inbox_at=d_item.get("tiktok_site_inbox_at"),
+        personal_shares={key: record for key, record in (d_item.get("personal_shares") or {}).items()
+                         if record.get("owner_id") == owner_id},
         project_shares=d_item.get("project_shares") or {},
         support_wallets=d_item.get("support_wallets"),
         support_providers=d_item.get("support_providers"),

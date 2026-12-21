@@ -1,47 +1,77 @@
-{% for platform in sharing_platforms %}
-    {% set platform_connection_url = platform.connection_url | default(connection_url) %}
-    {% set share_state = 'unavailable' if not platform.enabled else 'disconnected' if not platform.connected else 'shared' if platform.shared else 'connected' %}
-    {% set connection_style = 'btn-dark' if platform.enabled and platform.connected else 'btn-light' %}
-    {% set share_action = platform.name ~ ' sharing is not available' if not platform.enabled else ('Share again to ' if platform.shared else 'Share to ') ~ platform.name if platform.connected else 'Connect ' ~ platform.name %}
-    <div class="btn-group" role="group" aria-label="{{ platform.name }} sharing">
-        {% if not platform.enabled %}
-            <button type="button" class="btn btn-sm btn-light article-share-action"
-                    id="{{ platform.key }}-share" data-state="unavailable"
-                    aria-label="{{ share_action }}" title="{{ share_action }}" disabled>
-        {% elif platform.connected %}
-            <button type="button" class="btn btn-sm {{ 'btn-light' if platform.connection_status_url is defined else 'btn-success' if platform.shared else 'btn-dark' }} article-share-action"
-                    id="{{ platform.key }}-share" data-state="{{ share_state }}"
-                    data-platform="{{ platform.key }}" data-platform-name="{{ platform.name }}"
-                    {% if sharing_status_id is defined %}data-status-id="{{ sharing_status_id }}"{% endif %}
-                    data-share-url="{{ url(platform.route, article_id=article.id, absolute=True) }}"
-                    {% if platform.key == 'telegram' %}data-share-state-url="{{ url('telegram-share-state', article_id=article.id, absolute=True) }}" {% endif %}
-                    data-profile-base="{{ platform.profile_base | default('') }}"
-                    aria-label="{{ share_action }}" title="{{ share_action }}"
-                    {% if platform.connection_status_url is defined %}
-                        data-connection-status-url="{{ platform.connection_status_url }}"
-                        data-can-share="{{ 'true' if can_share else 'false' }}"
-                    {% endif %}
-                    {% if not can_share or platform.connection_status_url is defined %}disabled{% endif %}>
-        {% else %}
-            <a href="{{ platform_connection_url }}" class="btn btn-sm btn-light article-share-action"
-               id="{{ platform.key }}-share" data-state="disconnected"
-               aria-label="{{ share_action }}" title="{{ share_action }}">
+{% macro sharing_card(scope, title, notice, scheduling_url=none) %}
+    <section class="card bg-light shadow-sm {{ scope }}-article-sharing{% if scope == 'personal' %} article-sharing{% endif %}" aria-labelledby="{{ scope }}-publishing-heading"
+             {% if scheduling_url %}data-article-scheduling="{{ scheduling_url }}"{% endif %}>
+        <div class="card-body">
+            <h2 class="h5 mb-0" id="{{ scope }}-publishing-heading">{{ title }}</h2>
+            <p class="small text-secondary mb-2" id="{{ scope }}-publishing-notice">{{ notice or "Publish this article to your connected accounts" }}</p>
+            <div class="list-group list-group-flush">
+                {{ caller() }}
+            </div>
+        </div>
+    </section>
+{% endmacro %}
+
+{% macro sharing_row(key, name, icon, share_url, connection_url, can_share, shared_at,
+    status_url, history_url=none, project=false, profile_base='', destination='', provider=none, post_url=none, direct=false, schedule_url=none) %}
+    {% set provider = provider or key %}
+    {% set published = shared_at or post_url %}
+    {% set action = ('Send again' if published else 'Send draft') if provider == 'tiktok' and not direct
+        else 'Publish again' if published else 'Publish' %}
+    {% set settings_action = 'Manage ' ~ name ~ ' connection' if status_url else 'Connect ' ~ name %}
+    <div class="list-group-item bg-transparent px-0" data-article-sharing>
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div>
+                <div id="{{ key }}-publishing-label" class="fw-semibold small">
+                    <i class="bi bi-{{ icon }} me-1" aria-hidden="true"></i>{{ name }}
+                </div>
+                <p id="{{ key }}-publishing-connection" class="small text-secondary mb-0" data-publishing-connection role="status">
+                    {%- if not status_url %}Not connected
+                    {%- elif destination %}Checking connection to {{ destination }}…
+                    {%- else %}Checking connection…
+                    {%- endif -%}
+                </p>
+            </div>
+            <div class="btn-group btn-group-sm" role="group" aria-labelledby="{{ key }}-publishing-label">
+                <button type="button" class="btn {{ 'btn-dark' if published else 'btn-light' }} article-share-action"
+                        id="{{ key }}-share" data-state="{{ 'shared' if published else 'ready' }}"
+                        data-platform="{{ key }}" data-provider="{{ provider }}" data-platform-name="{{ name }}"
+                        {% if history_url %}data-history-url="{{ history_url }}"{% endif %}
+                        {% if direct %} data-tiktok-direct="true"{% endif %}
+                        {% if project %} data-project-publisher="true"{% endif %}
+                        {% if profile_base %} data-profile-base="{{ profile_base }}"{% endif %}
+                        {% if status_url %} data-connection-url="{{ status_url }}"{% endif %}
+                        data-share-url="{{ share_url }}"
+                        aria-label="{{ action }} to {{ name }}"
+                        aria-describedby="{{ key }}-publishing-connection"
+                        {% if not can_share %}data-publishing-disabled{% endif %}
+                        disabled>
+                    {% if project %}<i class="bi bi-{{ icon }} me-1" aria-hidden="true"></i>{% endif %}
+                    <span data-share-state>{{ action }}</span>
+                </button>
+                {% if schedule_url %}
+                    <button type="button" class="btn btn-light" data-schedule-provider="{{ provider }}"
+                            data-schedule-publication="{{ schedule_url }}" hidden>
+                        <i class="bi bi-calendar-event" aria-hidden="true"></i>
+                        <span data-schedule-label>Schedule</span>
+                    </button>
+                {% endif %}
+                <a class="btn btn-light" href="{{ connection_url }}" title="{{ settings_action }}"
+                   aria-label="{{ settings_action }}" data-publishing-manage>
+                    <i class="bi bi-gear" aria-hidden="true"></i><span class="ms-1{% if status_url %} d-none{% endif %}"
+                        data-publishing-setup>{{ '' if status_url else 'Connect' }}</span>
+                </a>
+            </div>
+        </div>
+        {% if published %}
+            <p class="small text-secondary mt-2 mb-0" data-publishing-history>
+                {{ 'Previously shared to TikTok' if direct else 'Previously sent to TikTok inbox' if provider == 'tiktok' else 'Previously published' }}{% if post_url %}
+                    <a class="ms-1" href="{{ post_url }}" target="_blank" rel="nofollow noopener noreferrer"
+                       aria-label="View on {{ name }}">{{ 'View message' if provider == 'telegram' else 'View post' }}</a>
+                {% endif %}
+            </p>
         {% endif %}
-            <i class="bi bi-{{ platform.icon }} me-1" aria-hidden="true"></i>
-            <span>{{ platform.name }}</span>
-            <span class="mx-1" aria-hidden="true">·</span>
-            <span data-share-state>{{ 'Unavailable' if not platform.enabled else 'Checking…' if platform.connection_status_url is defined else 'Connect' if not platform.connected else 'Shared' if platform.shared else 'Connected' }}</span>
-        {% if not platform.enabled or platform.connected %}</button>{% else %}</a>{% endif %}
-        {% if platform.connection_status_url is defined %}
-            <a href="{{ platform_connection_url }}" class="btn btn-sm btn-light d-none" data-connect-action>
-                <i class="bi bi-{{ platform.icon }} me-1" aria-hidden="true"></i>Connect {{ platform.name }}
-            </a>
-        {% endif %}
-        {% if platform.enabled or platform.connection_url is defined %}
-            <a href="{{ platform_connection_url }}" class="btn btn-sm {{ connection_style }}"
-               aria-label="Manage {{ platform.name }} connection" title="Manage {{ platform.name }} connection">
-                <i class="bi bi-gear" aria-hidden="true"></i>
-            </a>
-        {% endif %}
+        {% if schedule_url %}<div class="small text-secondary" data-scheduling-status role="status"></div>{% endif %}
+        {% if caller is defined %}{{ caller() }}{% endif %}
+        <p class="small mt-2 mb-0 d-none" id="{{ key }}-share-status" data-article-sharing-status role="status"></p>
     </div>
-{% endfor %}
+{% endmacro %}

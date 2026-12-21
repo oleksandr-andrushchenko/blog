@@ -109,3 +109,50 @@ def test_running_project_receipt_never_republishes_after_a_lost_response(manager
     monkeypatch.setattr(service.providers, 'advance', advance)
     assert service.publish('telegram', article, manager, None, event_id) == {'shared': False, 'status': 'unconfirmed'}
     advance.assert_not_called()
+
+
+def test_personal_publish_is_owner_only_and_cannot_use_project_providers(manager, monkeypatch):
+    article = SimpleNamespace(id='article', owner_id='another', status='published')
+    advance = Mock()
+    monkeypatch.setattr(service.providers, 'advance', advance)
+    with pytest.raises(HTTPException) as error:
+        service.publish('instagram', article, manager, None, str(uuid4()), personal=True)
+    assert error.value.status_code == 403
+    with pytest.raises(HTTPException) as error:
+        service.authorize(manager, 'telegram', personal=True)
+    assert error.value.status_code == 404
+    assert service.connection_key('x', manager.id) != service.connection_key('x')
+    advance.assert_not_called()
+
+
+@pytest.mark.parametrize('direct', [True, False])
+def test_tiktok_cover_has_one_upload_and_distinct_delivery_outcomes(monkeypatch, direct):
+    provider = service.providers
+    monkeypatch.setattr(provider, 'get_config', lambda: {'static_base_url': 'https://static.example.com'})
+    call = Mock(side_effect=[{'publish_id': 'upload-1'}, {'status': 'SEND_TO_USER_INBOX'},
+                             {'status': 'PUBLISH_COMPLETE', 'publicaly_available_post_id': [123]}])
+    monkeypatch.setattr(provider, 'provider_call', call)
+    cover = 'https://static.example.com/cover.webp'
+    state = {'media': [{'url': cover}], 'direct': direct, 'post_info': {}, 'ai_generated': False,
+             'username': 'author'}
+    assert provider._advance_tiktok(state, 'token') == {'retry_after': 15}
+    payload = call.call_args.kwargs['payload']
+    assert payload['source_info']['photo_images'] == [cover]
+    assert payload['post_mode'] == ('DIRECT_POST' if direct else 'MEDIA_UPLOAD')
+    result = provider._advance_tiktok(state, 'token')
+    if direct:
+        assert result == {'retry_after': 15}
+        assert provider._advance_tiktok(state, 'token')['post_url'] == 'https://www.tiktok.com/@author/photo/123'
+    else:
+        assert result == {'draft_id': 'upload-1'}
+    assert sum(c.args[0].endswith('/init/') for c in call.call_args_list) == 1
+
+
+def test_tiktok_requires_current_visibility_and_disclosure():
+    creator = {'privacy': ['SELF_ONLY'], 'comment_disabled': True}
+    for settings in ({}, {'privacy': 'PUBLIC_TO_EVERYONE'}, {'privacy': 'SELF_ONLY', 'commercial': True},
+                     {'privacy': 'SELF_ONLY', 'commercial': True, 'brand_content': True}):
+        with pytest.raises(HTTPException):
+            service.providers.tiktok_post_info(creator, settings)
+    info = service.providers.tiktok_post_info(creator, {'privacy': 'SELF_ONLY', 'allow_comment': True})
+    assert info['disable_comment'] is True

@@ -36,7 +36,8 @@
     {% endwith %}
 {% endblock %}
 
-{% set sharing_platforms = ([] if not telegram_publisher_enabled else ['Telegram']) + ([] if not threads_publisher_enabled else ['Threads']) + ([] if not linkedin_publisher_enabled else ['LinkedIn']) %}
+{% import "fragments/project-social-destinations.html" as social with context %}
+{% set sharing_platforms = social.destinations | selectattr('3') | map(attribute='1') | list %}
 {% block content %}
     {% set share_url = url("new-article") if cur_user else url("login", redirect_url=url("new-article")) %}
     {% set setup_url = url("edit-user", user_id=cur_user.id) ~ "#earn" if cur_user else url("login", redirect_url=url("earn")) %}
@@ -46,11 +47,11 @@
             <p class="fw-semibold">For creators</p>
             <h1 class="display-5 fw-bold">{{ h1 }}</h1>
             <p>Publish system design guides, explain your decisions, and build a portfolio of useful articles.
-                Invite readers to support your next piece and bring your work to your Telegram and Threads audiences.</p>
+                Invite readers to support your next piece and share your articles with your audience.</p>
             <div class="d-flex flex-wrap gap-3">
-                <span><i class="bi bi-cup-hot me-1" aria-hidden="true"></i> Reader support</span>
-                <span><i class="bi bi-people me-1" aria-hidden="true"></i> Community feedback</span>
-                <span><i class="bi bi-megaphone me-1" aria-hidden="true"></i> Tools to grow your audience</span>
+                <span><i class="bi bi-cup-hot me-1 text-primary" aria-hidden="true"></i> Reader support</span>
+                <span><i class="bi bi-people me-1 text-primary" aria-hidden="true"></i> Community feedback</span>
+                <span><i class="bi bi-megaphone me-1 text-primary" aria-hidden="true"></i> Tools to grow your audience</span>
             </div>
             <div class="d-flex flex-wrap gap-2 mt-4">
                 <a href="{{ share_url }}" class="btn btn-dark"{% if not cur_user %} rel="nofollow"{% endif %}>
@@ -69,7 +70,7 @@
         <section aria-labelledby="support-programs">
             <h2 id="support-programs" class="h3">Popular reader support platforms</h2>
             <p>Create a support page, then add its link to your profile. You can use any support platform.</p>
-            <div class="{{ {"def": 1, "md": 3} | row_classes }} g-3">
+            <div class="{{ {"def": 1, "md": 2} | row_classes }} g-3">
                 {% for program in support_programs %}
                     <div class="col">
                         <div class="card h-100">

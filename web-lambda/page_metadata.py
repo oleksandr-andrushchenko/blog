@@ -15,9 +15,11 @@ def get_index_page_metadata(published_article_count=None):
 
 
 def get_earn_page_metadata():
-    platforms = [name for name in ('Telegram', 'Threads', 'LinkedIn', 'Pinterest')
+    platforms = [name for name in ('Telegram', 'Threads', 'LinkedIn', 'Pinterest', 'Instagram', 'X', 'TikTok')
                  if get_publisher_enabled(name.lower())]
-    audience = ' Share your work on ' + ' and '.join(platforms) + '.' if platforms else ''
+    if get_publisher_enabled('facebook_page'):
+        platforms.append('Facebook Pages')
+    audience = ' Share your work on ' + ', '.join(platforms) + '.' if platforms else ''
     return simple_metadata('For Creators', indexable=is_earn_indexable(), description=(
         f"Publish articles on {config['site_name']}, grow your audience, and invite reader support." + audience))
 
@@ -52,7 +54,7 @@ def get_terms_page_metadata():
 
 
 def get_utils_page_metadata():
-    return simple_metadata('Utils', subtitle='Manage sitemaps, cached assets, and redirects')
+    return simple_metadata('Utils', subtitle='Manage social accounts, sitemaps, cached assets, and redirects')
 
 
 def get_error_page_metadata(status):

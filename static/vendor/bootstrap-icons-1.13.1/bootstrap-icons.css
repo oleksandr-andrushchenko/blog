@@ -7,7 +7,7 @@
 @font-face {
   font-display: swap;
   font-family: "bootstrap-icons";
-  src: url("./bootstrap-icons.woff2?_=ac0a38b0d2e74415") format("woff2");
+  src: url("./bootstrap-icons.woff2?_=e0b6aefdab8c109e") format("woff2");
 }
 
 .bi::before,
@@ -45,12 +45,13 @@
 .bi-box-arrow-right::before{content:"\f1c3"}
 .bi-box-arrow-up-right::before{content:"\f1c5"}
 .bi-bug::before{content:"\f1dc"}
+.bi-calendar-check::before{content:"\f1e2"}
+.bi-calendar-event::before{content:"\f1e8"}
 .bi-calendar2::before{content:"\f20c"}
 .bi-card-text::before{content:"\f228"}
 .bi-chat::before{content:"\f268"}
 .bi-chat-dots::before{content:"\f24a"}
 .bi-chat-left-text::before{content:"\f252"}
-.bi-chat-square-text::before{content:"\f264"}
 .bi-chat-text::before{content:"\f267"}
 .bi-check::before{content:"\f26e"}
 .bi-check-circle::before{content:"\f26b"}
@@ -147,6 +148,7 @@
 .bi-telephone-outbound::before{content:"\f5bc"}
 .bi-textarea::before{content:"\f5cc"}
 .bi-threads::before{content:"\f8d9"}
+.bi-tiktok::before{content:"\f6cc"}
 .bi-toggle2-on::before{content:"\f5d8"}
 .bi-tools::before{content:"\f5db"}
 .bi-trash::before{content:"\f5de"}

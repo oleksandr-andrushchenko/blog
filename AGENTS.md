@@ -675,7 +675,7 @@
 
 ## Project social publishing
 
-- Project Telegram, Threads, Pinterest, LinkedIn, Instagram, and X connections are managed in Utils by active
+- Project Telegram, Threads, Pinterest, LinkedIn, Instagram, TikTok, and X connections are managed in Utils by active
   accounts with `manage-project-social` and `utils`. Those permissions also allow sharing any published article.
   Facebook Page management retains its existing permission. Personal integrations and public follow links are separate.
 - Project OAuth credentials stay API-owned. Bind callbacks to the operator, auth cookie, browser binding, and
@@ -684,3 +684,8 @@
   never trigger an automatic retry. Confirmed project counts and history stay independent of personal shares.
 - Instagram cover conversion stages only the article cover under `project-publishing/` in the private originals
   bucket. Keep the scoped lifecycle rule and short-lived read URL. See [Project social accounts](docs/project-social-integrations.md).
+- Keep scheduling limited to project destinations other than TikTok. The API background worker needs the
+  scheduler role and the same provider configuration as the API for scheduled destinations. Keep credentials
+  out of the web Lambda. Preserve connection and job revision guards and require explicit TikTok review.
+- Generated drafts carry reviewed `topic_details` for new topics until publication. Keep metadata creation
+  atomic with the topic counters. See [article creation rules](docs/article-creation-rules.md).

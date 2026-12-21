@@ -78,7 +78,12 @@ def test_successful_shares_and_reshares_persist_without_changing_article_content
         result['message_id'] = str(timestamp)
         assert article_sharing.remember_article_share(article, platform, result, actor=SimpleNamespace(id=article.owner_id, status='active'), request=None, article_url=PROMPT_URL, post_url=POST_URLS[platform] + str(timestamp)) is result
         saved = table.get_item(Key={'pk': before['pk'], 'sk': before['sk']}, ConsistentRead=True)['Item']
-        assert saved == {**before, f'{platform}_shared_at': timestamp, 'shares_counts': {platform + '_publish': 1 if timestamp == 1000 else 2}}
+        expected = {**before, f'{platform}_shared_at': timestamp,
+                    'shares_counts': {platform + '_publish': 1 if timestamp == 1000 else 2}}
+        if platform != 'telegram':
+            expected['personal_shares'] = {platform: {'owner_id': article.owner_id, 'shared_at': timestamp,
+                                                      'post_url': POST_URLS[platform] + str(timestamp)}}
+        assert saved == expected
         assert getattr(article_from_dynamodb(saved), f'{platform}_shared_at') == timestamp
         assert log.info.call_count == (1 if timestamp == 1000 else 2)
         context = log.info.call_args.kwargs['extra']['context']

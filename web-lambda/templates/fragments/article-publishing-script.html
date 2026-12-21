@@ -1,0 +1,284 @@
+    <script>
+      document.addEventListener('DOMContentLoaded', () => {
+
+        function message(text, button, username, postUrl) {
+          const row = button.closest('[data-article-sharing]')
+          const status = row.querySelector('[data-article-sharing-status]')
+          status.textContent = text
+          status.classList.remove('d-none')
+          const confirmedLinks = {
+            'facebook-page': /^https:\/\/www\.facebook\.com\/\d+(?:_\d+)?$/,
+            telegram: /^https:\/\/t\.me\/(?:[A-Za-z0-9_]+|c\/\d+)\/\d+$/,
+            threads: /^https:\/\/(?:www\.)?threads\.(?:com|net)\/[^?#]+$/,
+            instagram: /^https:\/\/(?:www\.)?instagram\.com\/(?:p|reel)\/[\w-]+\/?$/,
+            pinterest: /^https:\/\/www\.pinterest\.com\/pin\/\d+\/?$/,
+            x: /^https:\/\/x\.com\/i\/status\/\d+$/,
+            linkedin: /^https:\/\/www\.linkedin\.com\/feed\/update\/urn:li:(?:share|ugcPost):\d+\/?$/,
+            tiktok: /^https:\/\/www\.tiktok\.com\/@[A-Za-z0-9._]+\/(?:photo|video)\/\d+$/
+          }
+          const provider = button.dataset.provider
+          const confirmedPost = typeof postUrl === 'string' && confirmedLinks[provider]?.test(postUrl)
+          if (confirmedPost || (button.dataset.profileBase && typeof username === 'string' && username)) {
+            const link = document.createElement('a')
+            link.href = confirmedPost ? postUrl : button.dataset.profileBase + encodeURIComponent(username)
+            link.target = '_blank'
+            link.rel = 'nofollow noopener noreferrer'
+            link.className = 'ms-1'
+            link.textContent = confirmedPost ? (provider === 'telegram' ? 'View message' : 'View post') :
+              `Open ${button.dataset.platformName} profile`
+            if (confirmedPost) {
+              link.setAttribute('aria-label', `View on ${button.dataset.platformName}`)
+              row.querySelector('[data-publishing-history]')?.classList.add('d-none')
+            }
+            status.append(link)
+          }
+        }
+
+        function state(button, name, text, style = 'dark') {
+          $(button).clearButtonLoading()
+          button.dataset.state = name
+          button.querySelector('[data-share-state]').textContent = text
+          button.classList.remove('btn-dark', 'btn-light', 'btn-danger')
+          button.classList.add(`btn-${style}`)
+          const label = `${text} · ${button.dataset.platformName}`
+          button.setAttribute('aria-label', label)
+        }
+
+        async function loadConnection(row, button) {
+          const status = row.querySelector('[data-publishing-connection]')
+          const link = row.querySelector('[data-publishing-manage]')
+          const setup = link.querySelector('[data-publishing-setup]')
+          try {
+            const response = await fetch(button.dataset.connectionUrl, {
+              credentials: 'include', signal: AbortSignal.timeout(10000)
+            })
+            if (!response.ok) throw new Error('Connection check failed')
+            const data = await response.json()
+            const destination = data.page_name || data.channel_title || data.account || (data.username && `@${data.username}`)
+            const needsBoard = (button.dataset.provider || button.dataset.platform) === 'pinterest' && data.connected && !data.board_id
+            let action
+            if (!data.configured) {
+              status.textContent = data.configuration_error?.message || 'Publishing is not configured'
+            } else if (data.pending || data.can_select) {
+              status.textContent = 'Connection setup in progress'
+              action = 'Finish setup'
+            } else if (data.reconnect_required) {
+              status.textContent = 'Reconnect required'
+              action = 'Reconnect'
+            } else if (needsBoard) {
+              status.textContent = 'Connected. Choose a public board to publish'
+              action = 'Choose board'
+            } else if (data.connected) {
+              status.textContent = destination ? `Connected to ${destination}` : 'Connected'
+            } else {
+              status.textContent = 'Not connected'
+              action = 'Connect'
+            }
+            setup.textContent = action || ''
+            setup.classList.toggle('d-none', !action)
+            if (action) {
+              const label = `${action} · ${button.dataset.platformName}`
+              link.setAttribute('aria-label', label)
+              link.title = label
+            }
+            if (data.connected && data.configured && button.dataset.historyUrl) {
+              const history = await fetch(button.dataset.historyUrl, {
+                credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(10000)
+              })
+              if (!history.ok) throw new Error('Could not load channel history')
+              const previous = await history.json()
+              if (previous.shared) {
+                state(button, 'shared', 'Publish again')
+                message('Previously published to ' + previous.channel_title, button, null, previous.post_url)
+              }
+            }
+            button.disabled = button.hasAttribute('data-publishing-disabled') ||
+              !data.configured || !data.connected || data.ready === false || needsBoard
+          } catch {
+            status.textContent = 'Could not check connection. Reload to try again'
+          }
+        }
+
+        function reviewTikTokPost(dialog, review) {
+          const form = dialog.querySelector('form')
+          const fields = form.elements
+          const {creator, direct} = review
+          const status = dialog.querySelector('[data-tiktok-form-status]')
+          const submit = form.querySelector('[type="submit"]')
+          const listeners = new AbortController()
+          const options = {signal: listeners.signal}
+          form.reset()
+          status.hidden = true
+          dialog.querySelector('[data-tiktok-media]').src = review.cover
+          dialog.querySelector('[data-tiktok-destination]').textContent = creator.username ?
+            `${creator.nickname} (@${creator.username})` : creator.nickname
+          if (direct) {
+            const labels = {PUBLIC_TO_EVERYONE: 'Everyone', MUTUAL_FOLLOW_FRIENDS: 'Friends',
+              FOLLOWER_OF_CREATOR: 'Followers', SELF_ONLY: 'Only you'}
+            fields.title.value = review.title
+            fields.description.value = review.description
+            fields.allow_comment.disabled = creator.comment_disabled
+            fields.privacy.replaceChildren(new Option('Choose visibility', ''), ...creator.privacy.map(
+              value => new Option(labels[value], value)))
+          }
+
+          function updateOptions() {
+            submit.disabled = !fields.acknowledged.checked
+            if (!direct) return
+            const commercial = fields.commercial.checked
+            const branded = commercial && fields.brand_content.checked
+            dialog.querySelector('[data-tiktok-commercial]').hidden = !commercial
+            dialog.querySelector('[data-tiktok-brand-policy]').hidden = !branded
+            const privateOption = [...fields.privacy.options].find(option => option.value === 'SELF_ONLY')
+            if (privateOption) privateOption.disabled = branded
+            if (branded && fields.privacy.value === 'SELF_ONLY') fields.privacy.value = ''
+            dialog.querySelector('[data-tiktok-disclosure]').textContent = branded ?
+              'Labeled Paid partnership. Only you is unavailable.' :
+              commercial && fields.own_brand.checked ? 'Labeled Promotional content' : ''
+            status.textContent = commercial && !branded && !fields.own_brand.checked ? 'Choose what the post promotes' :
+              fields.title.value.length > 90 ? 'Use up to 90 characters for the title' :
+              fields.description.value.length > 4000 ? 'Use up to 4,000 characters for the caption' : ''
+            status.hidden = !status.textContent
+            submit.disabled ||= Boolean(status.textContent) || !fields.privacy.value
+          }
+          updateOptions()
+          form.addEventListener('input', updateOptions, options)
+          return new Promise(resolve => {
+            function finish(payload) {
+              listeners.abort()
+              dialog.close()
+              resolve(payload)
+            }
+            dialog.querySelector('[data-tiktok-cancel]').addEventListener('click', () => finish(null), options)
+            dialog.addEventListener('cancel', event => {
+              event.preventDefault()
+              finish(null)
+            }, options)
+            form.addEventListener('submit', event => {
+              event.preventDefault()
+              updateOptions()
+              if (submit.disabled) return
+              const settings = {}
+              for (const field of fields) {
+                if (field.name) settings[field.name] = field.type === 'checkbox' ? field.checked : field.value
+              }
+              finish({acknowledged: true, review_key: review.review_key, settings})
+            }, options)
+            dialog.showModal()
+          })
+        }
+
+        document.querySelectorAll('.article-share-action[data-share-url]').forEach(button => {
+          const row = button.closest('[data-article-sharing]')
+          const name = button.dataset.platformName
+          const provider = button.dataset.provider
+          const projectPublisher = button.dataset.projectPublisher !== undefined
+          const telegram = provider === 'telegram'
+          const direct = provider === 'tiktok' && button.dataset.tiktokDirect !== undefined
+          const tiktok = provider === 'tiktok'
+          const needsContinuation = provider === 'threads' && !projectPublisher
+          const receipt = (projectPublisher && provider !== 'facebook-page') || ['x', 'instagram', 'tiktok'].includes(provider)
+          if (button.dataset.connectionUrl) loadConnection(row, button)
+          button.addEventListener('click', async () => {
+            if (button.disabled) return
+            button.disabled = true
+            let preparingMedia = false
+            try {
+              let payload = (projectPublisher || !['threads', 'telegram', 'linkedin'].includes(provider) ?
+                {event_id: crypto.randomUUID()} : {})
+              let reviewed
+              if (tiktok) {
+                $(button).setButtonLoading('Checking options…')
+                message('Checking TikTok post options…', button)
+                let review
+                try {
+                  const response = await fetch(button.dataset.shareUrl, {
+                    method: 'POST', credentials: 'include', signal: AbortSignal.timeout(25000),
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({...payload, prepare: true})
+                  })
+                  review = await response.json()
+                  if (!response.ok || review.status !== 'review' || review.direct !== direct) throw new Error(
+                    typeof review.details === 'string' ? review.details : 'Could not check TikTok post options')
+                } catch (error) {
+                  error.canRetry = true
+                  throw error
+                }
+                $(button).clearButtonLoading()
+                button.disabled = true
+                reviewed = await reviewTikTokPost(row.querySelector('[data-tiktok-post]'), review)
+                if (!reviewed) {
+                  row.querySelector('[data-article-sharing-status]').classList.add('d-none')
+                  button.disabled = false
+                  return
+                }
+                Object.assign(payload, reviewed)
+              }
+              $(button).setButtonLoading(tiktok && !direct ? 'Sending draft…' : 'Publishing…')
+              message(telegram ? 'Waiting for Telegram to confirm publication…' :
+                tiktok && !direct ? 'Sending draft to TikTok…' : `Publishing to ${name}…`, button)
+              let data
+              let claimRetries = 0
+              let steps = 0
+              do {
+                const response = await fetch(button.dataset.shareUrl, {
+                  method: 'POST', credentials: 'include', signal: AbortSignal.timeout(telegram ? 35000 : 25000),
+                  headers: {'Content-Type': 'application/json'},
+                  body: JSON.stringify(payload)
+                })
+                data = await response.json()
+                if (!response.ok) {
+                  const details = data.details
+                  const claimBusy = needsContinuation && !preparingMedia && response.status === 429 &&
+                      details?.code === 'threads_claim_busy'
+                  if (claimBusy && claimRetries < 2) {
+                    claimRetries += 1
+                    message('Threads publishing is busy. Retrying this step…', button)
+                    await new Promise(resolve => setTimeout(resolve, claimRetries * 1000))
+                    data = {status: 'processing'}
+                    continue
+                  }
+                  const error = new Error(typeof details === 'string' ? details :
+                    details?.message || 'Could not share this article')
+                  error.canRetry = !preparingMedia && (claimBusy || [401, 403, 404, 409, 413, 415, 422, 429].includes(response.status))
+                  throw error
+                }
+                claimRetries = 0
+                if (data.status === 'processing') {
+                  if (++steps > 40 || (!receipt && !needsContinuation)) throw new Error('Unexpected share status')
+                  preparingMedia = true
+                  if (needsContinuation && typeof data.continuation !== 'string') throw new Error('Missing share progress')
+                  $(button).setButtonLoading('Preparing…')
+                  message(`Preparing your cover for ${name}… Keep this page open`, button)
+                  payload = needsContinuation ? {continuation: data.continuation} : {event_id: payload.event_id}
+                  await new Promise(resolve => setTimeout(resolve, Math.max(0, Math.min(60, data.retry_after || 0)) * 1000))
+                }
+              } while (data.status === 'processing')
+              if (data.status === 'unconfirmed') {
+                state(button, 'unconfirmed', 'Check account', 'danger')
+                button.disabled = true
+                message(`${name} has not confirmed this share yet. Check your account before trying again`, button, data.username)
+                return
+              }
+              if (tiktok && !direct && data.status === 'delivered') {
+                state(button, 'shared', 'Send again')
+                row.querySelector('[data-publishing-history]')?.classList.add('d-none')
+                message('Draft sent. Open your TikTok inbox to edit and publish it', button)
+                button.disabled = false
+                return
+              }
+              if (data.shared !== true) throw new Error('Unconfirmed share')
+              state(button, 'shared', 'Publish again')
+              const destination = data.page_name || data.channel_title || (data.username ? `@${data.username}` : name)
+              message(`Published to ${destination}`, button, data.username, data.post_url)
+              button.disabled = false
+            } catch (error) {
+              state(button, error.canRetry ? 'retry' : 'unconfirmed', error.canRetry ? 'Try again' : 'Check account', 'danger')
+              message(error.canRetry ? error.message :
+                `Could not confirm this share. Check your ${name} account before trying again`, button)
+              button.disabled = !error.canRetry
+            }
+          })
+        })
+      })
+    </script>

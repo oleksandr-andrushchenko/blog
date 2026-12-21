@@ -19,7 +19,12 @@ function element() {
     append(child) {this.children.push(child)},
     add(child) {this.children.push(child)},
     replaceChildren(...children) {this.children = children},
-    querySelector() {return this.label ||= element()}
+    id: 'facebook-page', toggleAttribute() {}, hasAttribute() {return false},
+    closest() {return this.parentElement || this},
+    querySelector(selector) {
+      this.parts ||= {}
+      return this.parts[selector] ||= element()
+    }
   }
 }
 function load(fragment, fetch, button) {
@@ -36,6 +41,7 @@ function load(fragment, fetch, button) {
     document: {getElementById: get, createElement: element, addEventListener(name, handler) {handler()},
       querySelectorAll: () => button ? [button] : []},
     window: {location: {href: 'https://catalog.example/utils', assign(url) {assigned.push(url)}}},
+    $: target => ({setButtonLoading() {target.disabled = true}, clearButtonLoading() {target.disabled = false}}),
     history: {replaceState() {}}, URL, AbortSignal, crypto: {randomUUID: () => 'explicit-event'}, fetch,
     Option: function(text, value) {this.textContent = text; this.value = value}
   })
@@ -59,7 +65,7 @@ for (const configured of [true, false]) {
     if (configured) {
       assert.equal(ui.get('facebook-page-select').children[1].textContent, '<Example Page>')
       ui.get('facebook-page-select').value = '123'
-      await ui.get('facebook-page-select-form').handlers.submit({preventDefault() {}})
+      await ui.get('facebook-page-save').handlers.click({preventDefault() {}})
       await settle()
       const patch = requests.find(([, options]) => options.method === 'PATCH')
       assert.deepEqual(JSON.parse(patch[1].body), {page_id: '123'})
@@ -87,26 +93,26 @@ test('failed disconnect preserves connected styling and permits recovery', async
 function shareButton() {
   const button = element()
   button.disabled = true
-  button.dataset = {platform: 'facebook', platformName: 'Facebook Page', canShare: 'true',
+  button.dataset = {provider: 'facebook-page', platformName: 'Facebook Page', canShare: 'true',
     shareUrl: 'https://api.example/articles/article/share/facebook-page',
-    connectionStatusUrl: 'https://api.example/connection'}
+    connectionUrl: 'https://api.example/connection'}
   button.parentElement = element()
   return button
 }
 
 test('a disconnected Page displays the connection link', async () => {
   const button = shareButton()
-  load('article-sharing', async () => ({ok: true, json: async () => ({configured: true, connected: false})}), button)
+  load('article-publishing-script', async () => ({ok: true, json: async () => ({configured: true, connected: false})}), button)
   await settle()
   assert.equal(button.disabled, true)
-  assert.equal(button.parentElement.querySelector().classList.contains('d-none'), false)
+  assert.equal(button.parentElement.querySelector('[data-publishing-manage]').querySelector('[data-publishing-setup]').classList.contains('d-none'), false)
 })
 
 for (const outcome of ['shared', 'unconfirmed', 'lost', 'processing']) {
   test(`Facebook Page share ${outcome} sends one explicit request`, async () => {
     const button = shareButton()
     const requests = []
-    const ui = load('article-sharing', async (url, options) => {
+    load('article-publishing-script', async (url, options) => {
       if (url.endsWith('/connection')) {
         return {ok: true, json: async () => ({configured: true, connected: true, page_name: 'Example Page'})}
       }
@@ -124,7 +130,7 @@ for (const outcome of ['shared', 'unconfirmed', 'lost', 'processing']) {
     assert.ok(requests[0].signal)
     if (outcome === 'shared') {
       assert.equal(button.dataset.state, 'shared')
-      const status = ui.get('article-sharing-status')
+      const status = button.parentElement.querySelector('[data-article-sharing-status]')
       assert.match(status.textContent, /Example Page/)
       assert.equal(status.children[0].href, 'https://www.facebook.com/123_456')
       assert.match(status.children[0].rel, /nofollow/)

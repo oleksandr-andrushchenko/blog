@@ -426,6 +426,10 @@ def _remove(code, state, item, phase):
     add_dynamodb_delete_transact(writes, (pk, sk))
     guard = writes[0]['Delete']
     guard['ConditionExpression'] = 'attribute_exists(pk)'
+    scheduled = pk.startswith('SOCIAL_SCHEDULE#') and sk.startswith('PENDING#')
+    if scheduled:
+        from social_scheduler import add_pending_job_cleanup
+        add_pending_job_cleanup(writes, item)
     project_pointer = sk == 'META' and (pk == 'SITE#facebook' or pk.startswith('SITE_PUBLISHER#'))
     if project_pointer:
         # Another administrator can replace the destination while erasure is scanning.
@@ -494,6 +498,9 @@ def _remove(code, state, item, phase):
             if not current or (project_pointer and current.get('owner_id') != uid):
                 return
         raise
+    if scheduled:
+        from social_scheduler import _disarm
+        _disarm(sk, item)
     if pk.startswith('USER_BAN#') and sk == 'META':
         from user_ban_scheduler import disarm
 

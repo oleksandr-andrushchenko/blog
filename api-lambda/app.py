@@ -1,6 +1,6 @@
 import facebook_service
 import pinterest_service
-from web import read_json_body
+from web import json_response, read_json_body
 import asyncio
 import json
 from dataclasses import replace
@@ -161,8 +161,9 @@ async def add_api_response_headers(request: Request, call_next):
     if (path.removeprefix("/").partition("/")[0] in {"messages", "notifications", "bookmarks"} or
             path in {API_URL_ROUTES["begin-auth-action"], API_URL_ROUTES["complete-auth-action"],
                      API_URL_ROUTES["welcome-seen"], API_URL_ROUTES["record-presence"]} or
-            path.startswith(("/integrations/facebook-page", "/integrations/project/")) or
-            path.endswith("/share/facebook-page") or "/share/project/" in path):
+            path.startswith(("/integrations/facebook-page", "/integrations/project/", "/integrations/personal/",
+                             "/integrations/personal-facebook-page")) or
+            path.endswith("/share/facebook-page") or "/share/project/" in path or "/share/personal" in path):
         response.headers["Cache-Control"] = "private, no-store"
     if path in {API_URL_ROUTES["facebook-page-callback"], API_URL_ROUTES["pinterest-callback"],
                 API_URL_ROUTES["threads-callback"], API_URL_ROUTES["login-link-callback"],
@@ -867,27 +868,89 @@ async def share_article_linkedin(article: ArticleDep, cur_user: CurUserDep, requ
                         headers={"Cache-Control": "no-store"})
 
 
+@route("get", "publishing-schedules")
+async def publishing_schedules(cur_user: CurUserDep):
+    from social_scheduler import overview
+
+    return JSONResponse(await to_thread(overview, cur_user), headers={"Cache-Control": "no-store"})
+
+
+@route("patch", "publishing-schedules")
+async def update_publishing_schedules(cur_user: CurUserDep, request: Request):
+    from social_scheduler import update_settings
+
+    _integration_mutation(request)
+    result = await to_thread(update_settings, cur_user, await read_json_body(request))
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@route("get", "article-publishing-schedules")
+async def article_publishing_schedules(article: ArticleDep, cur_user: CurUserDep):
+    from social_scheduler import overview
+
+    return JSONResponse(await to_thread(overview, cur_user, article), headers={"Cache-Control": "no-store"})
+
+
+@route("get", "schedule-article-publication")
+async def publishing_slot(provider: str, article: ArticleDep, cur_user: CurUserDep):
+    from social_scheduler import preview
+
+    result = await to_thread(preview, provider, cur_user, article)
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@route("post", "schedule-article-publication")
+async def schedule_article_publication(provider: str, article: ArticleDep, cur_user: CurUserDep, request: Request):
+    from social_scheduler import book
+
+    _integration_mutation(request)
+    payload = await read_json_body(request)
+    if not isinstance(payload, dict) or type(payload.get("scheduled_at")) is not int:
+        raise HTTPException(422, "Preview a publishing slot before scheduling")
+    result = await to_thread(book, provider, cur_user, article, payload["scheduled_at"])
+    return JSONResponse(result, status_code=201, headers={"Cache-Control": "no-store"})
+
+
+@route("post", "manage-scheduled-publication")
+async def manage_scheduled_publication(provider: str, cur_user: CurUserDep, request: Request):
+    from social_scheduler import manage_job
+
+    _integration_mutation(request)
+    payload = await read_json_body(request)
+    if (not isinstance(payload, dict) or not isinstance(payload.get("job_id"), str)
+            or payload.get("action") not in ("cancel", "retry")):
+        raise HTTPException(422, "Choose a scheduled post and action")
+    result = await to_thread(manage_job, provider, payload["job_id"], cur_user, payload["action"])
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@route("get", "personal-social-connection")
 @route("get", "project-social-connection")
 async def project_social_connection(provider: str, cur_user: CurUserDep, request: Request):
     from project_social_service import connection_status
 
-    result = await to_thread(connection_status, provider, cur_user, request.cookies.get('token'))
+    result = await to_thread(connection_status, provider, cur_user, request.cookies.get('token'),
+                             personal=request.scope['route_name'] == 'personal-social-connection')
     return JSONResponse(result, headers={'Cache-Control': 'private, no-store'})
 
 
+@route("post", "personal-social-connection")
 @route("post", "project-social-connection")
 async def connect_project_social(provider: str, cur_user: CurUserDep, request: Request):
     from project_social_service import COOKIE_NAME, begin_connection, callback_path
 
     _integration_mutation(request)
+    personal = request.scope['route_name'] == 'personal-social-connection'
     destination = request.query_params.get('destination', 'member')
+    if personal and destination != 'member':
+        raise HTTPException(422, 'Unknown personal destination')
     if provider == 'linkedin' and destination == 'select':
         from project_social_service import select_linkedin_page
         return await to_thread(select_linkedin_page, cur_user, request.cookies.get('token'), await read_json_body(request))
     if destination != 'member' and (provider != 'linkedin' or destination != 'page'):
         raise HTTPException(422, 'Unknown project destination')
     result, binding = await to_thread(begin_connection, provider, cur_user, request.cookies.get('token'),
-                                      destination == 'page')
+                                      destination == 'page', personal=personal)
     response = JSONResponse(result)
     if binding:
         response.set_cookie(COOKIE_NAME, binding, max_age=600, path=callback_path(provider),
@@ -899,12 +962,13 @@ async def connect_project_social(provider: str, cur_user: CurUserDep, request: R
 async def project_social_callback(provider: str, cur_user: CurUserDep, request: Request):
     from project_social_service import COOKIE_NAME, authorize, callback_path, complete_connection
 
-    authorize(cur_user, provider)
+    personal = request.query_params.get('state', '').startswith('user.')
+    authorize(cur_user, provider, personal=personal)
     if provider == 'telegram':
         raise HTTPException(404, 'Telegram connects through its bot')
     try:
         connected = await to_thread(
-            complete_connection, provider, cur_user, state=request.query_params.get('state'),
+            complete_connection, provider, cur_user, personal=personal, state=request.query_params.get('state'),
             code=request.query_params.get('code'), binding=request.cookies.get(COOKIE_NAME),
             auth_cookie=request.cookies.get('token'), denied=bool(request.query_params.get('error')),
         )
@@ -914,19 +978,24 @@ async def project_social_callback(provider: str, cur_user: CurUserDep, request: 
             raise
         logger.warning('Project %s connection failed with status %s', provider, error.status_code)
         outcome = 'error'
-    location = get_url(request, 'utils', absolute=True, project_provider=provider,
-                       project_outcome=outcome) + '#project-' + provider
+    if personal:
+        location = get_url(request, 'edit-user', user_id=cur_user.id, absolute=True,
+                           project_provider=provider, project_outcome=outcome) + '#integrations'
+    else:
+        location = get_url(request, 'utils', absolute=True, project_provider=provider,
+                           project_outcome=outcome) + '#project-' + provider
     response = RedirectResponse(location, status_code=303, headers={'Referrer-Policy': 'no-referrer'})
     response.delete_cookie(COOKIE_NAME, path=callback_path(provider), secure=True, httponly=True, samesite='lax')
     return response
 
 
+@route("delete", "personal-social-connection")
 @route("delete", "project-social-connection")
 async def disconnect_project_social(provider: str, cur_user: CurUserDep, request: Request):
     from project_social_service import disconnect
 
     _integration_mutation(request)
-    return await to_thread(disconnect, provider, cur_user)
+    return await to_thread(disconnect, provider, cur_user, personal=request.scope['route_name'] == 'personal-social-connection')
 
 
 @route("get", "project-pinterest-boards")
@@ -945,25 +1014,31 @@ async def select_project_pinterest_board(cur_user: CurUserDep, request: Request)
     return await to_thread(select_pinterest_board, cur_user, body.get('board_id'))
 
 
+@route("post", "share-article-personal-social")
 @route("post", "share-article-project-social")
 async def share_article_project_social(article: ArticleDep, provider: str, cur_user: CurUserDep, request: Request):
     from project_social_service import publish
 
     _integration_mutation(request)
     body = await read_json_body(request)
-    result = await to_thread(publish, provider, article, cur_user, request, body.get('event_id'))
-    return JSONResponse(result, status_code=202 if result['status'] in {'processing', 'unconfirmed'} else 200)
+    result = await to_thread(publish, provider, article, cur_user, request, body.get('event_id'),
+                             personal=request.scope['route_name'] == 'share-article-personal-social', payload=body)
+    return json_response(result, status_code=202 if result['status'] in {'processing', 'unconfirmed'} else 200)
 
 
+@route("get", "personal-facebook-page-connection")
 @route("get", "facebook-page-connection")
 async def facebook_page_connection(cur_user: CurUserDep, request: Request):
-    return await to_thread(facebook_service.connection_status, cur_user, request.cookies.get("token"))
+    return await to_thread(facebook_service.connection_status, cur_user, request.cookies.get("token"),
+                             personal='personal-facebook-page' in request.scope['route_name'])
 
 
+@route("post", "personal-facebook-page-connection")
 @route("post", "facebook-page-connection")
 async def connect_facebook_page(cur_user: CurUserDep, request: Request):
     _integration_mutation(request)
-    result, binding = await to_thread(facebook_service.begin_connection, cur_user, request.cookies.get("token"))
+    result, binding = await to_thread(facebook_service.begin_connection, cur_user, request.cookies.get("token"),
+                             personal='personal-facebook-page' in request.scope['route_name'])
     response = JSONResponse(result)
     response.set_cookie(facebook_service.COOKIE_NAME, binding,
                         max_age=facebook_service.CONNECT_LIFETIME_MS // 1000,
@@ -973,9 +1048,10 @@ async def connect_facebook_page(cur_user: CurUserDep, request: Request):
 
 @route("get", "facebook-page-callback")
 async def facebook_page_callback(cur_user: CurUserDep, request: Request):
+    personal = request.query_params.get("state", "").startswith("user.")
     try:
         connected = await to_thread(
-            facebook_service.complete_connection, cur_user,
+            facebook_service.complete_connection, cur_user, personal=personal,
             state=request.query_params.get("state"),
             binding=request.cookies.get(facebook_service.COOKIE_NAME),
             auth_cookie=request.cookies.get("token"),
@@ -988,37 +1064,48 @@ async def facebook_page_callback(cur_user: CurUserDep, request: Request):
             raise
         logger.warning("Facebook Page connection failed: status=%s", error.status_code)
         outcome = "error"
-    destination = get_url(request, "utils", absolute=True, facebook=outcome) + "#facebook-page"
+    if personal:
+        destination = get_url(request, "edit-user", user_id=cur_user.id, absolute=True, facebook=outcome) + "#integrations"
+    else:
+        destination = get_url(request, "utils", absolute=True, facebook=outcome) + "#facebook-page"
     response = RedirectResponse(destination, status_code=303)
     response.delete_cookie(facebook_service.COOKIE_NAME, path=API_URL_ROUTES["facebook-page-callback"],
                            secure=True, httponly=True, samesite="lax")
     return response
 
 
+@route("delete", "personal-facebook-page-connection")
 @route("delete", "facebook-page-connection")
 async def disconnect_facebook_page(cur_user: CurUserDep, request: Request):
     _integration_mutation(request)
-    return await to_thread(facebook_service.disconnect, cur_user)
+    return await to_thread(facebook_service.disconnect, cur_user,
+                             personal='personal-facebook-page' in request.scope['route_name'])
 
 
+@route("get", "personal-facebook-page-pages")
 @route("get", "facebook-page-pages")
 async def facebook_page_pages(cur_user: CurUserDep, request: Request):
-    return await to_thread(facebook_service.list_pages, cur_user, request.cookies.get("token"))
+    return await to_thread(facebook_service.list_pages, cur_user, request.cookies.get("token"),
+                             personal='personal-facebook-page' in request.scope['route_name'])
 
 
+@route("patch", "personal-facebook-page-connection")
 @route("patch", "facebook-page-connection")
 async def select_facebook_page(cur_user: CurUserDep, request: Request, payload: SharePayloadDep = None):
     _integration_mutation(request)
     page_id = payload.get("page_id") if isinstance(payload, dict) else None
-    return await to_thread(facebook_service.select_page, cur_user, page_id, request.cookies.get("token"))
+    return await to_thread(facebook_service.select_page, cur_user, page_id, request.cookies.get("token"),
+                             personal='personal-facebook-page' in request.scope['route_name'])
 
 
+@route("post", "share-article-personal-facebook-page")
 @route("post", "share-article-facebook-page")
 async def share_article_facebook_page(article: ArticleDep, cur_user: CurUserDep, request: Request,
                                       payload: SharePayloadDep = None):
     _integration_mutation(request)
     event_id = payload.get("event_id") if isinstance(payload, dict) else None
-    result = await to_thread(facebook_service.share_article, article, cur_user, request, event_id)
+    result = await to_thread(facebook_service.share_article, article, cur_user, request, event_id,
+                             personal='personal-facebook-page' in request.scope['route_name'])
     return JSONResponse(result, status_code=202 if result.get("status") == "unconfirmed" else 200)
 
 

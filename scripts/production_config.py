@@ -13,6 +13,8 @@ import sys
 SECRET_KEYS = frozenset({
     'INSTAGRAM_APP_SECRET',
     'INSTAGRAM_TOKEN_ENCRYPTION_KEY',
+    'TIKTOK_CLIENT_SECRET',
+    'TIKTOK_TOKEN_ENCRYPTION_KEY',
     'X_CLIENT_SECRET',
     'X_TOKEN_ENCRYPTION_KEY',
     'FACEBOOK_PAGE_APP_SECRET', 'FACEBOOK_PAGE_TOKEN_ENCRYPTION_KEY',
@@ -27,6 +29,7 @@ CONFIG_KEYS = frozenset({
     'WEB_LAMBDA_MEMORY_MB',
     'INSTAGRAM_APP_ID',
     'INSTAGRAM_CONFIG_ID',
+    'TIKTOK_CLIENT_KEY',
     'X_CLIENT_ID',
     'SES_FROM_EMAIL',
     'FACEBOOK_PAGE_APP_ID', 'FACEBOOK_PAGE_API_VERSION',
@@ -207,6 +210,10 @@ def validate_settings(config, credentials):
                 'GOOGLE_OAUTH_CLIENT_ID'):
         if not config.get(key):
             raise ConfigurationError(f'Missing production setting: {key}')
+    tiktok = (config.get('TIKTOK_CLIENT_KEY'), credentials.get('TIKTOK_CLIENT_SECRET'),
+              credentials.get('TIKTOK_TOKEN_ENCRYPTION_KEY'))
+    if any(tiktok) and not all(tiktok):
+        raise ConfigurationError('Incomplete TikTok publisher credentials')
     facebook_fields = {
         'FACEBOOK_PAGE_APP_ID': config.get('FACEBOOK_PAGE_APP_ID'),
         'FACEBOOK_PAGE_APP_SECRET': credentials.get('FACEBOOK_PAGE_APP_SECRET'),
@@ -384,6 +391,9 @@ CF_PARAMETERS = {
     'InstagramAppSecret': 'INSTAGRAM_APP_SECRET',
     'InstagramTokenEncryptionKey': 'INSTAGRAM_TOKEN_ENCRYPTION_KEY',
     'InstagramConfigId': 'INSTAGRAM_CONFIG_ID',
+    'TikTokClientKey': 'TIKTOK_CLIENT_KEY',
+    'TikTokClientSecret': 'TIKTOK_CLIENT_SECRET',
+    'TikTokTokenEncryptionKey': 'TIKTOK_TOKEN_ENCRYPTION_KEY',
     'XClientId': 'X_CLIENT_ID',
     'XClientSecret': 'X_CLIENT_SECRET',
     'XTokenEncryptionKey': 'X_TOKEN_ENCRYPTION_KEY',

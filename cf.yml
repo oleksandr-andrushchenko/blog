@@ -92,6 +92,17 @@ Parameters:
   InstagramConfigId:
     Type: String
     Default: ''
+  TikTokClientKey:
+    Type: String
+    Default: ''
+  TikTokClientSecret:
+    Type: String
+    Default: ''
+    NoEcho: true
+  TikTokTokenEncryptionKey:
+    Type: String
+    Default: ''
+    NoEcho: true
   XClientId:
     Type: String
     Default: ''
@@ -254,6 +265,14 @@ Conditions:
           - Fn::Equals: [!Ref InstagramTokenEncryptionKey, '']
       - Fn::Not:
           - Fn::Equals: [!Ref InstagramConfigId, '']
+  TikTokPublishingEnabled:
+    Fn::And:
+      - Fn::Not:
+          - Fn::Equals: [!Ref TikTokClientKey, '']
+      - Fn::Not:
+          - Fn::Equals: [!Ref TikTokClientSecret, '']
+      - Fn::Not:
+          - Fn::Equals: [!Ref TikTokTokenEncryptionKey, '']
   XProjectPublishingEnabled:
     Fn::And:
       - Fn::Not:
@@ -566,6 +585,19 @@ Resources:
                 Condition:
                   StringEquals:
                     iam:PassedToService: scheduler.amazonaws.com
+        - PolicyName: SocialPublishingSchedules
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [scheduler:CreateSchedule, scheduler:DeleteSchedule]
+                Resource: !Sub 'arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/${SocialPublishingScheduleGroup}/publish-*'
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt SocialPublishingSchedulerRole.Arn
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: scheduler.amazonaws.com
         - PolicyName: ModerationEmailStream
           PolicyDocument:
             Version: '2012-10-17'
@@ -834,6 +866,8 @@ Resources:
             Fn::If: [FacebookPagePublishingEnabled, 'true', 'false']
           INSTAGRAM_PUBLISHER_ENABLED:
             Fn::If: [InstagramPublishingEnabled, 'true', 'false']
+          TIKTOK_PUBLISHER_ENABLED:
+            Fn::If: [TikTokPublishingEnabled, 'true', 'false']
           X_PUBLISHER_ENABLED:
             Fn::If: [XProjectPublishingEnabled, 'true', 'false']
           PINTEREST_PUBLISHER_ENABLED:
@@ -895,6 +929,8 @@ Resources:
         Variables:
           BACKGROUND_FUNCTION_NAME: !Sub "${AWS::StackName}-${Stage}-background"
           BACKGROUND_FUNCTION_ARN: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-${Stage}-background'
+          SOCIAL_SCHEDULE_GROUP: !Ref SocialPublishingScheduleGroup
+          SOCIAL_SCHEDULE_ROLE: !GetAtt SocialPublishingSchedulerRole.Arn
           USER_BAN_SCHEDULE_GROUP: !Ref UserBanScheduleGroup
           USER_BAN_SCHEDULE_ROLE: !GetAtt UserBanSchedulerRole.Arn
           FACEBOOK_CREDENTIALS_SECRET_ARN: !Ref FacebookCredentialsSecretArn
@@ -905,6 +941,9 @@ Resources:
           INSTAGRAM_APP_SECRET: !Ref InstagramAppSecret
           INSTAGRAM_TOKEN_ENCRYPTION_KEY: !Ref InstagramTokenEncryptionKey
           INSTAGRAM_CONFIG_ID: !Ref InstagramConfigId
+          TIKTOK_CLIENT_KEY: !Ref TikTokClientKey
+          TIKTOK_CLIENT_SECRET: !Ref TikTokClientSecret
+          TIKTOK_TOKEN_ENCRYPTION_KEY: !Ref TikTokTokenEncryptionKey
           X_CLIENT_ID: !Ref XClientId
           X_CLIENT_SECRET: !Ref XClientSecret
           X_TOKEN_ENCRYPTION_KEY: !Ref XTokenEncryptionKey
@@ -962,7 +1001,7 @@ Resources:
     Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub "${AWS::StackName}-${Stage}-background"
-      Description: Resumable profile updates, creator clicks and account erasure
+      Description: Scheduled publishing, profile updates, creator clicks and account erasure
       Role: !GetAtt BackendFunctionRole.Arn
       Handler: background_handler.handler
       Runtime: python3.12
@@ -972,6 +1011,31 @@ Resources:
       Environment:
         Variables:
           MEDIA_ORIGINALS_S3_BUCKET: !Ref MediaOriginalsBucket
+          BACKGROUND_FUNCTION_ARN: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-${Stage}-background'
+          SOCIAL_SCHEDULE_GROUP: !Ref SocialPublishingScheduleGroup
+          SOCIAL_SCHEDULE_ROLE: !GetAtt SocialPublishingSchedulerRole.Arn
+          INSTAGRAM_APP_ID: !Ref InstagramAppId
+          INSTAGRAM_APP_SECRET: !Ref InstagramAppSecret
+          INSTAGRAM_TOKEN_ENCRYPTION_KEY: !Ref InstagramTokenEncryptionKey
+          INSTAGRAM_CONFIG_ID: !Ref InstagramConfigId
+          X_CLIENT_ID: !Ref XClientId
+          X_CLIENT_SECRET: !Ref XClientSecret
+          X_TOKEN_ENCRYPTION_KEY: !Ref XTokenEncryptionKey
+          FACEBOOK_PAGE_APP_ID: !Ref FacebookPageAppId
+          FACEBOOK_PAGE_APP_SECRET: !Ref FacebookPageAppSecret
+          FACEBOOK_PAGE_TOKEN_ENCRYPTION_KEY: !Ref FacebookPageTokenEncryptionKey
+          FACEBOOK_PAGE_API_VERSION: !Ref FacebookPageApiVersion
+          PINTEREST_APP_ID: !Ref PinterestAppId
+          PINTEREST_APP_SECRET: !Ref PinterestAppSecret
+          PINTEREST_TOKEN_ENCRYPTION_KEY: !Ref PinterestTokenEncryptionKey
+          LINKEDIN_APP_ID: !Ref LinkedInAppId
+          LINKEDIN_APP_SECRET: !Ref LinkedInAppSecret
+          LINKEDIN_TOKEN_ENCRYPTION_KEY: !Ref LinkedInTokenEncryptionKey
+          LINKEDIN_API_VERSION: !Ref LinkedInApiVersion
+          THREADS_APP_SECRET: !Ref ThreadsAppSecret
+          THREADS_TOKEN_ENCRYPTION_KEY: !Ref ThreadsTokenEncryptionKey
+          TELEGRAM_PUBLISHER_BOT_TOKEN: !Ref TelegramPublisherBotToken
+          TELEGRAM_PUBLISHER_WEBHOOK_SECRET: !Ref TelegramPublisherWebhookSecret
           THREADS_APP_ID: !Ref ThreadsAppId
           COGNITO_USER_POOL_ID: !Ref CognitoUserPoolV2
           FACEBOOK_CREDENTIALS_SECRET_ARN: !Ref FacebookCredentialsSecretArn
@@ -1090,6 +1154,35 @@ Resources:
                 aws:SourceArn: !GetAtt UserBanScheduleGroup.Arn
       Policies:
         - PolicyName: InvokeBanExpiryWorker
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-${Stage}-background'
+
+  SocialPublishingScheduleGroup:
+    Type: AWS::Scheduler::ScheduleGroup
+    Properties:
+      Name: !Sub '${AWS::StackName}-${Stage}-publishing'
+
+  SocialPublishingSchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnEquals:
+                aws:SourceArn: !GetAtt SocialPublishingScheduleGroup.Arn
+      Policies:
+        - PolicyName: InvokePublishingWorker
           PolicyDocument:
             Version: '2012-10-17'
             Statement:

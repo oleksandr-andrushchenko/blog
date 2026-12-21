@@ -256,7 +256,8 @@ def test_slow_publish_is_confirmed_by_readback_without_reposting(actor, storage,
     provider[0].side_effect = call
     provider[0].reset_mock()
     result = service.share_article(article(actor), actor, None)
-    assert result == {'shared': True, 'post_id': 'confirmed-post', 'username': 'example_creator'}
+    assert result == {'shared': True, 'post_id': 'confirmed-post', 'username': 'example_creator',
+                      'post_url': 'https://www.threads.com/@example_creator/post/example'}
     article_sharing.record_article_share.assert_called_once()
     assert payload['timeout'] == service.PUBLISH_TIMEOUT_SECONDS
     assert len(provider[0].call_args_list) == 2

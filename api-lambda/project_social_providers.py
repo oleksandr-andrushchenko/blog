@@ -32,10 +32,14 @@ PROVIDERS = {
                  'openid profile w_member_social'),
     'instagram': ('instagram_app_id', 'instagram_app_secret', 'https://www.facebook.com/dialog/oauth',
                   'instagram_basic,instagram_content_publish'),
+    'tiktok': ('tiktok_client_key', 'tiktok_client_secret', 'https://www.tiktok.com/v2/auth/authorize/',
+               'user.info.basic,video.upload'),
     'x': ('x_client_id', 'x_client_secret', 'https://x.com/i/oauth2/authorize',
           'tweet.read tweet.write users.read media.write offline.access'),
 }
 IG_API = 'https://graph.facebook.com/v27.0'
+TIKTOK_PRIVACY = ('PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY')
+TIKTOK = 'https://open.tiktokapis.com/v2'
 X_API = 'https://api.x.com/2'
 DAY_MS = 86_400_000
 
@@ -64,14 +68,22 @@ def oauth_settings(provider):
     return client, cipher
 
 
+def _scopes(provider):
+    if provider == 'tiktok' and get_config().get('tiktok_direct_post') is True:
+        return 'user.info.basic,video.publish'
+    return PROVIDERS[provider][-1]
+
+
 def authorize_url(provider, redirect, state, verifier, page=False):
     client, _ = _credentials(provider)
-    _, _, url, scopes = PROVIDERS[provider]
+    _, _, url, _ = PROVIDERS[provider]
     query = {'client_id': client, 'response_type': 'code', 'redirect_uri': redirect, 'state': state}
     if provider == 'instagram':
         query.update(config_id=get_config()['instagram_config_id'], override_default_response_type='true', prompt='login')
     else:
-        query['scope'] = linkedin_service.PAGE_SCOPES if page else scopes
+        query['scope'] = linkedin_service.PAGE_SCOPES if page else _scopes(provider)
+    if provider == 'tiktok':
+        query['client_key'] = query.pop('client_id')
     if provider == 'x':
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
         query.update(code_challenge=challenge, code_challenge_method='S256')
@@ -109,7 +121,7 @@ def provider_call(url, *, method='GET', token=None, query=None, form=None, paylo
     except HTTPError as error:
         logger.warning('Project publisher returned HTTP %s', error.code)
         if error.code in (401, 403):
-            raise HTTPException(409, 'Reconnect the project account and check publishing access') from None
+            raise HTTPException(409, 'Reconnect the account and check publishing access') from None
         if error.code == 429:
             raise HTTPException(429, 'The provider rate limit was reached. Wait before trying again') from None
         if error.code in (400, 404, 413, 422):
@@ -117,6 +129,9 @@ def provider_call(url, *, method='GET', token=None, query=None, form=None, paylo
         raise Unconfirmed(502, 'The provider did not confirm the request') from None
     except (URLError, OSError, ValueError):
         raise Unconfirmed(502, 'The provider did not confirm the request') from None
+    if url.startswith(TIKTOK + '/') and isinstance(result, dict) and isinstance(result.get('error'), dict):
+        if result['error'].get('code') == 'ok' and isinstance(result.get('data'), dict):
+            return result['data']
     if not isinstance(result, dict) or result.get('error') or (result.get('errors') and not result.get('data')):
         raise Unconfirmed(502, 'The provider returned an incomplete response')
     return result
@@ -146,7 +161,7 @@ def _numeric_post_id(value):
 def _check_scopes(provider, granted):
     if isinstance(granted, str):
         granted = re.split(r'[ ,]+', granted)
-    expected = set(re.split(r'[ ,]+', PROVIDERS[provider][-1]))
+    expected = set(re.split(r'[ ,]+', _scopes(provider)))
     if not isinstance(granted, list) or not expected.issubset(granted):
         raise HTTPException(409, 'Connect again and grant the requested publishing permissions')
 
@@ -168,7 +183,7 @@ def _instagram_identity(response, client_id, secret):
     access = _required_text(response.get('access_token'), 'access token')
     details = provider_call(IG_API + '/debug_token', token=f'{client_id}|{secret}', query={'input_token': access}).get('data')
     if not isinstance(details, dict) or details.get('is_valid') is not True or str(details.get('app_id')) != client_id:
-        raise HTTPException(409, 'Meta did not confirm the Instagram authorization. Connect again in Utils')
+        raise HTTPException(409, 'Meta did not confirm the Instagram authorization. Connect again')
     scopes = details.get('scopes')
     if not isinstance(scopes, list):
         scopes = []
@@ -194,7 +209,7 @@ def _instagram_identity(response, client_id, secret):
     if expiries:
         tokens['expires_at'] = min(expiries)
         if tokens['expires_at'] <= now:
-            raise HTTPException(409, 'The Instagram authorization expired. Connect again in Utils')
+            raise HTTPException(409, 'The Instagram authorization expired. Connect again')
     return tokens, _account_id(account.get('id')), _required_text(account.get('username'), 'account name')[:128]
 
 
@@ -272,6 +287,17 @@ def exchange_code(provider, code, redirect, verifier):
         tokens = _tokens(response, refresh_required=False)
         profile = call('/v2/userinfo', token=tokens['access_token'])
         account, label = profile.get('sub'), profile.get('name')
+    elif provider == 'tiktok':
+        response = provider_call(TIKTOK + '/oauth/token/', method='POST',
+                                 form={**grant, 'client_key': client, 'client_secret': secret})
+        _check_scopes(provider, response.get('scope'))
+        tokens = _tokens(response)
+        tokens['direct_post'] = get_config().get('tiktok_direct_post') is True
+        profile = provider_call(TIKTOK + '/user/info/', token=tokens['access_token'],
+                                query={'fields': 'open_id,display_name'}).get('user') or {}
+        account, label = profile.get('open_id'), profile.get('display_name')
+        if account != response.get('open_id'):
+            raise HTTPException(409, 'TikTok returned a different account. Connect again')
     else:
         response = _x_token({**grant, 'code_verifier': verifier})
         _check_scopes(provider, response.get('scope'))
@@ -314,6 +340,14 @@ def refresh(provider, previous, account_id):
             fresh['refresh_expires_at'] = min(previous['refresh_expires_at'],
                                              fresh.get('refresh_expires_at', previous['refresh_expires_at']))
         return fresh
+    if provider == 'tiktok':
+        client, secret = _credentials(provider)
+        result = provider_call(TIKTOK + '/oauth/token/', method='POST',
+                               form={**grant, 'client_key': client, 'client_secret': secret})
+        if result.get('open_id') != account_id:
+            raise HTTPException(409, 'Reconnect the TikTok account')
+        _check_scopes(provider, result.get('scope'))
+        return {**_tokens(result), 'direct_post': previous.get('direct_post', False)}
     return _tokens(_x_token(grant))
 
 
@@ -467,7 +501,15 @@ def _advance_instagram(state, token, account, article):
         raise HTTPException(422, 'Instagram could not process the article cover')
     post = _instagram_call(f'/{account}/media_publish', token, method='POST',
                            form={'creation_id': state['container']})
-    return {'post_id': _numeric_post_id(post.get('id'))}
+    post_id = _numeric_post_id(post.get('id'))
+    result = {'post_id': post_id}
+    try:
+        link = _instagram_call('/' + post_id, token, query={'fields': 'permalink'}).get('permalink')
+        if isinstance(link, str) and re.fullmatch(r'https://www\.instagram\.com/p/[a-zA-Z0-9_-]+/?', link):
+            result['post_url'] = link
+    except Exception:
+        logger.warning('Could not load the confirmed Instagram permalink')
+    return result
 
 
 def _advance_threads(state, token, article):
@@ -493,11 +535,98 @@ def _advance_threads(state, token, article):
         if state['media']:
             state['container'] = _account_id(result.get('id'))
             return {'retry_after': 10}
-    return {'post_id': _numeric_post_id(result.get('id'))}
+    post_id = _numeric_post_id(result.get('id'))
+    return {'post_id': post_id, 'post_url': threads_sharing_service._post_permalink(post_id, token)}
+
+
+def tiktok_creator(token):
+    creator = provider_call(TIKTOK + '/post/publish/creator_info/query/', method='POST', token=token,
+                            payload={})
+    if not isinstance(creator, dict):
+        raise Unconfirmed(502, 'TikTok did not confirm the creator settings')
+    privacy = creator.get('privacy_level_options')
+    if not isinstance(privacy, list) or not any(value in TIKTOK_PRIVACY for value in privacy):
+        raise HTTPException(422, 'This TikTok account cannot accept posts right now')
+    username = creator.get('creator_username')
+    return {
+        'username': username if isinstance(username, str) and re.fullmatch(r'[A-Za-z0-9._]{1,64}', username) else '',
+        'nickname': _required_text(creator.get('creator_nickname'), 'TikTok account name')[:128],
+        'privacy': [value for value in TIKTOK_PRIVACY if value in privacy],
+        'comment_disabled': creator.get('comment_disabled') is not False,
+    }
+
+
+def tiktok_post_info(creator, settings):
+    if not isinstance(settings, dict) or settings.get('privacy') not in creator['privacy']:
+        raise HTTPException(422, 'Choose who can see the TikTok post')
+    brand = settings.get('brand_content') is True
+    own_brand = settings.get('own_brand') is True
+    if settings.get('commercial') is True and not (own_brand or brand):
+        raise HTTPException(422, 'Choose what the TikTok post promotes')
+    brand = brand and settings.get('commercial') is True
+    own_brand = own_brand and settings.get('commercial') is True
+    if brand and settings['privacy'] == 'SELF_ONLY':
+        raise HTTPException(422, 'Paid partnerships need visibility beyond Only you')
+    fields = [('title', 90), ('description', 4000)]
+    info = {}
+    for name, limit in fields:
+        value = settings.get(name, '')
+        if not isinstance(value, str) or len(value) > limit or len(value.encode('utf-16-le', errors='surrogatepass')) > 2 * limit:
+            raise HTTPException(422, 'The TikTok caption is too long or invalid')
+        if value:
+            info[name] = value
+    info.update(privacy_level=settings['privacy'], brand_content_toggle=brand, brand_organic_toggle=own_brand)
+    info['disable_comment'] = creator['comment_disabled'] or settings.get('allow_comment') is not True
+    return info
+
+
+def tiktok_cover(media):
+    url = _public_cover(media)['url']
+    parts = urlsplit(url)
+    origin = urlsplit(get_config().get('static_base_url') or '')
+    if origin.scheme != 'https' or origin.netloc != parts.netloc or Path(parts.path).suffix.lower() not in {
+            '.jpeg', '.jpg', '.webp'}:
+        raise HTTPException(422, 'TikTok needs a JPEG or WebP cover on the verified media domain')
+    return url
+
+
+def _advance_tiktok(state, token):
+    direct = state['direct']
+    if 'upload' in state:
+        result = provider_call(TIKTOK + '/post/publish/status/fetch/', method='POST', token=token,
+                               payload={'publish_id': state['upload']})
+        status = result.get('status')
+        if direct and status == 'PUBLISH_COMPLETE':
+            confirmed = {'post_id': state['upload']}
+            ids = result.get('publicaly_available_post_id')
+            if isinstance(ids, list) and ids and re.fullmatch('[0-9]+', str(ids[0])) and state.get('username'):
+                confirmed['post_url'] = f"https://www.tiktok.com/@{state['username']}/photo/{ids[0]}"
+            elif state.get('public') and state.get('checks', 0) < 4:
+                state['checks'] = state.get('checks', 0) + 1
+                return {'retry_after': 15}
+            return confirmed
+        if not direct and status in ('SEND_TO_USER_INBOX', 'PUBLISH_COMPLETE'):
+            return {'draft_id': state['upload']}
+        if status == 'FAILED':
+            raise HTTPException(422, 'TikTok could not process the cover')
+    else:
+        url = tiktok_cover(state['media'])
+        payload = {
+            'post_mode': 'DIRECT_POST' if direct else 'MEDIA_UPLOAD', 'media_type': 'PHOTO',
+            'post_info': state['post_info'],
+            'source_info': {'source': 'PULL_FROM_URL', 'photo_cover_index': 0, 'photo_images': [url]},
+        }
+        if direct:
+            payload['is_aigc'] = state['ai_generated']
+        result = provider_call(TIKTOK + '/post/publish/content/init/', method='POST', token=token, payload=payload)
+        state['upload'] = _account_id(result.get('publish_id'))
+    return {'retry_after': 15}
 
 
 def advance(provider, state, token, connection, article, request, *, before_telegram_post):
     account = connection['account_id']
+    if provider == 'tiktok':
+        return _advance_tiktok(state, token)
     if provider == 'telegram':
         from telegram_service import send_article_post
 

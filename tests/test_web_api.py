@@ -1281,13 +1281,7 @@ def test_article_read_edit_update_status_endpoints_success_and_failure(guest_cli
     status_success = post(root_client, f"/articles/{article_id}/status", json={"status": "published"})
     assert status_success.status_code == 200, status_success.text
     published_admin_doc = pq(get(root_client, f"/articles/{article_id}").text)
-    assert len(published_admin_doc('.article-sharing')) == 1
-    for platform in ('telegram', 'threads', 'linkedin'):
-        button = published_admin_doc(f'button#{platform}-share')
-        assert button.has_class('btn-light')
-        assert button.attr('disabled') is not None
-        assert button.attr('data-state') == 'unavailable'
-        assert button.attr('data-share-url') is None
+    assert not published_admin_doc('.article-sharing')
     assert not published_admin_doc('#medium-share')
 
     published_doc = pq(get(guest_client, f"/articles/{article_id}").text)
@@ -1790,8 +1784,15 @@ def test_admin_page_sitemap_and_cache_endpoints_success_and_failure(guest_client
     assert utils('script[src*="masonry-layout"]')
     assert json.loads(grid.attr('data-masonry-options'))['itemSelector'] == '.col'
     assert [card('h2').text() for card in grid.children('.col').items()] == [
-        'Project social accounts', 'Generate sitemap', 'Clear static asset cache', 'Page redirects',
+        'Social accounts', 'Generate sitemap', 'Clear static asset cache', 'Page redirects',
     ]
+    accounts = grid('#project-social-accounts')
+    assert len(accounts('[data-scheduler-settings]')) == 7
+    assert not accounts('#project-tiktok [data-scheduler-settings]')
+    for form in accounts('[data-scheduler-settings]').items():
+        assert form.siblings('.btn-group')('button[data-project-connect] i')
+        assert form.siblings('.btn-group')('button[data-project-disconnect]').attr('aria-label')
+        assert form('.input-group-text').text() == 'hrs'
     assert grid('#upsert-redirect-form')
     utils_failure = get(guest_client, "/utils")
     assert utils_failure.status_code == 401

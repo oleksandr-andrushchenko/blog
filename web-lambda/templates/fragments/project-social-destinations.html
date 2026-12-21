@@ -1,8 +1,19 @@
 {% set destinations = [
-    ('telegram', 'Telegram', 'telegram', telegram_publisher_enabled),
+    ('facebook-page', 'Facebook Page', 'facebook', facebook_page_publisher_enabled),
     ('threads', 'Threads', 'threads', threads_publisher_enabled),
-    ('pinterest', 'Pinterest', 'pinterest', pinterest_publisher_enabled),
-    ('linkedin', 'LinkedIn', 'linkedin', linkedin_publisher_enabled),
+    ('telegram', 'Telegram', 'telegram', telegram_publisher_enabled),
     ('instagram', 'Instagram', 'instagram', instagram_publisher_enabled),
     ('x', 'X', 'twitter-x', x_publisher_enabled),
+    ('tiktok', 'TikTok', 'tiktok', tiktok_publisher_enabled),
+    ('linkedin', 'LinkedIn', 'linkedin', linkedin_publisher_enabled),
+    ('pinterest', 'Pinterest', 'pinterest', pinterest_publisher_enabled)
 ] %}
+{% set personal_oauth = ['instagram', 'x', 'tiktok'] %}
+{% set project = [] %}
+{% if cur_user and cur_user.status == UserStatus.ACTIVE and check_auth(cur_user, Permission.UTILS) %}
+    {% for item in destinations %}
+        {% if check_auth(cur_user, Permission.MANAGE_FACEBOOK_PAGE if item[0] == 'facebook-page' else Permission.MANAGE_PROJECT_SOCIAL) %}
+            {% set _ = project.append(item) %}
+        {% endif %}
+    {% endfor %}
+{% endif %}

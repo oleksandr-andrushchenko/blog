@@ -1,46 +1,49 @@
-{% import 'fragments/project-social-destinations.html' as project with context %}
-{% set can_manage_project = check_auth(cur_user, Permission.MANAGE_PROJECT_SOCIAL) %}
-{% set show_facebook = facebook_page_publisher_enabled and check_auth(cur_user, Permission.MANAGE_FACEBOOK_PAGE) %}
-{% set project_destinations = project.destinations | selectattr('3') | list if can_manage_project else [] %}
+{% import 'fragments/project-social-destinations.html' as social with context %}
+{% set personal = personal | default(false) %}
+{% if personal %}
+    {% set destinations = social.destinations | selectattr('3') | selectattr('0', 'in', social.personal_oauth + ['facebook-page']) | list %}
+{% else %}
+    {% set destinations = social.project %}
 <div class="col">
-    <section class="border rounded p-4 bg-light" id="project-social-accounts" aria-labelledby="project-social-accounts-heading">
-        <h2 class="h5 mb-0" id="project-social-accounts-heading">Project social accounts</h2>
-        <p class="small text-secondary mb-3">Connect the accounts authorized admins can publish articles to.</p>
-        {% if show_facebook or project_destinations %}
-            <div class="d-flex flex-column gap-3">
-                {% if show_facebook %}
-                    {% include "fragments/facebook-page-integration.html" %}
-                {% endif %}
-                {% for provider, label, icon, enabled in project_destinations %}
-                    <section class="border-top pt-3" id="project-{{ provider }}" data-project-connection
-                             data-provider="{{ provider }}" data-label="{{ label }}"
-                             data-url="{{ url('project-social-connection', provider=provider, absolute=True) }}"
-                             {% if provider == 'pinterest' %}data-boards-url="{{ url('project-pinterest-boards', absolute=True) }}"{% endif %}>
-                        <h3 class="h6 mb-2"><i class="bi bi-{{ icon }} me-1" aria-hidden="true"></i>Project {{ label }}</h3>
-                        <p class="small mb-2" role="status" data-project-status>Checking connection…</p>
-                        {% if provider == 'linkedin' %}
-                            {% with prefix="project-linkedin" %}{% include "fragments/linkedin-destination.html" %}{% endwith %}
-                        {% endif %}
-                        <div class="d-flex flex-wrap gap-2">
-                            <button type="button" class="btn btn-light btn-sm" data-project-connect disabled>Connect</button>
-                            <button type="button" class="btn btn-light btn-sm" data-project-disconnect disabled>Disconnect</button>
-                            <a class="btn btn-light btn-sm d-none" data-project-open target="_blank"
-                               rel="nofollow noopener noreferrer">Open in Telegram</a>
-                        </div>
-                        {% if provider == 'pinterest' %}
-                            <label class="form-label mt-3" for="project-pinterest-board">Public board</label>
+    <section class="card card-body bg-body-tertiary gap-2" id="project-social-accounts" aria-labelledby="project-social-accounts-heading">
+        <div>
+            <h2 class="h5 mb-0" id="project-social-accounts-heading">Social accounts</h2>
+            <p class="small text-secondary mb-0">Connect the accounts admins can use from an article page</p>
+        </div>
+{% endif %}
+        {% for provider, label, icon, enabled in destinations %}
+            {% if provider == 'facebook-page' %}
+                {% include "fragments/facebook-page-integration.html" %}
+            {% else %}
+                <section id="{{ provider ~ '-integration' if personal else 'project-' ~ provider }}"
+                         {% if personal %}class="border-top pt-3 d-none mt-4"{% endif %}
+                         aria-labelledby="project-{{ provider }}-heading" data-project-connection
+                         data-provider="{{ provider }}" data-label="{{ label }}"
+                         data-url="{{ url('personal-social-connection' if personal else 'project-social-connection', provider=provider, absolute=True) }}"
+                         {% if provider == 'pinterest' %}data-boards-url="{{ url('project-pinterest-boards', absolute=True) }}"{% endif %}>
+                    <h3 class="h6" id="project-{{ provider }}-heading">{{ label }}</h3>
+                    <p class="small mb-2" role="status" data-project-status>Checking connection…</p>
+                    {% include "fragments/social-account-controls.html" %}
+                    {% if provider == 'telegram' %}
+                        <a class="btn btn-light btn-sm d-none mt-2" data-project-open target="_blank"
+                           rel="nofollow noopener noreferrer">Open in Telegram</a>
+                    {% elif provider == 'linkedin' %}
+                        {% with prefix="project-linkedin" %}{% include "fragments/linkedin-destination.html" %}{% endwith %}
+                    {% elif provider == 'pinterest' %}
+                        <div class="d-none mt-2" data-board-options>
+                            <label class="form-label" for="project-pinterest-board">Public board</label>
                             <select class="form-select" id="project-pinterest-board" data-project-board disabled></select>
-                        {% endif %}
-                    </section>
-                {% endfor %}
-            </div>
-        {% else %}
-            <p class="small text-secondary mb-0">No social publishing providers are configured for the project.</p>
-        {% endif %}
+                        </div>
+                    {% endif %}
+                </section>
+            {% endif %}
+        {% endfor %}
+{% if not personal %}
     </section>
 </div>
-
-{% if project_destinations %}
+{% include "fragments/publishing-scheduler-script.html" %}
+{% endif %}
+{% if destinations %}
 <script>
   document.addEventListener("DOMContentLoaded", () => {
     const callback = new URL(window.location.href)
@@ -76,7 +79,7 @@
         connect.disabled = busy || !connection?.configured
         connect.classList.toggle("btn-dark", Boolean(connection?.connected))
         connect.classList.toggle("btn-light", !connection?.connected)
-        connect.textContent = connection?.connected || connection?.reconnect_required ? "Reconnect" : "Connect"
+        panel.querySelector("[data-connect-label]").textContent = connection?.connected || connection?.reconnect_required ? "Reconnect" : "Connect"
         disconnect.disabled = busy || !(connection?.connected || connection?.pending || connection?.reconnect_required)
         if (destination) {
           destination.disabled = busy || !connection?.configured
@@ -91,21 +94,23 @@
           signal: AbortSignal.timeout(20000),
           ...(data ? {headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)} : {})})
         const result = await response.json()
-        if (!response.ok) throw new Error(typeof result.details === "string" ? result.details : "Could not update the project account.")
+        if (!response.ok) throw new Error(typeof result.details === "string" ? result.details : "Could not update the account.")
         return result
       }
 
       async function load() {
         connection = await request(url)
-        status.textContent = connection.connected ? "Connected to " + connection.account + "." :
+        if (panel.id.endsWith("-integration")) panel.classList.toggle("d-none", !connection.configured)
+        panel.toggleAttribute("data-publishing-connected", Boolean(connection.configured && connection.connected && connection.ready !== false))
+        status.textContent = connection.connected ? "Connected to " + connection.account :
           connection.pending ? "Finish selecting the project channel in Telegram." :
-          connection.reconnect_required ? "Reconnect the project account to continue publishing." :
-          connection.configured ? "No project account connected." : "Project publishing is unavailable."
+          connection.reconnect_required ? "Reconnect required" :
+          connection.configured ? "No account connected" : "Publishing is not configured"
         if (callbackMessage) {
           status.textContent += " " + callbackMessage
           callbackMessage = ""
         }
-        if (!connection.pending) {
+        if (open && !connection.pending) {
           pendingUntil = 0
           open.classList.add("d-none")
           open.removeAttribute("href")
@@ -119,6 +124,7 @@
             for (const item of connection.pages) page.append(new Option(item.name, item.id))
           }
         }
+        if (board) panel.querySelector("[data-board-options]").classList.toggle("d-none", !connection.connected)
         if (board && connection.connected) {
           boardsLoaded = false
           const data = await request(boardsUrl)
@@ -136,7 +142,7 @@
         clearTimeout(timer)
         controls()
         try { await action() } catch (error) {
-          status.textContent = error.message || ("Could not load the project " + label + " account.")
+          status.textContent = error.message || ("Could not load the " + label + " account.")
           if (board) board.value = savedBoard
         } finally {
           busy = false
@@ -170,6 +176,7 @@
         run(async () => {
           const data = await request(boardsUrl, "PATCH", {board_id: board.value})
           savedBoard = data.board_id
+          panel.toggleAttribute("data-publishing-connected", Boolean(savedBoard))
           status.textContent = "Project board saved."
         })
       })

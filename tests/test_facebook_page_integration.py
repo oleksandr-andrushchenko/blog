@@ -329,3 +329,20 @@ def test_api_requires_authentication_and_disables_caching():
         response = post(guest, '/articles/11111111-1111-1111-1111-111111111111/share/facebook-page', json={})
         assert response.status_code in (401, 404)
         assert 'no-store' in response.headers['cache-control']
+
+
+def test_personal_page_does_not_replace_project_page(actor, article, provider, storage):
+    connect(actor)
+    project, _ = service._connection()
+    actor.permissions = ['regular']
+    result, binding = service.begin_connection(actor, AUTH, personal=True)
+    state = parse_qs(urlsplit(result['connect_url']).query)['state'][0]
+    assert state.startswith('user.')
+    assert service.complete_connection(actor, state=state, binding=binding, auth_cookie=AUTH, code='one', personal=True)
+    assert service.select_page(actor, PAGE_ID, AUTH, personal=True)['connected']
+    assert service.share_article(article, actor, None, str(uuid.uuid4()), personal=True)['shared']
+    saved = storage.get_item(Key={'pk': 'POST#' + article.id, 'sk': 'META'}, ConsistentRead=True)['Item']
+    assert saved['shares_counts'] == {'facebook_personal_publish': 1}
+    assert 'facebook_shared_at' not in saved
+    service.disconnect(actor, personal=True)
+    assert service._connection()[0] == project
