@@ -10,6 +10,7 @@ from email.parser import BytesParser
 from http.cookies import SimpleCookie
 from pathlib import Path
 from urllib.parse import parse_qsl, parse_qs, quote, urlencode, urlsplit
+from xml.etree.ElementTree import fromstring
 
 import pytest
 from boto3.dynamodb.conditions import Key
@@ -1830,19 +1831,30 @@ def test_admin_page_sitemap_and_cache_endpoints_success_and_failure(guest_client
     })
     assert invalid_redirect.status_code == 422
 
+    # The test stack shares the static directory across runs. Wait for this worker's output.
+    sitemap_path = Path("/app/static/sitemap.xml")
+    previous = sitemap_path.stat().st_mtime_ns if sitemap_path.exists() else None
     sitemap_success = post(root_client, "/generate-sitemap", json={})
     assert sitemap_success.status_code == 202, sitemap_success.text
     assert sitemap_success.json()["status"] == "accepted"
     assert sitemap_success.json()["sitemap_url"] == f"{os.getenv('WEB_TEST_BASE_URL')}/sitemap.xml"
     for _ in range(100):
-        sitemap = get(guest_client, "/sitemap.xml")
-        if sitemap.status_code == 200 and "/functional-topic/articles" in sitemap.text:
+        if sitemap_path.exists() and sitemap_path.stat().st_mtime_ns != previous and sitemap_path.stat().st_size:
             break
         time.sleep(0.1)
+    else:
+        pytest.fail("The sitemap worker did not refresh sitemap.xml")
+
+    sitemap = get(guest_client, "/sitemap.xml")
     assert sitemap.status_code == 200
-    assert "/topics" in sitemap.text
-    assert "/functional-topic/articles" in sitemap.text
-    assert "/popular/functional-topic/articles" in sitemap.text
+    paths = {urlsplit(loc.text).path for loc in fromstring(sitemap.content).findall(".//{*}loc")}
+    assert "/topics" in paths
+    for path in ("/articles", "/popular/articles", "/functional-topic/articles", "/popular/functional-topic/articles"):
+        listing = get(guest_client, path)
+        assert listing.status_code == 200
+        robots = pq(listing.text)('meta[name="robots"]').attr("content")
+        assert robots in {"index, follow", "noindex, follow"}
+        assert (path in paths) == (robots == "index, follow"), path
     assert "/Functional Topic Updated/articles" not in sitemap.text
     sitemap_failure = post(regular_client, "/generate-sitemap", json={})
     assert sitemap_failure.status_code == 403
