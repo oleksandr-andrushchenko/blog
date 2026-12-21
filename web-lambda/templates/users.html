@@ -72,7 +72,7 @@
 
     {% if users %}
         <div class="{{ {"def": 1, "sm": 2, "lg": 3, "xl": 4} | row_classes }} g-3" id="users"
-             data-masonry-options='{"percentPosition": true }'>
+             data-masonry-options='{"percentPosition": true, "horizontalOrder": true}'>
             {% with h_tag_size=2, user_avatar_img_sizes={"1200px": "127px", "992px": "80px", "768px": "120px", "default": "25vw"} %}
                 {% include "fragments/users.html" %}
             {% endwith %}

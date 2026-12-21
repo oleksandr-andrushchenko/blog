@@ -72,7 +72,7 @@
     {% include "fragments/topic-filters.html" %}
 
     <div class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-3 align-items-start" id="topics"
-         data-masonry-options='{"percentPosition": true }'>
+         data-masonry-options='{"percentPosition": true, "horizontalOrder": true}'>
         {% with first_row=true %}
             {% include "fragments/topics.html" %}
         {% endwith %}
