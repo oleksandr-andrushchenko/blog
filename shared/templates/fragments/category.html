@@ -1,5 +1,5 @@
 <div class="col">
-    <article class="card category-card catalog-card overflow-hidden h-100">
+    <article class="card category-card catalog-card overflow-hidden h-100{% if sidebar_card | default(false) %} bg-light{% endif %}">
         <div class="row g-0 h-100">
             <a href="{{ url('category', slug=category.slug) }}"
                aria-label="Browse {{ category.name }}"

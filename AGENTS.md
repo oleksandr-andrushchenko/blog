@@ -176,7 +176,8 @@
 - Serve web assets and store web uploads under the repository-level `static` directory, exposed at `/static`.
 - When changing `static/styles.css`, increment `CSS_CACHE_COUNTER` in `.env.prod`; when changing
   `static/scripts.js`, `forms.js`, `topic-input.js`, or `notifications.js`, increment `JS_CACHE_COUNTER` in `.env.prod`.
-- Use Bootstrap `bg-primary-subtle` for homepage and creator page jumbotrons and creator support cards.
+- Use Bootstrap `bg-primary-subtle` for homepage and creator page jumbotrons and profile support cards.
+  Use `bg-light` on sidebar cards, including article support. Keep a short explanation above support buttons.
   On these backgrounds, use `btn-dark` for primary and support actions and `btn-secondary` for secondary actions.
 - Prefer native Bootstrap classes and components for UI changes; avoid modifying `static/styles.css` unless the requirement cannot be implemented cleanly with Bootstrap.
 - Generate responsive Bootstrap grid sizes with the Jinja `row_classes` and `col_classes` filters rather than
@@ -192,7 +193,7 @@
 - Optional `fonts.body` and `fonts.headings` use local Rethink Sans or Google Fonts for other families. Empty settings retain
   Bootstrap defaults and make no font requests; keep typography out of hardcoded styles.
 - Do not underline non-link headings. Apply link decoration to anchors rather than heading containers.
-- Keep article, category and topic H1 panels borderless. Place collection browsing links below their
+- Use Bootstrap borders on article, category and topic H1 panels. Place collection browsing links below their
   lists and pagination controls. Homepage article feeds use independent manual pagination. Allow the same
   article in both latest and popular results, including on subsequent pages.
 - Add a short, muted paragraph below a public section heading only when it explains something the heading

@@ -126,7 +126,7 @@
                 {% with extended=true, badges_class="mb-2 article-page-badges" %}
                     {% include "fragments/article-badges.html" %}
                 {% endwith %}
-                <header class="bg-light p-3 rounded-3 mb-3">
+                <header class="bg-light border p-3 rounded-3 mb-3">
                     <h1 class="text-break">{{ article.title }}</h1>
                     {% with star_size=3, rating_extended=false, rating_class="mb-2" %}
                         {% include "fragments/article-rating.html" %}
@@ -155,7 +155,7 @@
                 {% if category %}
                     <section id="article-category" aria-labelledby="article-category-heading">
                         <h2 class="h5" id="article-category-heading">Category</h2>
-                        {% with category_heading_tag="h3" %}
+                        {% with category_heading_tag="h3", sidebar_card=true %}
                             {% include "fragments/category.html" %}
                         {% endwith %}
                     </section>
@@ -163,7 +163,7 @@
 
                 <section>
                     <h2 class="h5">Author</h2>
-                    {% with user=author, h_tag_size=3,
+                    {% with user=author, h_tag_size=3, sidebar_card=true,
                             user_avatar_img_sizes={"1400px": "51px", "992px": "43px", "768px": "123px", "576px": "87px", "default": "calc(20vw - 21px)"} %}
                         {% include "fragments/user.html" %}
                     {% endwith %}

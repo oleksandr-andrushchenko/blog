@@ -57,7 +57,7 @@
     {% set show_sidebar = entity.image_filename or show_subscription %}
     <div class="row g-4 align-items-start mb-4">
         <div class="{{ ({"def": 12, "lg": 8} if show_sidebar else {"def": 12}) | col_classes }}">
-            <header class="bg-light p-3 rounded-3 mb-3 d-flex flex-column gap-2">
+            <header class="bg-light border p-3 rounded-3 mb-3 d-flex flex-column gap-2">
                 <h1 class="mb-0">{{ entity.name }}</h1>
                 {% if entity.description %}
                     <p class="mb-0">{{ entity.description }}</p>
@@ -102,7 +102,7 @@
                         {% include "fragments/topic-subscription.html" %}
                     {% endwith %}
                 {% elif entity.image_filename %}
-                    <div class="ratio ratio-1x1 rounded overflow-hidden">
+                    <div class="ratio ratio-1x1 bg-light border rounded overflow-hidden">
                         {% with filename=entity.image_filename, alt=entity.name, img_class="w-100 h-100 object-fit-cover",
                                 img_sizes={"1400px": "336px", "992px": "296px", "default": "100vw"},
                                 loading="eager", fetchpriority="high", decoding="async" %}

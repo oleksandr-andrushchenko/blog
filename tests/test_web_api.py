@@ -1460,7 +1460,7 @@ def test_categories_page_and_admin_update_endpoints(guest_client):
     assert category_entry.status_code == 200, category_entry.text
     category_entry = pq(category_entry.text)
     assert category_entry("main h1").text() == name
-    assert not category_entry("main h1").parent().has_class("border")
+    assert category_entry("main h1").parent().has_class("border")
     assert category_entry("title").text().startswith("Distributed Architecture Guide |")
     assert category_entry('meta[name="description"]').attr("content") == collection('meta[name="description"]').attr("content")
     assert category_entry('meta[name="robots"]').attr("content") == "noindex, follow"
@@ -2197,7 +2197,7 @@ def test_guest_article_controls_preserve_return_url_and_keep_support_public(gues
         response = get(guest_client, f"/articles/{article_id}?source=controls&ref=guest")
         assert response.status_code == 200, response.text
         doc = pq(response.text)
-        assert doc("article[data-article-id] > .article-badges + header.bg-light:not(.border) h1")
+        assert doc("article[data-article-id] > .article-badges + header.bg-light.border h1")
         assert doc("header.bg-light + #article-controls + .article-content")
         assert len(doc("#article-controls .article-impressions")) == 1
         assert len(doc("#article-controls .share")) == 1
@@ -2218,6 +2218,8 @@ def test_guest_article_controls_preserve_return_url_and_keep_support_public(gues
         support_section = doc("aside > .creator-support-link")
         assert len(doc(".creator-support-link")) == len(support_section) == 1
         assert support_section.prev("section")("h2").text() == "Author"
+        assert support_section.prev("section")(".user .card.bg-light")
+        assert "support the author" in support_section("section.bg-light > .card-body > p").text()
         assert not doc("#article-controls .creator-support-link")
         support = support_section("form")
         assert len(support) == 1

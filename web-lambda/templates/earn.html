@@ -42,7 +42,7 @@
     {% set setup_url = url("edit-user", user_id=cur_user.id) ~ "#earn" if cur_user else url("login", redirect_url=url("earn")) %}
     {% set integrations_url = url("edit-user", user_id=cur_user.id) ~ "#integrations" if cur_user else url("login", redirect_url=url("earn")) %}
     <article class="d-flex flex-column gap-5">
-        <header class="bg-primary-subtle rounded-3 p-4 p-lg-5">
+        <header class="bg-primary-subtle border rounded-3 p-4 p-lg-5">
             <p class="fw-semibold">For creators</p>
             <h1 class="display-5 fw-bold">{{ h1 }}</h1>
             <p>Publish system design guides, explain your decisions, and build a portfolio of useful articles.

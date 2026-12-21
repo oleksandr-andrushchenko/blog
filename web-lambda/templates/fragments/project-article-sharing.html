@@ -2,7 +2,7 @@
 {% set project_destinations = project.destinations if check_auth(cur_user, Permission.MANAGE_PROJECT_SOCIAL) else [] %}
 {% set can_manage_facebook = check_auth(cur_user, Permission.MANAGE_FACEBOOK_PAGE) %}
 {% if project_destinations or can_manage_facebook %}
-    <section class="card shadow-sm" aria-labelledby="project-sharing-heading">
+    <section class="card bg-light shadow-sm" aria-labelledby="project-sharing-heading">
         <div class="card-body">
             <h2 class="h5 mb-0" id="project-sharing-heading">Publish to project accounts</h2>
             <p class="small text-secondary mb-3">Publish this article to the project's connected accounts</p>
