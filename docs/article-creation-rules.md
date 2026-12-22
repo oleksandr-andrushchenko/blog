@@ -32,18 +32,29 @@ Do not interpret source-prompt instructions such as “output only HTML” as co
 | Further reading | Required final section versus omission when no relevant links exist. | Add “More Articles to Read” only when useful further reading remains; do not add content to accommodate links. |
 | Covers | Required first image using a suggested filename. | Prefer a non-photorealistic illustration or diagram of the main engineering topic. Verify its reuse rights, upload it, and place it first. |
 | FAQ | Optional in the first prompt; mandatory and optional in different parts of the second prompt. | Include 3–5 practical questions when they contribute useful, nonrepetitive guidance. |
-| Examples and sections | Integrated examples versus prescribed Production Design Example and Ready-to-Use Example sections and code counts. | Fit examples to the subject; conceptual topics may use a worked example and reusable template. Do not force code or a rigid outline. |
+| Examples and sections | Integrated examples versus prescribed Production Design Example and Ready-to-Use Example sections and code counts. | Follow a business requirement through post-launch validation. Ignore source requirements for implementation walkthroughs, runnable examples, and code counts. |
 | Layout and length | Paragraph, heading, table, example, and diagram counts differ between the sources. | Keep paragraphs concise and structure meaningful; preserve depth and continuity rather than adding artificial headings or meeting quotas. Avoid ASCII diagrams except a necessary short horizontal flow. |
-| Category selection | Most relevant category versus preference for the lowest article count. | Exclude Other from new articles. When choosing a topic, prefer the least populated eligible category. |
+| Category selection | Most relevant category versus preference for the lowest article count. | Exclude Other from new articles. Apply the post-AI scope first, then prefer the least populated category that fits. |
 
 ## Current repository rules
+
+### Editorial scope for the post-AI era
+
+- Write only AI-related articles. Assume teams already have access to AI for building software or running a
+  business process. Identify the decision that changes because of that access. If removing AI leaves the
+  requirements, trade-offs, and validation plan unchanged, the topic is out of scope.
+- Apply this rule to new articles and rewrites before comparing category counts or choosing source material.
+  If a requested topic falls outside this scope, propose a relevant angle and confirm it before changing the subject.
+- Focus on what the business needs and how the team will know whether the delivered system meets that need.
+  Keep implementation details brief and include them only when they explain a constraint, risk, or result.
+  Skip coding tutorials, setup instructions, and step-by-step architecture walkthroughs.
 
 ### Article planning
 
 - Before choosing a new article topic, consult `https://api.sysdespro.com/articles` for existing articles
   to avoid duplicating coverage, and `https://api.sysdespro.com/categories` for existing categories and article counts.
-  Exclude Other (`other`) from new articles before comparing counts or selecting at random. Prefer an eligible
-  category with the lowest published article count and choose a topic that fits it. If counts are unavailable,
+  Consider only categories that fit an in-scope topic and exclude Other (`other`). Prefer an eligible category
+  with the lowest published article count. If counts are unavailable,
   choose a random eligible category. For a user-specified topic, select the best-fitting eligible category.
   If none fits, choose another topic when topic selection is open or ask the user how to classify a requested topic.
   Follow pagination when needed to assess existing coverage. Create requested drafts as unpublished articles;
@@ -55,19 +66,21 @@ Do not interpret source-prompt instructions such as “output only HTML” as co
   the requested topic; resolve their conflicting section/count/output requirements with the principles in this
   section rather than copying a rigid outline. Draft creation and revision do not authorize publication,
   deployment, or commits.
-- Write for experienced engineers. Explain decisions, mechanisms, alternatives, limitations, failure behavior,
-  ownership, and operational costs where relevant. Use realistic worked examples; label illustrative numbers and
-  assumptions, verify technical claims against authoritative sources, and never invent measurements or guarantees.
-- Build a connected explanation, not an inventory of self-contained paragraphs. Each paragraph should develop the
-  previous idea, explain its consequence, resolve a question it raises, or introduce a clearly related next step.
-  Let constraints lead to design choices, then reveal implementation, trade-offs, failures, and operational effects
-  as that design develops. Prefer a sustained scenario and consistent identifiers, data, versions, and assumptions
-  across the article. Use substantive connections rather than generic transition phrases or artificial storytelling.
-- Introduce each example with the specific problem established by the surrounding prose. Add useful code comments
-  explaining decisions, assumptions, and limits, then walk through its inputs, result, and consequences before moving
-  on. Reuse the running scenario so examples advance the explanation instead of becoming unrelated demonstrations.
-  Short paragraphs and section-length guidelines support readability; they must not fragment the reasoning or force
-  an abrupt switch to another topic. Review the article end to end for continuity as well as technical correctness.
+- Write for experienced engineers. Start with a business decision. Identify who owns it, whose work changes,
+  how the current process performs, and what improvement would justify the cost and risk of using AI.
+- Translate that goal into observable requirements. Define acceptable outcomes, costly errors, and the situations
+  that require human review. Explain the trade-offs for the people affected.
+- Show how to validate the result after launch. Specify a baseline or comparison group, the evidence to collect
+  from real use, a review period, and acceptance thresholds. Explain who decides to expand, adjust, or stop the
+  rollout and what findings would trigger each decision. Connect model metrics to business outcomes.
+- Carry one realistic example through the decision, requirements, and review. For example, a support lead might
+  approve wider use of AI-drafted replies if handling time falls by at least 15% over four weeks compared with
+  similar manually handled cases and the seven-day reopen rate stays at or below baseline. If replies get faster
+  but more customers return with unresolved issues, pause expansion and review those cases.
+- Label illustrative targets and assumptions, verify factual claims against authoritative sources, and never
+  invent measurements or guarantees. Distinguish proposed checks from observed results.
+- Build a connected explanation. Each paragraph should develop the previous idea, explain its consequence,
+  or resolve a question it raises. Keep the scenario, data, and assumptions consistent throughout the article.
 - Medium can supply topic/title inspiration and accessible source material for a rewrite. Select for relevance and
   coverage gaps, then produce an independently structured article with original explanations and examples under these
   editorial rules. Use material the user can lawfully access and reuse; respect provider access restrictions and do
@@ -125,16 +138,14 @@ Do not interpret source-prompt instructions such as “output only HTML” as co
   service, verify the public image URL, and use that URL in the article's first element with descriptive alt text.
   Revisions retain their existing cover unless a replacement is requested. The renderer supplies responsive
   image presentation, and the sanitizer may normalize source HTML or remove image classes.
-- Integrate practical examples beside the concepts they demonstrate. For implementation-heavy topics, include a
-  coherent production design and an adaptable implementation with dependencies, limits, and failure handling.
-  Conceptual topics can use a worked example and reusable template instead of forced runnable code. Verify syntax
-  and API behavior; do not present pseudocode as production-ready code or add examples solely to reach a quota.
 - Add concise mistakes, operational/review checks, and 3–5 practical FAQ questions when they contribute useful,
   nonrepetitive guidance. Mistakes explain impact and a concrete correction; checklist items start with a bold action.
   End with a short Conclusion and a practical Key Takeaway. An optional `h3#more-articles` (More Articles to Read)
   belongs only when genuinely useful further reading remains; verified unused links alone do not justify it.
   Keep title, one existing category, and exactly three focused topics outside the body.
-- Before saving, verify heading/ToC correspondence, nesting, unique verified links, supported HTML, escaped code,
+- Before saving, check that readers can explain what AI changes, which business requirement matters, and how
+  evidence from the delivered system will determine the next decision.
+- Verify heading/ToC correspondence, nesting, unique verified links, supported HTML, escaped code,
   image availability, relevant metadata, and the originality/search-overlap checks below.
   Revise through the existing article service, preserve its owner and draft
   status, and compare readback with sanitized expected HTML. Inspect current content first and retain a local backup
@@ -148,8 +159,8 @@ Do not interpret source-prompt instructions such as “output only HTML” as co
   index. Zero textual overlap is not required. The goal is to avoid substantial duplication or close paraphrasing
   of another article's main content while contributing useful material for SEO and organic readers.
 - During planning, search the proposed title, topic, and reader intent on Google and inspect the closest competing
-  articles. Identify the contribution the article will make: a deeper mechanism explanation, a realistic worked
-  example, a different constraint, an implementation, a comparison, or operational evidence. A topic already being
+  articles. Identify a distinct contribution such as an overlooked business constraint, a measurable acceptance
+  criterion, a comparison of outcomes, or evidence from a rollout. A topic already being
   covered does not by itself make an independently developed article a duplicate.
 - After drafting and before saving, search multiple distinctive passages in quotation marks. Sample across the
   introduction, main explanations, worked examples, unusual numerical assumptions, and conclusion; do not check
