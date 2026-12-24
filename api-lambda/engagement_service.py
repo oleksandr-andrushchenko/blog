@@ -5,6 +5,7 @@ import uuid
 import random
 import time
 
+from app_config import get_config
 from social_post_urls import confirmed_social_post_url
 from shared_utils import (
     DynamoDBTransactionError, UserStatus, add_dynamodb_put_transact,
@@ -122,6 +123,11 @@ def _map_update(transacts, key, item, changes):
     update['ConditionExpression'] = ' AND '.join(conditions)
 
 
+def _destination(channel):
+    provider = channel.partition('_')[0]
+    return {'linkedin': 'LinkedIn', 'tiktok': 'TikTok', 'whatsapp': 'WhatsApp'}.get(provider, provider.title())
+
+
 def record_article_share(article, actor, channel, event_id, req=None, *, article_url=None, post_url=None,
                         published_at=None):
     """Count a confirmed publish or a share-control click once across retries."""
@@ -194,7 +200,7 @@ def record_article_share(article, actor, channel, event_id, req=None, *, article
         break
     article_url = article_url or get_article_url(req, article, absolute=True)
     logger.info('Article shared to %s' if channel.endswith('_publish') else 'Article sharing control clicked: %s',
-                channel.split('_')[0].title(),
+                _destination(channel),
                 extra={'context': {'article_id': article.id, 'article_url': article_url, 'post_url': post_url,
                                    'owner_id': owner_id, 'actor_id': actor.id if actor else None,
                                    'channel': channel, 'event_id': event_hash,
@@ -210,11 +216,18 @@ def _notify_share(owner_id, actor, article, channel, req, article_url):
     from api_utils import _send_account_notification
     owner = get_user(owner_id)
     name = actor.name if actor else 'Someone'
-    platform = channel.split('_')[0].title()
+    platform = _destination(channel)
     message = (f'{name} shared your article “{article.title}” to {platform}.' if channel.endswith('_publish')
                else f'{name} opened {platform} sharing for your article “{article.title}”.')
-    _send_account_notification(owner, 'notify_article_shares', 'Your article was shared', message,
-                               article, req, target_url=article_url)
+    subject = 'Your article was shared'
+    email_message = None
+    if channel in PROJECT_PUBLISH_CHANNELS or channel == 'facebook_publish':
+        site = get_config().get('site_name') or 'project'
+        destination = f'{platform} Page' if channel == 'facebook_publish' else f'{platform} account'
+        subject = f'Your article was published on {platform}'
+        email_message = f'Your article “{article.title}” was published on the {site} {destination}.'
+    _send_account_notification(owner, 'notify_article_shares', subject, message, article, req,
+                               target_url=article_url, email_message=email_message)
 
 
 def validate_share_click(payload):

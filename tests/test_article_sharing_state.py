@@ -166,3 +166,32 @@ def test_unsafe_history_keeps_confirmation_and_filters_previous_owners(stored_ar
     assert loaded.project_shares['threads'] == {'shared_at': 123, 'post_url': None}
     assert list(loaded.personal_shares) == ['threads']
     assert loaded.personal_shares['threads']['post_url'] is None
+
+
+@pytest.mark.parametrize('channel,destination', [
+    ('facebook_publish', 'SysDesPro Facebook Page'), ('threads_site_publish', 'SysDesPro Threads account'),
+    ('tiktok_site_publish', 'SysDesPro TikTok account'), ('linkedin_site_publish', 'SysDesPro LinkedIn account'),
+    ('linkedin_publish', 'Alice shared'), ('linkedin_share_click', 'Alice opened'),
+])
+def test_share_email_identifies_project_and_keeps_site_attribution(monkeypatch, channel, destination):
+    import api_utils
+    import site_notification_service
+
+    owner = SimpleNamespace(id='owner', name='Bob', status='active', email='bob@example.com', notify_article_shares=True)
+    monkeypatch.setattr(engagement_service, 'get_config', lambda: {'site_name': 'SysDesPro'})
+    monkeypatch.setattr(engagement_service, 'get_user', lambda _: owner)
+    notify = Mock(return_value={'email': True})
+    monkeypatch.setattr(site_notification_service, 'create_site_notification', notify)
+    send = Mock()
+    monkeypatch.setattr(api_utils, 'send_email', send)
+    monkeypatch.setattr(api_utils, 'get_html_content', lambda template, context: context['message'])
+    args = (owner.id, SimpleNamespace(name='Alice'), SimpleNamespace(title='A guide'), channel, None, PROMPT_URL)
+    engagement_service._notify_share(*args)
+    assert 'Alice' in notify.call_args.args[3]
+    assert destination in send.call_args.args[2] and destination in send.call_args.args[3]
+    notify.return_value = {'email': False}
+    engagement_service._notify_share(*args)
+    owner.notify_article_shares = False
+    engagement_service._notify_share(*args)
+    assert notify.call_count == 2
+    send.assert_called_once()

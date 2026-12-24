@@ -1508,7 +1508,8 @@ def dispatch_article_published_event(article: Article) -> None:
 
 def _send_account_notification(user: User, preference: str, subject: str, message: str,
                                target: Article | User, req=None, *, detail: str | None = None, target_url: str | None = None,
-                               event_id: str | None = None, action: str | None = None, actor_id: str | None = None) -> None:
+                               event_id: str | None = None, action: str | None = None, actor_id: str | None = None,
+                               email_message: str | None = None) -> None:
     if user.status != UserStatus.ACTIVE or not getattr(user, preference):
         return
     target_url = target_url or (get_article_url(req, target, absolute=True) if isinstance(target, Article)
@@ -1520,6 +1521,7 @@ def _send_account_notification(user: User, preference: str, subject: str, messag
     if not delivery['email'] or not user.email:
         return
     settings_url = get_url(req, 'edit-user', user_id=user.id, absolute=True) + '#notifications'
+    message = email_message or message
     text = f'Hello {user.name or "there"},\n\n{message}\n'
     if detail:
         text += f'\n{detail}\n'
