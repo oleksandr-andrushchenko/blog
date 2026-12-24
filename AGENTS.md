@@ -687,6 +687,9 @@
   Show the edit link only to active users with read and update permissions, and serve API topic
   fragments with `Cache-Control: private, no-store`. Category and topic editors share a web-owned
   form. Register cover validation only for replacement and submit empty copy as empty strings.
+  New guides use `/new-topic` and `/new-category` to leave existing detail slugs available.
+  Create zero-count guides and increment directory totals together. Preserve topic redirects and
+  existing guides when the first article is published.
 
 - Topics retain compatibility with legacy URLs and keep their existing persistence keys. Topics and categories have separate optional
   plain-text `description` and `meta_description` fields (at most 1,000 characters); old records default

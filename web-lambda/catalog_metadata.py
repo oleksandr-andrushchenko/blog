@@ -13,6 +13,10 @@ def get_topic_page_metadata(topic):
     return _catalog_metadata(topic, is_topic_indexable(topic))
 
 
+def get_new_guide_page_metadata(kind):
+    return simple_metadata(f'New {kind}', subtitle=f'The {kind} name determines its permanent URL.')
+
+
 def get_edit_category_page_metadata(category):
     return simple_metadata(f'Edit {category.name}', subtitle='Set the category name, description, and search summary')
 

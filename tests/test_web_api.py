@@ -758,18 +758,18 @@ def test_legacy_article_endpoint_urls_preserve_method_and_redirect(
     "/articles-fragment",
     "/users-fragment",
     "/topics",
-    "/topics",
+    "/categories",
     "/privacy-policy",
     "/rules",
     "/terms-of-service",
     "/earn-with-us",
 ])
-def test_public_read_endpoints_success_and_wrong_method_failure(guest_client, path):
+def test_public_read_endpoints_allow_get_and_reject_guest_post(guest_client, path):
     success = get(guest_client, path)
     assert success.status_code == 200, (path, success.status_code, success.text)
 
     failure = post(guest_client, path, json={})
-    expected_status = 422 if path == "/articles" else 405
+    expected_status = {"/articles": 422, "/topics": 401, "/categories": 401}.get(path, 405)
     assert failure.status_code == expected_status, (path, failure.status_code, failure.text)
 
 
@@ -3594,3 +3594,59 @@ def test_article_reply_links_to_parent_and_rejects_missing_parent():
         "text": "Missing parent", "reply_to_id": f"1760000000000#{uuid.uuid4()}",
     })
     assert missing.status_code == 404
+
+
+def test_empty_guides_survive_first_publication_and_count_once(guest_client):
+    admin = get_logged_in_client(root_user)
+    regular = get_logged_in_client(regular_user)
+    suffix = uuid.uuid4().hex[:8]
+    category = 'guide-' + suffix
+    topic = 'система-' + suffix
+
+    def read(pk, sk='META'):
+        return dynamodb_table.get_item(Key={'pk': pk, 'sk': sk}, ConsistentRead=True).get('Item', {})
+
+    before = read('SITE', 'STATISTICS')
+    for kind, directory, slug in [('topic', 'topics', topic), ('category', 'categories', category)]:
+        path = '/new-' + kind
+        assert get(regular, path).status_code == 403
+        editor = get(admin, path)
+        assert editor.status_code == 200 and pq(editor.text)('#catalog-editor')
+        assert 'noindex' in pq(editor.text)('meta[name="robots"]').attr('content')
+        fields = {'name': slug.capitalize().replace('-', ' '), 'description': 'Guide before publication',
+                  'resources': [{'title': 'Reference', 'url': 'https://example.org/reference'}]}
+        endpoint = '/' + directory
+        assert post(regular, endpoint, json=fields).status_code == 403
+        assert post(admin, endpoint, json={'name': '---'}).status_code == 422
+        created = post(admin, endpoint, json=fields)
+        assert created.status_code == 200, created.text
+        detail = endpoint + '/' + quote(slug)
+        assert urlsplit(created.json()).path == detail + '/edit'
+        assert post(admin, endpoint, json=fields).status_code == 422
+        empty = get(guest_client, detail)
+        assert empty.status_code == 200 and fields['description'] in empty.text
+        assert 'noindex' in pq(empty.text)('meta[name="robots"]').attr('content')
+
+    alias = 'legacy-' + suffix
+    dynamodb_table.put_item(Item={'pk': 'POST_TAG_REDIRECT#' + alias, 'sk': 'META', 'redirect_to': topic})
+    assert post(admin, '/topics', json={'name': alias}).status_code == 422
+    assert not read('POST_TAG#' + alias)
+    assert read('POST_TAG#' + topic)['posts_count'] == read('CATEGORY', category)['published_articles_count'] == 0
+
+    for count in range(1, 4):
+        created = post(admin, '/articles?return_to=edit', json={
+            'title': f'Guide example {suffix} {count}', 'category': category, 'topics': [topic], 'content': ARTICLE_CONTENT,
+        })
+        assert created.status_code == 200, created.text
+        status = post(admin, created.json().removesuffix('/edit') + '/status', json={'status': 'published'})
+        assert status.status_code == 200, status.text
+        assert read('POST_TAG#' + topic)['posts_count'] == count
+        assert read('CATEGORY', category)['published_articles_count'] == count
+        for path in ('/topics/' + quote(topic), '/categories/' + category):
+            doc = pq(get(guest_client, path).text)
+            assert 'Guide before publication' in doc.text()
+            assert doc('a[href="https://example.org/reference"]')
+            assert doc('meta[name="robots"]').attr('content').startswith('index' if count == 3 else 'noindex')
+    after = read('SITE', 'STATISTICS')
+    for key in ('topics_count', 'categories_count'):
+        assert after[key] == before.get(key, 0) + 1

@@ -34,6 +34,7 @@ from api_utils import (
     update_user_status,
     create_article_comment,
     update_article_comment,
+    create_catalog_guide,
     update_topic,
     update_category,
     create_topic_subscription,
@@ -408,6 +409,12 @@ async def _delete_topic_subscription(topic_subscription_id: str, cur_user: CurUs
         raise HTTPException(status_code=404, detail=str(exc))
 
 
+@route("post", "create-topic", response_class=JSONResponse)
+async def _create_topic(dto: UpdateTopicDTODep, cur_user: CurUserDep, request: Request) -> str:
+    slug = await to_thread(create_catalog_guide, dto, cur_user, request)
+    return get_url(request, "edit-topic", True, slug=slug)
+
+
 @route("patch", "update-topic", response_class=JSONResponse)
 async def _update_topic(update_topic_dto: UpdateTopicDTODep, topic: TopicDep,
                       cur_user: CurUserDep,
@@ -451,6 +458,12 @@ async def categories_fragment(query_dto: CategoryQueryDep, cur_user: OptCurUserD
         "categories": categories,
         "cur_user": cur_user,
     }), headers={"Cache-Control": "private, no-store"})
+
+
+@route("post", "create-category", response_class=JSONResponse)
+async def _create_category(dto: UpdateCategoryDTODep, cur_user: CurUserDep, request: Request) -> str:
+    slug = await to_thread(create_catalog_guide, dto, cur_user, request)
+    return get_url(request, "edit-category", True, slug=slug)
 
 
 @route("patch", "update-category", response_class=JSONResponse)

@@ -22,9 +22,10 @@ from account_metadata import (
 from article_metadata import (
     get_article_page_metadata, get_articles_page_metadata, get_edit_article_page_metadata, get_new_article_page_metadata,
 )
+from catalog_content import CatalogGuide
 from catalog_metadata import (
     get_categories_page_metadata, get_category_page_metadata, get_edit_category_page_metadata,
-    get_edit_topic_page_metadata, get_topic_page_metadata, get_topics_page_metadata,
+    get_edit_topic_page_metadata, get_new_guide_page_metadata, get_topic_page_metadata, get_topics_page_metadata,
 )
 from page_metadata import (
     get_contacts_page_metadata, get_earn_page_metadata, get_index_page_metadata, get_policy_page_metadata,
@@ -90,7 +91,7 @@ from query_dtos import ArticleCommentQueryDTO, ArticleQueryDTO, ArticleStatus, T
 jinja2_env().globals.update(creator_integration_links=creator_integration_links, contact_socials=website_social_links())
 
 PRIVATE_PAGE_ROUTES = {
-    "bookmarks", "new-article", "edit-article", "edit-topic", "edit-category", "edit-user",
+    "bookmarks", "new-article", "edit-article", "new-topic", "new-category", "edit-topic", "edit-category", "edit-user",
     "auth-complete", "utils", "notification-center", "direct-messages", "direct-conversation",
 }
 
@@ -636,6 +637,18 @@ async def contacts(cur_user: OptCurUserDep) -> str:
     })
 
 
+@route("get", "new-topic", response_class=HTMLResponse)
+async def new_topic(cur_user: CurUserDep) -> str:
+    verify_authorization(cur_user, Permission.READ_TOPIC)
+    verify_authorization(cur_user, Permission.UPDATE_TOPIC)
+    return get_html_content("new-guide.html", {
+        "page_metadata": get_new_guide_page_metadata("topic"),
+        "cur_user": cur_user,
+        "kind": "topic",
+        "entry": CatalogGuide(),
+    })
+
+
 @route("get", "edit-topic", response_class=HTMLResponse)
 async def edit_topic(topic_item: TopicDep, cur_user: CurUserDep) -> str:
     verify_authorization(cur_user, Permission.UPDATE_TOPIC, topic_item)
@@ -643,6 +656,17 @@ async def edit_topic(topic_item: TopicDep, cur_user: CurUserDep) -> str:
         "page_metadata": get_edit_topic_page_metadata(topic_item),
         "cur_user": cur_user,
         "topic": topic_item,
+    })
+
+
+@route("get", "new-category", response_class=HTMLResponse)
+async def new_category(cur_user: CurUserDep) -> str:
+    verify_authorization(cur_user, Permission.UPDATE_CATEGORY)
+    return get_html_content("new-guide.html", {
+        "page_metadata": get_new_guide_page_metadata("category"),
+        "cur_user": cur_user,
+        "kind": "category",
+        "entry": CatalogGuide(),
     })
 
 

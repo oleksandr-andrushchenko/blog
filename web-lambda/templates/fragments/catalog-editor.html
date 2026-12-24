@@ -23,8 +23,8 @@
 <form id="catalog-editor" class="d-flex flex-column gap-3" novalidate>
     <div>
         <label for="catalog-name" class="form-label label-required">Name</label>
-        <input type="text" class="form-control" id="catalog-name" name="name" placeholder="Display name" value="{{ entry.name }}">
-        <div class="form-text">Slug: <code>{{ entry.slug }}</code></div>
+        <input type="text" class="form-control" id="catalog-name" name="name" placeholder="Display name" value="{{ entry.name | default('') }}">
+        {% if not creating %}<div class="form-text">Slug: <code>{{ entry.slug }}</code></div>{% endif %}
     </div>
     <fieldset class="d-flex flex-wrap align-items-center gap-3 rounded bg-light p-3">
         <legend class="form-label fs-6">Cover image {{ optional() }}</legend>
@@ -112,9 +112,9 @@
         <label for="official_url" class="form-label">Official website {{ optional() }}</label>
         <input id="official_url" name="official_url" class="form-control" placeholder="https://…" value="{{ entry.official_url }}" inputmode="url">
     </div>
-    <a href="{{ view_url }}" class="align-self-start">View saved page</a>
+    {% if not creating %}<a href="{{ view_url }}" class="align-self-start">View saved page</a>{% endif %}
     <button type="submit" class="btn btn-dark align-self-start">
-        <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Save changes
+        <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>{{ "Create " ~ kind if creating else "Save changes" }}
     </button>
 </form>
 
@@ -128,7 +128,7 @@
     const lists = Array.from(form.querySelectorAll("[data-catalog-list]"))
 
     const validator = handleFormSubmit("#catalog-editor", {{ update_url | tojson }}, {
-      method: "PATCH",
+      method: "{{ 'POST' if creating else 'PATCH' }}",
       rules: {
         name: [{rule: "required"}, {rule: "minLength", value: 2}, {rule: "maxLength", value: {{ max_name_length }}}],
         description: [{rule: "maxLength", value: 1000}],
@@ -152,9 +152,13 @@
         }
         return data
       },
-      successMessage: "Changes saved",
-      onSuccess: (_, saved) => {
+      successMessage: "{{ 'Guide created' if creating else 'Changes saved' }}",
+      onSuccess: (result, saved) => {
+        {% if creating %}
+        window.location.assign(result)
+        {% else %}
         if (saved.image_action !== "keep") window.location.reload()
+        {% endif %}
       },
       resetOnSuccess: false,
     })

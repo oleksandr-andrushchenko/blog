@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlencode, urlparse
 
 from activity_service import add_activity_counter
 from app_config import (
-    get_cloudfront_distribution_id, get_config, get_contact_topic_arn, get_static_base_url,
+    get_cloudfront_distribution_id, get_config, get_contact_topic_arn, get_dynamodb_table_name, get_static_base_url,
     get_static_files_dir, get_static_s3_bucket, get_web_base_url, is_prod,
 )
 from article_dtos import (
@@ -47,7 +47,7 @@ from shared_utils import (
     get_text_diff_percentage, query_dynamodb_table, sanitize_forbidden_html, sanitize_topics,
     topic_subscription_from_dynamodb, topic_subscription_key,
 )
-from query_dtos import ArticleQueryDTO, ArticleStatus, UserStatus
+from query_dtos import ArticleQueryDTO, ArticleQueryType, ArticleStatus, UserStatus
 from topic_subscription_dtos import TopicSubscription, TopicSubscriptionDTO
 from user_dtos import (
     BAN_DURATIONS_MS, UpdateUserDTO, UpdateUserImpressionDTO, UpdateUserStatusDTO,
@@ -445,14 +445,14 @@ def create_category(slug: str, name: str, description: str, cur_user: User, *,
     if existing:
         return existing
 
-    now = utc_now()
+    return _insert_category(slug, {
+        "name": name, "description": description, "meta_description": meta_description,
+    }, cur_user, req)
+
+
+def _insert_category(slug, fields, cur_user, req):
     values = {
-        "category_slug": slug,
-        "name": name,
-        "description": description,
-        "meta_description": meta_description,
-        "published_articles_count": 0,
-        "created_at": now,
+        **fields, "category_slug": slug, "published_articles_count": 0, "created_at": utc_now(),
     }
     transacts = []
     add_dynamodb_put_transact(transacts, ("CATEGORY", slug), values, new_pk_only=True)
@@ -463,6 +463,65 @@ def create_category(slug: str, name: str, description: str, cur_user: User, *,
     }
     logger.info("New category created", extra={"context": context})
     return category_from_dynamodb(slug, {**values, "pk": "CATEGORY", "sk": slug})
+
+
+def create_catalog_guide(dto: UpdateTopicDTO | UpdateCategoryDTO, cur_user: User, req) -> str:
+    topic = isinstance(dto, UpdateTopicDTO)
+    if topic:
+        verify_authorization(cur_user, Permission.READ_TOPIC)
+    verify_authorization(cur_user, Permission.UPDATE_TOPIC if topic else Permission.UPDATE_CATEGORY)
+    if cur_user.status == UserStatus.BANNED:
+        raise UserBannedError()
+
+    fields = dto.get_changes()
+    if "name" not in fields:
+        raise RequestValidationError({"name": "Name is required."})
+    slug = normalize_slug(fields["name"])
+    if topic:
+        if not 2 <= len(slug) <= 40 or slug in (ArticleQueryType.LATEST, ArticleQueryType.POPULAR):
+            raise RequestValidationError({"name": "Choose a topic name with a usable, non-reserved URL."})
+    else:
+        try:
+            validate_category_slug(slug)
+        except ValueError:
+            raise RequestValidationError({"name": "Use English letters or digits for the category URL."}) from None
+
+    if fields.pop("image_action", "keep") == "replace":
+        filename = fields.get("image_filename")
+        if (not isinstance(filename, str) or not re.fullmatch(r"[a-f0-9-]+(?:_\d+x\d+)?\.[a-z]+", filename, re.I)
+                or filename.rsplit(".", 1)[1].lower() not in ImageFileDTO.ALLOWED_IMAGE_EXTENSIONS):
+            raise RequestValidationError({"image_file": "Upload a valid cover image."})
+        _require_uploaded_cover(filename, "topic" if topic else "category")
+    else:
+        fields.pop("image_filename", None)
+
+    try:
+        if topic:
+            _insert_topic(slug, fields, req)
+        else:
+            _insert_category(slug, fields, cur_user, req)
+    except DynamoDBTransactionError as exc:
+        reasons = getattr(exc.__context__, "response", {}).get("CancellationReasons", [])
+        if exc.is_conditional() or any(item.get("Code") == "ConditionalCheckFailed" for item in reasons):
+            raise RequestValidationError({"name": "This URL is already in use. Choose another name."}) from exc
+        raise
+    return slug
+
+
+def _insert_topic(slug, fields, req):
+    now = utc_now()
+    transacts = [{"ConditionCheck": {
+        "TableName": get_dynamodb_table_name(),
+        "Key": {"pk": f"POST_TAG_REDIRECT#{slug}", "sk": "META"},
+        "ConditionExpression": "attribute_not_exists(pk)",
+    }}]
+    add_dynamodb_put_transact(transacts, (f"POST_TAG#{slug}", "META"), {
+        **fields, "tag_name_sk": slug, "tag_type_pk": "POST_TAG",
+        "rating_sk": compute_rating_sk(0, now), "posts_count": 0, "created_at": now, "updated_at": now,
+    }, new_pk_only=True)
+    add_site_counts(transacts, topics_count=1)
+    dynamodb_transact_write(transacts)
+    logger.info("New topic created", extra={"context": get_url(req, "topic", True, slug=slug)})
 
 
 def save_public_file(file_dto: FileDTO, filename: str = None) -> str:
@@ -530,18 +589,21 @@ def _check_topic_details(details, topics, generation, actor):
     if not generation or not details.keys() <= set(topics):
         raise HTTPException(422, "Provide details only for topics on this generated article")
     for record in details.values():
-        filename = record["image_filename"]
-        if is_prod():
-            from botocore.exceptions import ClientError
+        _require_uploaded_cover(record["image_filename"])
 
-            try:
-                get_s3_client().head_object(Bucket=get_static_s3_bucket(), Key=filename)
-            except ClientError as error:
-                if error.response["Error"]["Code"] not in {"404", "NoSuchKey", "NotFound"}:
-                    raise
-                raise HTTPException(422, "Upload the topic cover before saving") from None
-        elif not os.path.isfile(os.path.join(get_static_files_dir(), filename)):
-            raise HTTPException(422, "Upload the topic cover before saving")
+
+def _require_uploaded_cover(filename, kind="topic"):
+    if is_prod():
+        from botocore.exceptions import ClientError
+
+        try:
+            get_s3_client().head_object(Bucket=get_static_s3_bucket(), Key=filename)
+        except ClientError as error:
+            if error.response["Error"]["Code"] not in {"404", "NoSuchKey", "NotFound"}:
+                raise
+            raise HTTPException(422, f"Upload the {kind} cover before saving") from None
+    elif not os.path.isfile(os.path.join(get_static_files_dir(), filename)):
+        raise HTTPException(422, f"Upload the {kind} cover before saving")
 
 
 def create_article(article_dto: ArticleDTO, cur_user: User) -> Article:
@@ -838,8 +900,6 @@ def create_article_comment(article: Article, article_comment_dto: ArticleComment
     parent_key = None
     parent_author_id = None
     if article_comment_dto.reply_to_id:
-        from app_config import get_dynamodb_table_name
-
         parent_key = (f"POST#{article.id}", f"COMMENT#{article_comment_dto.reply_to_id}")
         parent = get_dynamodb_item(*parent_key, consistent_read=True)
         if not parent:

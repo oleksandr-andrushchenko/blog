@@ -151,7 +151,7 @@ def _is_api_request(method: str, url: str) -> bool:
     if method == "POST":
         return path in {
             "/public-file", "/article-images", "/articles", "/contacts/message",
-            "/topic-subscriptions",
+            "/topic-subscriptions", "/topics", "/categories",
             "/generate-sitemap", "/drop-cdn-cache", "/redirects",
         } or bool(re.fullmatch(r"/articles/[^/]+/(status|impression|comments?|share-click|report)", path)) or bool(
             re.fullmatch(r"/users/[^/]+/(status|impression|report)", path)

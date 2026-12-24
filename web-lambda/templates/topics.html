@@ -64,7 +64,13 @@
 {% endblock %}
 
 {% block content %}
-    <h1>{{ title }}</h1>
+    <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-2">
+        <h1 class="mb-0">{{ title }}</h1>
+        {% if cur_user and cur_user.status == UserStatus.ACTIVE
+              and check_auth(cur_user, Permission.READ_TOPIC) and check_auth(cur_user, Permission.UPDATE_TOPIC) %}
+            <a class="btn btn-dark" href="{{ url('new-topic') }}"><i class="bi bi-plus-lg"></i> New topic</a>
+        {% endif %}
+    </div>
     {% if topics_query.prefix %}
         <p class="small text-secondary">{{ subtitle }}</p>
     {% endif %}
