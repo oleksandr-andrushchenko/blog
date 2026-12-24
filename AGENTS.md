@@ -26,6 +26,10 @@
   `make deploy-site-files` when only those artifacts need updating. Shared templates,
   API-backed workers, static assets, and infrastructure must ship together when required.
   These command preferences do not replace the explicit authorization rules above.
+- Build releases from the intended source through the scoped Make targets. Never patch a previous
+  production ZIP. For isolated builds, include the intended ignored `shared/data.json` and verify
+  the ZIP-root `data.json` matches it byte for byte without printing either file. Check the changed
+  settings on the live site after an authorized deployment.
 - CDN cache invalidations must list only the exact paths of specific changed files.
   Never invalidate `/*`, directory wildcards, or an entire distribution. The production
   CDN contains thousands of unrelated assets; preserve their cached copies.
