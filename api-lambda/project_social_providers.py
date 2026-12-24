@@ -19,6 +19,7 @@ import linkedin_service
 import pinterest_service
 import threads_sharing_service
 from app_config import get_config, get_static_files_dir, get_static_s3_bucket
+from social_post_urls import confirmed_social_post_url
 from shared_utils import find_category, logger, utc_now
 from web import HTTPException
 
@@ -505,7 +506,7 @@ def _advance_instagram(state, token, account, article):
     result = {'post_id': post_id}
     try:
         link = _instagram_call('/' + post_id, token, query={'fields': 'permalink'}).get('permalink')
-        if isinstance(link, str) and re.fullmatch(r'https://www\.instagram\.com/p/[a-zA-Z0-9_-]+/?', link):
+        if confirmed_social_post_url('instagram', link):
             result['post_url'] = link
     except Exception:
         logger.warning('Could not load the confirmed Instagram permalink')

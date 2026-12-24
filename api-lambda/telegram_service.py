@@ -16,6 +16,7 @@ from api_route_metadata import API_URL_ROUTES
 from app_config import get_config
 from article_sharing import authorize_article_owner, article_media, remember_article_share
 from query_dtos import ArticleStatus, UserStatus
+from social_post_urls import confirmed_social_post_url
 from shared_utils import (
     DynamoDBTransactionError, add_dynamodb_delete_transact, add_dynamodb_put_transact,
     add_dynamodb_update_transact, build_dynamodb_delete_item_params, dynamodb_transact_write, find_category, find_user,
@@ -482,7 +483,8 @@ def send_article_post(article, request, connection, *, before_post=None):
     if isinstance(message_id, bool) or not isinstance(message_id, int) or message_id <= 0:
         return {'shared': False, 'status': 'unconfirmed', 'channel_title': connection['channel_title']}
     return {'shared': True, 'message_id': message_id, 'channel_title': connection['channel_title'],
-              'post_url': _message_url(message, connection), 'shared_at': utc_now()}
+              'post_url': confirmed_social_post_url('telegram', _message_url(message, connection)),
+              'shared_at': utc_now()}
 
 def _message_url(message, connection):
     chat = message.get('chat') or {}
@@ -529,4 +531,5 @@ def share_state(article, actor):
         raise HTTPException(409, 'Connect a Telegram channel first')
     item = _read(*_share_key(article.id, actor.id, connection['channel_id']))
     return {'shared': bool(item), 'shared_at': item.get('shared_at') if item else None,
-            'post_url': item.get('post_url') if item else None, 'channel_title': connection['channel_title']}
+            'post_url': confirmed_social_post_url('telegram', item.get('post_url')) if item else None,
+            'channel_title': connection['channel_title']}

@@ -12,6 +12,7 @@ import facebook_service
 import project_social_service
 from app_config import config, get_publisher_enabled, is_prod
 from query_dtos import ArticleStatus, UserStatus
+from social_post_urls import confirmed_social_post_url
 from shared_utils import (
     DynamoDBTransactionError, NotAuthorizedError, ArticleNotFoundError,
     add_dynamodb_delete_transact, add_dynamodb_put_transact, add_dynamodb_update_transact,
@@ -347,8 +348,8 @@ def _finish_job(provider, job, outcome, *, post_url=None):
     _write(writes)
     context = {'provider': provider, 'article_id': job['article_id'], 'job_id': job['sk'],
                'scheduled_at': int(job['scheduled_at']), 'outcome': outcome}
-    if post_url:
-        context['post_url'] = post_url
+    if link := confirmed_social_post_url('facebook' if provider == 'facebook-page' else provider, post_url):
+        context['post_url'] = link
     logger.info('Scheduled project publishing finished', extra={'context': context})
 
 

@@ -27,6 +27,7 @@ from jinja2 import Environment, FileSystemLoader, pass_context, select_autoescap
 from starlette.routing import Route
 
 from site_statistics import add_site_counts
+from social_post_urls import read_share_history
 from api_route_metadata import API_URL_ROUTES
 from web_route_metadata import WEB_URL_ROUTES
 from app_config import (
@@ -1357,9 +1358,8 @@ def article_from_dynamodb(d_item: dict[str, Any]) -> Article:
         pinterest_shared_at=d_item.get("pinterest_shared_at"),
         tiktok_inbox_at=d_item.get("tiktok_inbox_at"),
         tiktok_site_inbox_at=d_item.get("tiktok_site_inbox_at"),
-        personal_shares={key: record for key, record in (d_item.get("personal_shares") or {}).items()
-                         if record.get("owner_id") == owner_id},
-        project_shares=d_item.get("project_shares") or {},
+        personal_shares=read_share_history(d_item.get("personal_shares"), owner_id=owner_id),
+        project_shares=read_share_history(d_item.get("project_shares")),
         support_wallets=d_item.get("support_wallets"),
         support_providers=d_item.get("support_providers"),
         support_link_click_counts=d_item.get("support_link_click_counts", {}),

@@ -156,3 +156,21 @@ def test_tiktok_requires_current_visibility_and_disclosure():
             service.providers.tiktok_post_info(creator, settings)
     info = service.providers.tiktok_post_info(creator, {'privacy': 'SELF_ONLY', 'allow_comment': True})
     assert info['disable_comment'] is True
+
+
+def test_replayed_receipt_preserves_success_without_returning_an_unsafe_link(manager, monkeypatch):
+    article = SimpleNamespace(id='article', status='published', owner_id='author')
+    previous = {'article_id': article.id, 'result': {
+        'status': 'published', 'shared': True, 'post_url': 'https://x.com/i/status/42?token=secret',
+        'shared_at': 123, 'event_marker': 'account:42',
+    }}
+    monkeypatch.setattr(service, 'get_article_url', lambda *args, **kwargs: 'https://example.com/article')
+    monkeypatch.setattr(service, 'read', lambda _: previous)
+    remember = Mock(side_effect=lambda a, p, result, **kwargs: result)
+    monkeypatch.setattr(service, 'remember_article_share', remember)
+    advance = Mock()
+    monkeypatch.setattr(service.providers, 'advance', advance)
+    result = service.publish('x', article, manager, None, str(uuid4()))
+    assert result['shared'] and result['shared_at'] == 123 and result['post_url'] is None
+    assert remember.call_args.kwargs['post_url'] is None
+    advance.assert_not_called()

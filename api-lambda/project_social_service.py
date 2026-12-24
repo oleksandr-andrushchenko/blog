@@ -16,6 +16,7 @@ from api_route_metadata import API_URL_ROUTES
 from app_config import get_config, get_dynamodb_table_name
 from article_sharing import article_media, authorize_article_owner, remember_article_share
 from query_dtos import ArticleStatus, UserStatus
+from social_post_urls import confirmed_social_post_url
 from shared_utils import (
     DynamoDBTransactionError, Permission, add_dynamodb_delete_transact, add_dynamodb_put_transact,
     add_dynamodb_update_transact, dynamodb_transact_write, get_article_url, get_dynamodb_item,
@@ -450,7 +451,9 @@ def publish(provider, article, actor, request, event_id, *, personal=False, payl
         if previous['article_id'] != article.id:
             raise HTTPException(409, 'This publishing request belongs to another article')
         if 'result' in previous:
-            result = previous['result']
+            result = dict(previous['result'])
+            if 'post_url' in result:
+                result['post_url'] = confirmed_social_post_url(provider, result['post_url'])
             if result['status'] == 'failed':
                 raise HTTPException(int(result['code']), result['message'])
             return _remember(provider, article, actor, request, link, result, personal)
@@ -524,6 +527,8 @@ def publish(provider, article, actor, request, event_id, *, personal=False, payl
         delay = result['retry_after']
         _save_receipt(key, {'progress': state, 'next_at': utc_now() + delay * 1000})
         return {'shared': False, 'status': 'processing', 'retry_after': delay}
+    if 'post_url' in result:
+        result['post_url'] = confirmed_social_post_url(provider, result['post_url'])
     confirmed = bool(result.get('post_id'))
     result.update(shared=confirmed, status='published' if confirmed else 'unconfirmed')
     if result.get('draft_id'):

@@ -14,6 +14,7 @@ from urllib.request import Request as URLRequest, urlopen
 from botocore.exceptions import ClientError
 
 from api_route_metadata import API_URL_ROUTES
+from social_post_urls import confirmed_social_post_url
 from publishing_credentials import CredentialRejected, RenewableCredential, authenticated_call
 from app_config import get_config
 from article_sharing import authorize_article_owner, article_media, remember_article_share
@@ -443,11 +444,7 @@ def _post_permalink(post_id, token):
     try:
         result = authenticated_call(threads_call, f'/v1.0/{post_id}', token=token, fields='permalink',
                               timeout=CONFIRM_TIMEOUT_SECONDS)
-        permalink = result.get('permalink')
-        parts = urlsplit(permalink) if isinstance(permalink, str) else None
-        if (parts and parts.scheme == 'https' and not parts.query and not parts.fragment
-                and parts.netloc in ('www.threads.com', 'threads.com', 'www.threads.net', 'threads.net')):
-            return permalink
+        return confirmed_social_post_url('threads', result.get('permalink'))
     except Exception as error:
         logger.warning('Threads permalink lookup failed: post_id=%s failure=%s', post_id, type(error).__name__)
     return None

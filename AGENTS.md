@@ -741,6 +741,7 @@
   current connection revision. Redact callback queries and referrers. Account erasure guards against deleting
   a replacement connection. Publish receipts claim each step before the provider call, and uncertain results
   never trigger an automatic retry. Confirmed project counts and history stay independent of personal shares.
+  Validate provider post URLs on write, read and logging. Keep the confirmation when the link is unusable.
 - Instagram cover conversion stages only the article cover under `project-publishing/` in the private originals
   bucket. Keep the scoped lifecycle rule and short-lived read URL. See [Project social accounts](docs/project-social-integrations.md).
 - Keep scheduling limited to project destinations other than TikTok. The API background worker needs the

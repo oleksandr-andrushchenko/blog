@@ -23,7 +23,7 @@ from notifications import TelegramFormatter
 PROMPT_URL = 'https://example.com/@owner/example-article'
 POST_URLS = {'telegram': 'https://t.me/example_channel/42',
              'threads': 'https://www.threads.com/@example_creator/post/example',
-             'linkedin': 'https://www.linkedin.com/feed/update/urn:li:share:123/'}
+             'linkedin': 'https://www.linkedin.com/feed/update/urn:li:share:123'}
 
 
 @pytest.fixture
@@ -128,3 +128,41 @@ def test_share_history_cannot_recreate_a_deleted_article(stored_article):
     table.delete_item(Key=key)
     assert article_sharing.remember_article_share(article, 'telegram', {'shared': True}, actor=SimpleNamespace(id=article.owner_id, status='active'), request=None, article_url=PROMPT_URL)['shared']
     assert 'Item' not in table.get_item(Key=key, ConsistentRead=True)
+
+
+@pytest.mark.parametrize('provider,url', [
+    *POST_URLS.items(),
+    ('facebook', 'https://www.facebook.com/123_456'),
+    ('instagram', 'https://www.instagram.com/p/example-123/'),
+    ('pinterest', 'https://www.pinterest.com/pin/123/'),
+    ('x', 'https://x.com/i/status/123'),
+    ('tiktok', 'https://www.tiktok.com/@example/photo/123'),
+])
+def test_confirmed_links_are_specific_to_the_provider_and_post(provider, url):
+    from social_post_urls import confirmed_social_post_url
+
+    assert confirmed_social_post_url(provider, url) == url
+    for invalid in (url + '?token=secret', url + '#fragment', url.replace('https:', 'http:'),
+                    url.replace('https://', 'https://evil.example/'), url + '/extra', 42, None):
+        assert confirmed_social_post_url(provider, invalid) is None
+    assert confirmed_social_post_url('x' if provider != 'x' else 'threads', url) is None
+
+
+def test_unsafe_history_keeps_confirmation_and_filters_previous_owners(stored_article, monkeypatch):
+    table, item, article = stored_article
+    unsafe = 'https://www.threads.com/@example/post/123?token=secret'
+    actor = SimpleNamespace(id=article.owner_id, status='active')
+    log = Mock()
+    monkeypatch.setattr(engagement_service, 'logger', log)
+    engagement_service.record_article_share(article, actor, 'threads_site_publish', 'event',
+                                            article_url=PROMPT_URL, post_url=unsafe, published_at=123)
+    saved = table.get_item(Key={'pk': item['pk'], 'sk': 'META'}, ConsistentRead=True)['Item']
+    assert saved['project_shares']['threads'] == {'shared_at': 123, 'post_url': None}
+    assert 'secret' not in str(log.mock_calls)
+    legacy = {'post_url': unsafe, 'shared_at': 123}
+    loaded = article_from_dynamodb({**item, 'project_shares': {'threads': legacy}, 'personal_shares': {
+        'threads': {**legacy, 'owner_id': article.owner_id}, 'x': {**legacy, 'owner_id': 'other'},
+    }})
+    assert loaded.project_shares['threads'] == {'shared_at': 123, 'post_url': None}
+    assert list(loaded.personal_shares) == ['threads']
+    assert loaded.personal_shares['threads']['post_url'] is None

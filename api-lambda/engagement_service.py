@@ -5,6 +5,7 @@ import uuid
 import random
 import time
 
+from social_post_urls import confirmed_social_post_url
 from shared_utils import (
     DynamoDBTransactionError, UserStatus, add_dynamodb_put_transact,
     add_dynamodb_update_transact, dynamodb_transact_write, get_dynamodb_item,
@@ -128,6 +129,8 @@ def record_article_share(article, actor, channel, event_id, req=None, *, article
         raise HTTPException(422, 'Unsupported sharing channel')
     if actor is not None and actor.status != UserStatus.ACTIVE:
         raise HTTPException(403, 'An active account is required to share articles')
+    provider = channel.partition('_')[0]
+    post_url = confirmed_social_post_url(provider, post_url) if channel in PUBLISH_CHANNELS else None
     event_hash = sha256(f'{channel}:{actor.id if actor else "guest"}:{event_id}'.encode()).hexdigest()
     event_key = (f'POST_SHARE#{article.id}', event_hash)
     for attempt in range(4):
@@ -153,7 +156,6 @@ def record_article_share(article, actor, channel, event_id, req=None, *, article
         changes = {'shares_counts': counts}
         if published_at is not None:
             project = channel in PROJECT_PUBLISH_CHANNELS or channel == 'facebook_publish'
-            provider = channel.removesuffix('_publish').removesuffix('_site').removesuffix('_personal')
             if channel not in PROJECT_PUBLISH_CHANNELS | PERSONAL_PUBLISH_CHANNELS:
                 changes[channel.removesuffix('_publish') + '_shared_at'] = published_at
             if provider != 'telegram' or project:
