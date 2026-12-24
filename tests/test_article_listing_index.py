@@ -257,3 +257,38 @@ def test_real_index_paginates_and_rating_writes_update_order_without_content_cha
     finally:
         for key in keys:
             dynamodb_table.delete_item(Key=key)
+
+
+@pytest.mark.parametrize('sort', ['latest', 'popular'])
+@pytest.mark.parametrize('stale', [False, True])
+def test_filtered_page_hydrates_remaining_slots_and_refills(monkeypatch, sort, stale):
+    articles = [candidate(f'item-{i:03}', i // 2) for i in reversed(range(100))]
+    relations = [relation(article) for article in articles]
+    indexed = {article.id: article for article in articles}
+    if stale:
+        del indexed[articles[0].id]
+        articles[1].category = 'other'
+        articles[2].status = 'unpublished'
+    loads = []
+
+    def load(ids, *, cards_only):
+        assert cards_only
+        batch = list(ids)
+        loads.append(len(batch))
+        return [indexed[key] for key in reversed(batch) if key in indexed]
+
+    def query(**params):
+        assert params['Limit'] == 100
+        start = 0
+        if 'ExclusiveStartKey' in params:
+            start = next(i + 1 for i, row in enumerate(relations) if row['sk'] == params['ExclusiveStartKey']['sk'])
+        return {'Items': relations[start:]}
+
+    monkeypatch.setattr(shared_utils, 'get_dynamodb_table', lambda: SimpleNamespace(query=query))
+    monkeypatch.setattr(shared_utils, 'get_articles_by_ids', load)
+    filters = dict(type=sort, category='photography', topics=['woman'])
+    page = shared_utils.get_articles(ArticleListingQueryDTO(**filters), cards_only=True)
+    assert loads == ([41, 3] if stale else [41])
+    following = shared_utils.get_articles(ArticleListingQueryDTO(**filters, offset=page[-1].offset), cards_only=True)
+    start = 3 if stale else 0
+    assert page + following == articles[start:start + 80]

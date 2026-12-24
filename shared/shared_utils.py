@@ -2435,22 +2435,24 @@ def get_indexed_topic_articles(query_dto, *, cards_only=False):
         # With extra filters, evaluate a bounded relation batch rather than
         # making one round trip for every nonmatching article.
         remaining = query_dto.limit + 1 - len(matches)
-        params['Limit'] = min(100, max(remaining, 100) if filters else remaining)
+        params['Limit'] = 100 if filters else min(100, remaining)
         page = table.query(**params)
         relations = page.get('Items', [])
-        articles = {article.id: article for article in get_articles_by_ids(
-            (item['post_id'] for item in relations), cards_only=cards_only)}
-        for item in relations:
-            article = articles.get(item['post_id'])
-            if (article is None or article.id in seen or article.status != ArticleStatus.PUBLISHED
-                    or not wanted.issubset(article.topics)
-                    or (query_dto.category and article.category != query_dto.category)):
-                continue
-            seen.add(article.id)
-            cursor = {key: item[key] for key in (('pk', 'sk', 'tag_rating_sk') if popular else ('pk', 'sk'))}
-            matches.append((article, cursor))
-            if len(matches) > query_dto.limit:
-                break
+        # Hydrate only the remaining slots and lookahead, refilling after stale relations.
+        while relations and len(matches) <= query_dto.limit:
+            remaining = query_dto.limit + 1 - len(matches)
+            batch, relations = relations[:remaining], relations[remaining:]
+            articles = {article.id: article for article in get_articles_by_ids(
+                (item['post_id'] for item in batch), cards_only=cards_only)}
+            for item in batch:
+                article = articles.get(item['post_id'])
+                if (article is None or article.id in seen or article.status != ArticleStatus.PUBLISHED
+                        or not wanted.issubset(article.topics)
+                        or (query_dto.category and article.category != query_dto.category)):
+                    continue
+                seen.add(article.id)
+                cursor = {key: item[key] for key in (('pk', 'sk', 'tag_rating_sk') if popular else ('pk', 'sk'))}
+                matches.append((article, cursor))
         if len(matches) > query_dto.limit or not page.get('LastEvaluatedKey'):
             break
         params['ExclusiveStartKey'] = page['LastEvaluatedKey']
