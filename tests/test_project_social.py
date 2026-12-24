@@ -1,10 +1,13 @@
 """Project connections remain revision-bound and separate from personal publishing."""
 
+import json
 import os
 import sys
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.error import HTTPError
 from uuid import uuid4
 
 import pytest
@@ -156,6 +159,45 @@ def test_tiktok_requires_current_visibility_and_disclosure():
             service.providers.tiktok_post_info(creator, settings)
     info = service.providers.tiktok_post_info(creator, {'privacy': 'SELF_ONLY', 'allow_comment': True})
     assert info['disable_comment'] is True
+
+
+def test_instagram_logs_only_safe_diagnostics(monkeypatch):
+    provider = service.providers
+    opener = Mock()
+    details = {'code': 4, 'error_subcode': 2207051, 'fbtrace_id': 'safe-ABC_1',
+               'message': 'caption and secret', 'error_data': {'url': 'https://example.com/?token=secret'}}
+    opener.open.side_effect = HTTPError('https://example.com', 400, 'secret', {},
+                                       BytesIO(json.dumps({'error': details}).encode()))
+    log = Mock()
+    monkeypatch.setattr(provider, 'build_opener', lambda *args: opener)
+    monkeypatch.setattr(provider, 'logger', log)
+    with pytest.raises(HTTPException) as exc:
+        provider.provider_call(provider.IG_API + '/123/media_publish', method='POST', token='secret')
+    assert exc.value.status_code == 422
+    context = log.warning.call_args.kwargs['extra']['context']
+    assert context['operation'] == 'media_publish' and context['fbtrace_id'] == 'safe-ABC_1'
+    assert 'spam' in context['description'] and context['error_subcode'] == 2207051
+    assert 'secret' not in str(log.mock_calls)
+    provider._instagram_error(provider.IG_API + '/secret', {}, {'code': 2**64, 'fbtrace_id': 'secret?'}, 500)
+    assert 'secret' not in str(log.mock_calls)
+    assert 'code' not in log.warning.call_args.kwargs['extra']['context']
+
+
+@pytest.mark.parametrize('code,status', [
+    ('scope_not_authorized', 409), ('picture_size_check_failed', 422),
+    ('spam_risk_too_many_pending_share', 422), ('unknown_secret', 502), (None, 502), ('ok', 502),
+])
+def test_tiktok_error_envelopes_do_not_leak_messages(monkeypatch, code, status):
+    provider = service.providers
+    opener = Mock()
+    opener.open.return_value = BytesIO(json.dumps({'error': {'code': code, 'message': 'secret'}}).encode())
+    log = Mock()
+    monkeypatch.setattr(provider, 'build_opener', lambda *args: opener)
+    monkeypatch.setattr(provider, 'logger', log)
+    with pytest.raises(HTTPException) as exc:
+        provider.provider_call(provider.TIKTOK + '/post/publish/content/init/', token='secret', method='POST')
+    assert exc.value.status_code == status
+    assert 'secret' not in str(log.mock_calls) + str(exc.value.detail)
 
 
 def test_replayed_receipt_preserves_success_without_returning_an_unsafe_link(manager, monkeypatch):

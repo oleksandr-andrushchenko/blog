@@ -43,6 +43,16 @@ TIKTOK_PRIVACY = ('PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CR
 TIKTOK = 'https://open.tiktokapis.com/v2'
 X_API = 'https://api.x.com/2'
 DAY_MS = 86_400_000
+TIKTOK_ERRORS = {
+    'url_ownership_unverified': 'Verify the article media domain in the TikTok developer app',
+    'scope_not_authorized': 'Reconnect TikTok and grant the requested publishing permission',
+    'access_token_invalid': 'Reconnect the TikTok account',
+    'unaudited_client_can_only_post_to_private_accounts': 'TikTok restricts this app to private test posts until its audit passes',
+    'privacy_level_option_mismatch': 'Choose a visibility option currently available on this TikTok account',
+    'file_format_check_failed': 'TikTok rejected the cover image format',
+    'picture_size_check_failed': 'TikTok rejected the photo dimensions',
+    'spam_risk_too_many_pending_share': 'Finish or remove pending TikTok drafts before sending another',
+}
 
 
 def _credentials(provider):
@@ -100,6 +110,57 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _error_details(error):
+    # A provider may echo a caption, signed URL or credential. Never log the body.
+    try:
+        details = json.loads(error.read(16384))
+        return details.get('error', details)
+    except (ValueError, TypeError, AttributeError, OSError, RecursionError):
+        return None
+
+
+def _instagram_error(url, query, error, status):
+    endpoint = urlsplit(url).path.rsplit('/', 1)[-1]
+    if endpoint in ('media', 'media_publish', 'access_token', 'debug_token', 'assigned_instagram_accounts'):
+        operation = endpoint
+    else:
+        operation = {'status_code': 'container_status', 'permalink': 'permalink',
+                     'client_business_id': 'business_lookup'}.get((query or {}).get('fields'), 'lookup')
+    context = {'provider': 'instagram', 'operation': operation, 'http_status': status}
+    if isinstance(error, dict):
+        for key in ('code', 'error_subcode'):
+            if type(error.get(key)) is int and 0 <= error[key] <= 2**31 - 1:
+                context[key] = error[key]
+        trace = error.get('fbtrace_id')
+        if isinstance(trace, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,64}', trace):
+            context['fbtrace_id'] = trace
+    code = context.get('code')
+    if code == 4 and context.get('error_subcode') == 2207051:
+        description = 'Instagram restricted publishing for suspected spam'
+    elif code in (102, 190):
+        description = 'Instagram rejected the session or access token'
+    elif code in (3, 10) or code in range(200, 300):
+        description = 'Instagram permission or app capability missing'
+    elif code in (4, 17, 341, 613):
+        description = 'Instagram request limit reached'
+    elif code == 368:
+        description = 'Instagram temporarily blocked this action'
+    else:
+        description = 'Instagram request failed'
+    context['description'] = description
+    logger.warning(description, extra={'context': context})
+
+
+def _tiktok_error(error, status=None):
+    code = error.get('code') if isinstance(error, dict) else error
+    if not isinstance(code, str) or code not in TIKTOK_ERRORS:
+        return
+    logger.warning('TikTok rejected the request', extra={'context': {'code': code, 'http_status': status}})
+    if status is None or 400 <= status < 500 and status != 429:
+        raise HTTPException(409 if code in ('scope_not_authorized', 'access_token_invalid') else 422,
+                            TIKTOK_ERRORS[code]) from None
+
+
 def provider_call(url, *, method='GET', token=None, query=None, form=None, payload=None, basic=None):
     headers = {'Accept': 'application/json'}
     if token:
@@ -120,7 +181,12 @@ def provider_call(url, *, method='GET', token=None, query=None, form=None, paylo
                                          timeout=10) as remote:
             result = json.load(remote)
     except HTTPError as error:
-        logger.warning('Project publisher returned HTTP %s', error.code)
+        if url.startswith(IG_API + '/'):
+            _instagram_error(url, query, _error_details(error), error.code)
+        elif url.startswith(TIKTOK + '/'):
+            _tiktok_error(_error_details(error), error.code)
+        else:
+            logger.warning('Project publisher returned HTTP %s', error.code)
         if error.code in (401, 403):
             raise HTTPException(409, 'Reconnect the account and check publishing access') from None
         if error.code == 429:
@@ -130,9 +196,17 @@ def provider_call(url, *, method='GET', token=None, query=None, form=None, paylo
         raise Unconfirmed(502, 'The provider did not confirm the request') from None
     except (URLError, OSError, ValueError):
         raise Unconfirmed(502, 'The provider did not confirm the request') from None
-    if url.startswith(TIKTOK + '/') and isinstance(result, dict) and isinstance(result.get('error'), dict):
-        if result['error'].get('code') == 'ok' and isinstance(result.get('data'), dict):
+    if url.startswith(TIKTOK + '/') and isinstance(result, dict):
+        error = result.get('error')
+        if isinstance(error, dict) and error.get('code') == 'ok' and isinstance(result.get('data'), dict):
             return result['data']
+        if not error and url.startswith(TIKTOK + '/oauth/token/') and result.get('access_token'):
+            return result
+        if not result.get('data'):
+            _tiktok_error(error or result)
+        raise Unconfirmed(502, 'TikTok did not confirm the request')
+    if url.startswith(IG_API + '/') and isinstance(result, dict) and result.get('error'):
+        _instagram_error(url, query, result['error'], 200)
     if not isinstance(result, dict) or result.get('error') or (result.get('errors') and not result.get('data')):
         raise Unconfirmed(502, 'The provider returned an incomplete response')
     return result
@@ -498,8 +572,10 @@ def _advance_instagram(state, token, account, article):
         return {'retry_after': 20}
     if status == 'PUBLISHED':
         raise Unconfirmed(502, 'Check Instagram before sharing again')
-    if status != 'FINISHED':
+    if status in ('ERROR', 'EXPIRED'):
         raise HTTPException(422, 'Instagram could not process the article cover')
+    if status != 'FINISHED':
+        raise Unconfirmed(502, 'Instagram did not confirm the cover status')
     post = _instagram_call(f'/{account}/media_publish', token, method='POST',
                            form={'creation_id': state['container']})
     post_id = _numeric_post_id(post.get('id'))
@@ -609,7 +685,10 @@ def _advance_tiktok(state, token):
         if not direct and status in ('SEND_TO_USER_INBOX', 'PUBLISH_COMPLETE'):
             return {'draft_id': state['upload']}
         if status == 'FAILED':
+            _tiktok_error(result.get('fail_reason'), 422)
             raise HTTPException(422, 'TikTok could not process the cover')
+        if status not in ('PROCESSING_UPLOAD', 'PROCESSING_DOWNLOAD', 'SEND_TO_USER_INBOX'):
+            raise Unconfirmed(502, 'TikTok did not confirm the post status')
     else:
         url = tiktok_cover(state['media'])
         payload = {
