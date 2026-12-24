@@ -15,6 +15,7 @@ from account_guard import add_account_guard
 from api_route_metadata import API_URL_ROUTES
 from app_config import get_config, get_dynamodb_table_name
 from article_sharing import article_media, authorize_article_owner, remember_article_share
+from publishing_credentials import RenewableCredential
 from query_dtos import ArticleStatus, UserStatus
 from social_post_urls import confirmed_social_post_url
 from shared_utils import (
@@ -343,15 +344,16 @@ def _update_connection(provider, actor, connection, changes, condition=None, val
     write(writes)
 
 
-def _access_token(provider, actor, connection):
+def _access_token(provider, actor, connection, *, rejected_token=None):
     tokens = _unseal(provider, connection)
     now = utc_now()
-    if not providers.should_refresh(provider, tokens, now):
-        if tokens.get('expires_at', now + 1) <= now:
+    rejected = tokens['access_token'] == rejected_token
+    if not providers.should_refresh(provider, tokens, now, rejected=rejected):
+        if rejected or tokens.get('expires_at', now + 1) <= now:
             raise HTTPException(409, 'Reconnect the expired account')
         return tokens['access_token']
 
-    lease = now + 60_000
+    lease = now + (75_000 if provider == 'instagram' else 60_000)
     _update_connection(provider, actor, connection, {'refreshing_until': lease},
                        'encrypted_token = :previous AND (attribute_not_exists(refreshing_until) OR refreshing_until < :now)',
                        {':previous': connection['encrypted_token'], ':now': now})
@@ -471,7 +473,26 @@ def publish(provider, article, actor, request, event_id, *, personal=False, payl
     if provider == 'pinterest' and (not connection.get('board_id') or
             previous and previous.get('board_id') != connection['board_id']):
         raise HTTPException(409, 'Choose a public project board in Utils and start a new publishing request')
+
+    def check_destination():
+        checks = []
+        _guard_publish(checks, provider, connection, article, actor)
+        write(checks)
+
+    def renew(rejected_token):
+        current = _require_connection(provider, actor.id if personal else None)
+        if (_identity(provider, current) != _identity(provider, connection)
+                or provider == 'pinterest' and current.get('board_id') != connection.get('board_id')):
+            raise HTTPException(409, 'The publishing destination changed')
+        fresh = _access_token(provider, actor, current, rejected_token=rejected_token)
+        if fresh == rejected_token:
+            raise HTTPException(409, 'Reconnect the account before publishing')
+        check_destination()
+        return fresh
+
     token = _access_token(provider, actor, connection) if provider != 'telegram' else None
+    if provider not in ('telegram', 'linkedin'):
+        token = RenewableCredential(token, renew)
     state = previous['progress'] if previous else {
         'title': article.title, 'description': html_to_text(article.preview or '')[:500],
         'link': link, 'media': article_media(article, request),
@@ -509,14 +530,9 @@ def publish(provider, article, actor, request, event_id, *, personal=False, payl
     _guard_publish(writes, provider, connection, article, actor)
     write(writes)
 
-    def before_telegram_post():
-        checks = []
-        _guard_publish(checks, provider, connection, article, actor)
-        write(checks)
-
     try:
         result = providers.advance(provider, state, token, connection, article, request,
-                                   before_telegram_post=before_telegram_post)
+                                   before_telegram_post=check_destination)
     except HTTPException as error:
         if error.status_code < 500:
             _save_receipt(key, {'result': {'status': 'failed', 'code': error.status_code, 'message': error.detail},

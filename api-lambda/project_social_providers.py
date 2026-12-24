@@ -19,6 +19,7 @@ import linkedin_service
 import pinterest_service
 import threads_sharing_service
 from app_config import get_config, get_static_files_dir, get_static_s3_bucket
+from publishing_credentials import CredentialRejected, authenticated_call
 from social_post_urls import confirmed_social_post_url
 from shared_utils import find_category, logger, utc_now
 from web import HTTPException
@@ -149,6 +150,8 @@ def _instagram_error(url, query, error, status):
         description = 'Instagram request failed'
     context['description'] = description
     logger.warning(description, extra={'context': context})
+    if status == 400 and code in (102, 190):
+        raise CredentialRejected(409, 'Reconnect Instagram and check publishing access') from None
 
 
 def _tiktok_error(error, status=None):
@@ -156,6 +159,8 @@ def _tiktok_error(error, status=None):
     if not isinstance(code, str) or code not in TIKTOK_ERRORS:
         return
     logger.warning('TikTok rejected the request', extra={'context': {'code': code, 'http_status': status}})
+    if code == 'access_token_invalid' and status in (None, 401):
+        raise CredentialRejected(409, TIKTOK_ERRORS[code]) from None
     if status is None or 400 <= status < 500 and status != 429:
         raise HTTPException(409 if code in ('scope_not_authorized', 'access_token_invalid') else 422,
                             TIKTOK_ERRORS[code]) from None
@@ -187,6 +192,8 @@ def provider_call(url, *, method='GET', token=None, query=None, form=None, paylo
             _tiktok_error(_error_details(error), error.code)
         else:
             logger.warning('Project publisher returned HTTP %s', error.code)
+        if token and error.code == 401 and url.startswith(X_API + '/'):
+            raise CredentialRejected(409, 'Reconnect X and check publishing access') from None
         if error.code in (401, 403):
             raise HTTPException(409, 'Reconnect the account and check publishing access') from None
         if error.code == 429:
@@ -241,7 +248,12 @@ def _check_scopes(provider, granted):
         raise HTTPException(409, 'Connect again and grant the requested publishing permissions')
 
 
-def _instagram_call(path, token, *, query=None, **kwargs):
+def _instagram_call(path, token, **kwargs):
+    # Build a fresh proof for the exact request if Meta rejected the first credential.
+    return authenticated_call(_instagram_request, path, token=token, **kwargs)
+
+
+def _instagram_request(path, *, token, query=None, **kwargs):
     _, secret = _credentials('instagram')
     proof = hmac.new(secret.encode(), token.encode(), hashlib.sha256).hexdigest()
     return provider_call(IG_API + path, token=token, query={**(query or {}), 'appsecret_proof': proof}, **kwargs)
@@ -382,14 +394,14 @@ def exchange_code(provider, code, redirect, verifier):
     return tokens, _account_id(account), _required_text(label, 'account name')[:128]
 
 
-def should_refresh(provider, tokens, now):
+def should_refresh(provider, tokens, now, *, rejected=False):
     expiry = tokens.get('expires_at')
     if provider == 'threads':
-        return bool(expiry and now < expiry <= now + 7 * DAY_MS
+        return bool(expiry and now < expiry and (rejected or expiry <= now + 7 * DAY_MS)
                     and now - tokens.get('refreshed_at', now) >= DAY_MS)
     if provider == 'instagram':
-        return bool(expiry and now < expiry <= now + 3 * DAY_MS)
-    return bool(expiry and expiry <= now + 60_000 and tokens.get('refresh_token')
+        return bool(expiry and now < expiry and (rejected or expiry <= now + 3 * DAY_MS))
+    return bool((rejected or expiry and expiry <= now + 60_000) and tokens.get('refresh_token')
                 and tokens.get('refresh_expires_at', now + 1) > now)
 
 
@@ -537,14 +549,15 @@ def _advance_x(state, token, article):
             image = _cover_jpeg(filename)
             if len(image) > 5 * 1024 * 1024:
                 raise HTTPException(422, 'The resized article cover exceeds the X image limit')
-            uploaded = provider_call(X_API + '/media/upload', method='POST', token=token, payload={
+            uploaded = authenticated_call(provider_call, X_API + '/media/upload', method='POST', token=token, payload={
                 'media': base64.b64encode(image).decode(), 'media_category': 'tweet_image', 'media_type': 'image/jpeg',
             }).get('data') or {}
             state['upload'] = _account_id(uploaded.get('id'))
             state['upload_ready'] = not uploaded.get('processing_info')
             return {'retry_after': 1}
     if state.get('upload') and not state.get('upload_ready'):
-        uploaded = provider_call(X_API + '/media/upload', token=token, query={'media_id': state['upload']}).get('data') or {}
+        uploaded = authenticated_call(provider_call, X_API + '/media/upload', token=token,
+                                      query={'media_id': state['upload']}).get('data') or {}
         info = uploaded.get('processing_info') or {}
         if info.get('state') in ('pending', 'in_progress'):
             return {'retry_after': min(60, int(info.get('check_after_secs') or 2))}
@@ -555,7 +568,7 @@ def _advance_x(state, token, article):
     payload = {'text': _x_text(_caption(state, article, link=False), state['link'])}
     if state.get('upload'):
         payload['media'] = {'media_ids': [state['upload']]}
-    post = provider_call(X_API + '/tweets', method='POST', token=token, payload=payload).get('data') or {}
+    post = authenticated_call(provider_call, X_API + '/tweets', method='POST', token=token, payload=payload).get('data') or {}
     post_id = _numeric_post_id(post.get('id'))
     return {'post_id': post_id, 'post_url': 'https://x.com/i/status/' + post_id}
 
@@ -592,15 +605,15 @@ def _advance_instagram(state, token, account, article):
 def _advance_threads(state, token, article):
     call = threads_sharing_service.threads_call
     if 'container' in state:
-        status = call('/v1.0/' + state['container'], token=token, fields='status').get('status')
+        status = authenticated_call(call, '/v1.0/' + state['container'], token=token, fields='status').get('status')
         if status == 'IN_PROGRESS':
             return {'retry_after': 20}
         if status == 'PUBLISHED':
             raise Unconfirmed(502, 'Check Threads before sharing again')
         if status != 'FINISHED':
             raise HTTPException(422, 'Threads could not process the article cover')
-        result = call('/v1.0/me/threads_publish', method='POST', token=token,
-                      timeout=15, creation_id=state['container'])
+        result = authenticated_call(call, '/v1.0/me/threads_publish', method='POST', token=token,
+                                    timeout=15, creation_id=state['container'])
     else:
         text = _caption(state, article, link=False)[:max(0, 498 - len(state['link']))].strip()
         params = {'text': text + '\n\n' + state['link']}
@@ -608,7 +621,7 @@ def _advance_threads(state, token, article):
             params.update(media_type='IMAGE', image_url=_public_cover(state['media'])['url'])
         else:
             params.update(media_type='TEXT', auto_publish_text='true', link_attachment=state['link'])
-        result = call('/v1.0/me/threads', method='POST', token=token, **params)
+        result = authenticated_call(call, '/v1.0/me/threads', method='POST', token=token, **params)
         if state['media']:
             state['container'] = _account_id(result.get('id'))
             return {'retry_after': 10}
@@ -617,8 +630,8 @@ def _advance_threads(state, token, article):
 
 
 def tiktok_creator(token):
-    creator = provider_call(TIKTOK + '/post/publish/creator_info/query/', method='POST', token=token,
-                            payload={})
+    creator = authenticated_call(provider_call, TIKTOK + '/post/publish/creator_info/query/',
+                                 method='POST', token=token, payload={})
     if not isinstance(creator, dict):
         raise Unconfirmed(502, 'TikTok did not confirm the creator settings')
     privacy = creator.get('privacy_level_options')
@@ -670,8 +683,8 @@ def tiktok_cover(media):
 def _advance_tiktok(state, token):
     direct = state['direct']
     if 'upload' in state:
-        result = provider_call(TIKTOK + '/post/publish/status/fetch/', method='POST', token=token,
-                               payload={'publish_id': state['upload']})
+        result = authenticated_call(provider_call, TIKTOK + '/post/publish/status/fetch/',
+                                    method='POST', token=token, payload={'publish_id': state['upload']})
         status = result.get('status')
         if direct and status == 'PUBLISH_COMPLETE':
             confirmed = {'post_id': state['upload']}
@@ -698,7 +711,8 @@ def _advance_tiktok(state, token):
         }
         if direct:
             payload['is_aigc'] = state['ai_generated']
-        result = provider_call(TIKTOK + '/post/publish/content/init/', method='POST', token=token, payload=payload)
+        result = authenticated_call(provider_call, TIKTOK + '/post/publish/content/init/',
+                                    method='POST', token=token, payload=payload)
         state['upload'] = _account_id(result.get('publish_id'))
     return {'retry_after': 15}
 
@@ -717,7 +731,7 @@ def advance(provider, state, token, connection, article, request, *, before_tele
     if provider == 'threads':
         return _advance_threads(state, token, article)
     if provider == 'pinterest':
-        result = pinterest_service.pinterest_call('/pins', method='POST', token=token, payload={
+        result = authenticated_call(pinterest_service.pinterest_call, '/pins', method='POST', token=token, payload={
             'board_id': connection['board_id'], 'title': state['title'][:100],
             'description': state['description'][:800], 'link': state['link'],
             'media_source': {'source_type': 'image_url', 'url': _public_cover(state['media'])['url']},

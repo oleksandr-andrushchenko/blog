@@ -17,6 +17,7 @@ for directory in ('shared', 'api-lambda'):
     sys.path.insert(0, str(ROOT / directory))
 
 import project_social_service as service
+from publishing_credentials import CredentialRejected, RenewableCredential, authenticated_call
 from shared_utils import NotAuthorizedError
 from web import HTTPException
 
@@ -198,6 +199,83 @@ def test_tiktok_error_envelopes_do_not_leak_messages(monkeypatch, code, status):
         provider.provider_call(provider.TIKTOK + '/post/publish/content/init/', token='secret', method='POST')
     assert exc.value.status_code == status
     assert 'secret' not in str(log.mock_calls) + str(exc.value.detail)
+
+
+@pytest.mark.parametrize('status', [403, 429, 500, None])
+def test_no_credential_retry_for_permission_rate_limit_or_uncertain_post(monkeypatch, status):
+    provider = service.providers
+    opener = Mock()
+    opener.open.side_effect = (HTTPError('https://example.com', status, '', {}, BytesIO(b'{"error":{"code":190}}'))
+                               if status else TimeoutError())
+    monkeypatch.setattr(provider, 'build_opener', lambda *args: opener)
+    renew = Mock()
+    with pytest.raises(HTTPException):
+        authenticated_call(provider.provider_call, provider.IG_API + '/123/media_publish',
+                           token=RenewableCredential('old', renew), method='POST')
+    renew.assert_not_called()
+    opener.open.assert_called_once()
+
+
+def test_instagram_rebuilds_proof_for_only_the_rejected_operation(monkeypatch):
+    provider = service.providers
+    opener = Mock()
+    opener.open.side_effect = [
+        BytesIO(b'{"status_code":"FINISHED"}'),
+        HTTPError('https://example.com', 400, '', {}, BytesIO(b'{"error":{"code":190}}')),
+        BytesIO(b'{"id":"123"}'), BytesIO(b'{"permalink":"https://example.com/unsafe"}'),
+    ]
+    monkeypatch.setattr(provider, 'build_opener', lambda *args: opener)
+    monkeypatch.setattr(provider, '_credentials', lambda _: ('client', 'secret'))
+    renew = Mock(return_value='new')
+    result = provider._advance_instagram({'container': '456'}, RenewableCredential('old', renew), 'account', None)
+    assert result == {'post_id': '123'}
+    renew.assert_called_once_with('old')
+    requests = [entry.args[0] for entry in opener.open.call_args_list]
+    assert [r.method for r in requests] == ['GET', 'POST', 'POST', 'GET']
+    assert requests[1].data == requests[2].data and requests[1].full_url != requests[2].full_url
+    assert requests[3].get_header('Authorization') == 'Bearer new'
+
+
+@pytest.mark.parametrize('change', ['refresh', 'rotated', 'replaced', 'rejected-again'])
+def test_project_renewal_guards_identity_and_retries_once(manager, monkeypatch, change):
+    article = SimpleNamespace(id='article', status='published', owner_id='author', title='Example',
+                              category='data', preview='')
+    connection = {'owner_id': manager.id, 'session_hash': 'session', 'account_id': '123',
+                  'app_id': 'client', 'encrypted_token': 'original'}
+    current = dict(connection)
+    if change == 'replaced':
+        current['session_hash'] = 'new-session'
+    if change == 'rotated':
+        current['encrypted_token'] = 'updated'
+    monkeypatch.setattr(service, '_require_connection', Mock(side_effect=[connection, current]))
+    monkeypatch.setattr(service, 'get_article_url', lambda *args, **kwargs: 'https://example.com/article')
+    monkeypatch.setattr(service, 'read', lambda _: None)
+    monkeypatch.setattr(service, '_unseal', lambda _, row: {
+        'access_token': 'new' if row['encrypted_token'] == 'updated' else 'old', 'refresh_token': 'refresh',
+    })
+    monkeypatch.setattr(service, '_seal', lambda *args: 'updated')
+    write = Mock()
+    monkeypatch.setattr(service, 'write', write)
+    monkeypatch.setattr(service, 'remember_article_share', lambda a, p, result, **kwargs: result)
+    provider = service.providers
+    monkeypatch.setattr(provider, 'find_category', lambda _: None)
+    refresh = Mock(return_value={'access_token': 'new'})
+    monkeypatch.setattr(provider, 'refresh', refresh)
+    rejected = CredentialRejected(409, 'Rejected')
+    call = Mock(side_effect=[rejected, rejected if change == 'rejected-again' else {'data': {'id': '123'}}])
+    monkeypatch.setattr(provider, 'provider_call', call)
+    if change in ('replaced', 'rejected-again'):
+        with pytest.raises(HTTPException) as exc:
+            service.publish('x', article, manager, None, str(uuid4()))
+        assert exc.value.status_code == 409
+    else:
+        assert service.publish('x', article, manager, None, str(uuid4()))['shared']
+    tokens = [entry.kwargs['token'] for entry in call.call_args_list]
+    assert tokens == (['old'] if change == 'replaced' else ['old', 'new'])
+    assert refresh.call_count == int(change in ('refresh', 'rejected-again'))
+    if refresh.called:
+        assert 'encrypted_token = :previous' in write.call_args_list[1].args[0][0]['Update']['ConditionExpression']
+        assert 'refreshing_until = :lease' in write.call_args_list[2].args[0][0]['Update']['ConditionExpression']
 
 
 def test_replayed_receipt_preserves_success_without_returning_an_unsafe_link(manager, monkeypatch):

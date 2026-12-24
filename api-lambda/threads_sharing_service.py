@@ -121,9 +121,9 @@ def threads_call(path, *, method="GET", token=None, timeout=8, **params):
                        path, error.code, code, subcode)
         if error.code == 429 or code in (4, 32, 613):
             raise HTTPException(429, "Threads rate limit reached. Wait before trying again") from None
-        if token and (error.code == 401 or code == 190):
+        if token and ((error.code == 401 and code in (None, 190)) or (error.code == 400 and code == 190)):
             raise CredentialRejected(409, "Reconnect Threads in your profile's Integrations tab") from None
-        if error.code in (401, 403) or code in (10, 190, 200):
+        if error.code in (401, 403) or (error.code == 400 and code in (10, 190, 200)):
             raise HTTPException(409,
                                 "Reconnect Threads in your profile's Integrations tab and allow posting access") from None
         if error.code in (400, 404):
