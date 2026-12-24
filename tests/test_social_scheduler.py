@@ -133,12 +133,15 @@ def test_pause_invalidates_old_delivery_and_worker_publishes_once(publishing, ca
     assert int(latest['run_at']) > clock[0]
     clock[0] = int(latest['run_at'])
     event['revision'] = latest['revision']
-    with caplog.at_level('INFO', logger=scheduler.logger.name):
+    with caplog.at_level('DEBUG', logger=scheduler.logger.name):
         scheduler.run_event(event)
     scheduler.run_event(event)
     scheduler.project_social_service.publish.assert_called_once()
     assert scheduler.project_social_service.publish.call_args.kwargs['expected_session'] == 'test-threads'
     assert 'job' not in scheduler.overview(actor, article)['accounts']['threads']
+    lifecycle = [record.levelname for record in caplog.records if record.getMessage() in (
+        'Scheduled project publishing started', 'Scheduled project publishing finished')]
+    assert lifecycle == ['DEBUG', 'DEBUG']
     records = [record.context for record in caplog.records
                if record.getMessage() == 'Scheduled project publishing finished']
     assert len(records) == 1 and records[0]['outcome'] == 'published'
@@ -166,7 +169,7 @@ def test_one_time_trigger_contains_only_the_worker_task_reference(monkeypatch):
     }
 
 
-def test_unconfirmed_job_cannot_be_automatically_rebooked(publishing):
+def test_unconfirmed_job_cannot_be_automatically_rebooked(publishing, caplog):
     actor, article, clock = publishing
     enable(actor)
     post = reserve('threads', actor, article)
@@ -180,7 +183,23 @@ def test_unconfirmed_job_cannot_be_automatically_rebooked(publishing):
     scheduler.update_settings(actor, {'provider': 'threads', 'enabled': True, 'hours': 4})
     scheduler.run_event(event)
     publish.assert_called_once()
+    assert any(record.levelname == 'WARNING' and getattr(record, 'context', {}).get('outcome') == 'unconfirmed'
+               for record in caplog.records if record.getMessage() == 'Scheduled project publishing finished')
     assert scheduler.preview('threads', actor, article)['state'] == 'unconfirmed'
     with pytest.raises(HTTPException):
         scheduler.manage_job('threads', key[1], actor, 'retry')
     assert scheduler.manage_job('threads', key[1], actor, 'cancel') == {'job': None}
+
+
+def test_failed_scheduled_post_is_visible_in_logs(publishing, caplog):
+    actor, article, clock = publishing
+    enable(actor)
+    post = reserve('threads', actor, article)
+    key = ('SOCIAL_SCHEDULE#threads', post['job_id'])
+    clock[0] = post['scheduled_at']
+    scheduler.project_social_service.publish.side_effect = HTTPException(403, 'Permission denied')
+    scheduler.run_event({'task': scheduler.TASK, 'provider': 'threads', 'job_id': key[1],
+                         'revision': scheduler._read(key)['revision']})
+    records = [r for r in caplog.records if r.getMessage() == 'Scheduled project publishing finished']
+    assert len(records) == 1 and records[0].levelname == 'WARNING'
+    assert records[0].context['outcome'] == 'failed' and 'post_url' not in records[0].context

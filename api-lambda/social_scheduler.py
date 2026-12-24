@@ -350,7 +350,10 @@ def _finish_job(provider, job, outcome, *, post_url=None):
                'scheduled_at': int(job['scheduled_at']), 'outcome': outcome}
     if link := confirmed_social_post_url('facebook' if provider == 'facebook-page' else provider, post_url):
         context['post_url'] = link
-    logger.info('Scheduled project publishing finished', extra={'context': context})
+    log = logger.debug if outcome == 'published' else logger.info
+    if outcome in ('failed', 'unconfirmed'):
+        log = logger.warning
+    log('Scheduled project publishing finished', extra={'context': context})
 
 
 def add_pending_job_cleanup(writes, job):
@@ -414,7 +417,7 @@ def run_event(event):
     except HTTPException:
         return
     running.update(pk=key[0], sk=job_id)
-    logger.info('Scheduled project publishing started', extra={'context': {
+    logger.debug('Scheduled project publishing started', extra={'context': {
         'provider': provider, 'article_id': job['article_id'], 'job_id': job_id,
     }})
     try:
