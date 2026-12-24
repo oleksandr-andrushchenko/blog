@@ -48,7 +48,17 @@ def test_archive_robots_match_sitemap_inventory(monkeypatch, limit, count, sampl
     assert metadata["robots"] == expected
     monkeypatch.setattr(sitemap_generation, "get_articles_url", lambda req, query, **kw: query.type)
     entries = list(sitemap_generation._archives(None, sample if limit < 3 else count))
-    assert len(entries) == (2 if expected == "index, follow" else 0)
+    assert entries == ([("latest", None)] if expected == "index, follow" else [])
+
+
+@pytest.mark.parametrize("count", [3, 39, 40, 41])
+@pytest.mark.parametrize("scope", [{}, {"topic": "networking"}, {"category": "cloud"}])
+def test_popular_archive_enters_sitemap_only_for_multiple_pages(count, scope):
+    entries = list(sitemap_generation._archives(None, count, **scope))
+    assert len(entries) == (2 if count > ArticleQueryDTO.DEFAULT_LIMIT else 1)
+    assert "/popular/" not in entries[0][0]
+    if len(entries) == 2:
+        assert "/popular/" in entries[1][0]
 
 
 def test_sitemap_escapes_urls_paginates_topics_and_uses_real_dates(monkeypatch):

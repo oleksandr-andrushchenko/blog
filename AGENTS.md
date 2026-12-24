@@ -692,8 +692,9 @@
   plain-text `description` and `meta_description` fields (at most 1,000 characters); old records default
   to empty fields. Visible descriptions belong below collection H1s, while search summaries feed metadata.
 - Category and topic detail pages live at `/categories/{slug}` and `/topics/{slug}`. Directory cards and article
-  badges link to the details. Filtered article archives keep their own routes and canonicals. Detail pages
-  and their sitemap entries share the three-published-article threshold. Related entities come from bounded,
+  badges link to the details. Preserve article archive filters in canonical URLs. Popular uses the Latest
+  canonical only for a complete public collection that fits on one default page. Keep the sitemap in sync.
+  Detail pages and their sitemap entries share the three-published-article threshold. Related entities come from bounded,
   currently published article previews.
 - Detail guides store optional search titles, long descriptions, use cases, engineering tips, FAQ entries,
   resource links, and official websites. Keep editable guides plain text, validate HTTP(S) URLs, and use

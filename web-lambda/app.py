@@ -58,7 +58,7 @@ from shared_utils import (
     InvalidTokenError, InvalidCodeError, CodeExchangeFailedError, NotAuthorizedError, NotAuthenticatedError,
     ArticleByOldSlugRequestedError, TopicByOldSlugRequestedError, UserByOldSlugRequestedError, UserBannedError,
     Permission, verify_authorization, logger, jinja2_env,
-    get_articles, get_articles_url, get_latest_articles_by_user, get_categories, get_static_url, get_topics,
+    get_articles_url, get_latest_articles_by_user, get_categories, get_static_url, get_topics,
 )
 from web import (
     Application,
@@ -80,7 +80,7 @@ from web_deps import (
 )
 from web_utils import (
     drop_token_cookie, find_redirect, redirect_creator_link, redirect_with_query, get_redirect_url,
-    optional_site_statistics, listing_indexing_sample_count, get_topics_by_slugs, get_related_topics,
+    optional_site_statistics, get_article_listing, listing_indexing_sample_count, get_topics_by_slugs, get_related_topics,
     get_related_categories, get_latest_article_comments, get_user_activities,
 )
 from creator_integrations import creator_integration_links
@@ -430,14 +430,14 @@ async def _articles(query_dto: ArticleQueryDTO, cur_user: OptCurUserDep) -> str:
     topic_slug = query_dto.topics[0] if len(query_dto.topics) == 1 else None
     unfiltered = query_dto.status == ArticleStatus.PUBLISHED and not query_dto.category and not query_dto.topics
     (
-        article_items,
+        (article_items, canonical_order),
         category_items,
         article_query_topics,
         statistics,
         sample_count,
         subscription,
     ) = await asyncio.gather(
-        to_thread(get_articles, query_dto, cur_user, cards_only=True),
+        to_thread(get_article_listing, query_dto, cur_user),
         to_thread(get_categories),
         to_thread(get_topics_by_slugs, query_dto.topics),
         to_thread(optional_site_statistics) if unfiltered else asyncio.sleep(0, result=None),
@@ -459,6 +459,7 @@ async def _articles(query_dto: ArticleQueryDTO, cur_user: OptCurUserDep) -> str:
         for slug, name in zip(query_dto.topics, article_query_topic_names)
     ]
     return get_html_content("articles.html", {
+        "canonical_order": canonical_order,
         "page_metadata": get_articles_page_metadata(
             query_dto, article_items, category=category_item, topic=topic_item,
             topic_names=article_query_topic_names, sample_count=sample_count,

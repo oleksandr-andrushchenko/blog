@@ -5,7 +5,7 @@ from xml.etree.ElementTree import Element, SubElement, tostring
 
 from api_utils import _drop_cdn_cache, safe_execute, save_public_file
 from app_config import is_prod
-from article_utils import is_article_indexable, is_articles_indexable
+from article_utils import canonical_article_order, is_article_indexable, is_articles_indexable
 from basic_dtos import FileDTO
 from category_utils import is_categories_indexable, is_category_indexable
 from query_dtos import ArticleQueryDTO, ArticleQueryType, CategoryQueryDTO, TopicQueryDTO, UserQueryDTO
@@ -83,7 +83,7 @@ def _lastmod(timestamp):
 def _archives(req, count, *, topic=None, category=None):
     for order in ArticleQueryType:
         query = ArticleQueryDTO(type=order, topics=[topic] if topic else [], category=category)
-        if is_articles_indexable(query, count):
+        if is_articles_indexable(query, count) and canonical_article_order(query, count) == order:
             yield get_articles_url(req, query=query, absolute=True), None
 
 

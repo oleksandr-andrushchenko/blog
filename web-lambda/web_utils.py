@@ -11,6 +11,7 @@ from creator_links import encode_creator_click, get_creator_link
 from starlette.background import BackgroundTask
 from starlette.responses import RedirectResponse, Response
 from web import HTTPException
+from article_utils import canonical_article_order
 from query_dtos import ArticleQueryType, ArticleStatus, UserStatus
 
 from app_config import (
@@ -147,6 +148,26 @@ def optional_site_statistics():
     except Exception:
         logger.warning("Optional site statistics unavailable", exc_info=True)
         return None
+
+
+def get_article_listing(query, cur_user):
+    articles = get_articles(query, cur_user, cards_only=True)
+    return articles, listing_canonical_order(query, articles)
+
+
+def listing_canonical_order(query, articles):
+    order = canonical_article_order(query, len(articles))
+    if order == query.type or not articles[-1].offset:
+        return order
+    # Topic pages already use lookahead. A plain index cursor can also mean
+    # the last item exactly filled a page, so confirm before folding the URL.
+    if not query.topics:
+        try:
+            if not get_articles(replace(query, offset=articles[-1].offset, limit=1), cards_only=True):
+                return order
+        except Exception:
+            logger.warning("Article archive lookahead unavailable", exc_info=True)
+    return query.type
 
 
 def listing_indexing_sample_count(query):

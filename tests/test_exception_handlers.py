@@ -49,8 +49,9 @@ class ExceptionHandlerTests(unittest.TestCase):
             "post_status_pk": "POST#published", "rating_sk": 11788053264236,
         })
         for module in self.modules:
-            paths = ("/articles", "/web-protocols/articles") if module.__name__.startswith("web_") \
-                else ("/articles-fragment",)
+            is_web = module.__name__.startswith("web_")
+            paths = ("/articles", "/web-protocols/articles") if is_web else ("/articles-fragment",)
+            loader = "get_article_listing" if is_web else "get_articles"
             for path in paths:
                 with self.subTest(module=module.__name__, path=path):
                     with patch.dict(app_config, {
@@ -58,20 +59,20 @@ class ExceptionHandlerTests(unittest.TestCase):
                     }):
                         templates = shared_utils.get_jinja2_env()
                     with patch.object(shared_utils, "jinja2_env", return_value=templates), \
-                            patch.object(module, "get_articles") as get_articles, \
+                            patch.object(module, loader) as load_articles, \
                             patch.object(module, "logger") as logger:
                         response = make_handler(module.app)({
                             "rawPath": path, "rawQueryString": urlencode({"offset": offset}),
                             "headers": {"host": "example.com"},
                             "requestContext": {"http": {"method": "GET"}},
                         }, None)
-                    if module.__name__.startswith("web_"):
+                    if is_web:
                         self.assertEqual(response["statusCode"], 308)
                         self.assertTrue(response["headers"]["location"].endswith(path))
                     else:
                         self.assertEqual(response["statusCode"], 422)
                         self.assertIn("offset", response["body"])
-                    get_articles.assert_not_called()
+                    load_articles.assert_not_called()
                     logger.error.assert_not_called()
 
     def invoke(self, module, exception, path="/failure", status=200, redirect=None):

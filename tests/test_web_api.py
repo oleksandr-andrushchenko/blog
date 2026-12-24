@@ -1856,7 +1856,9 @@ def test_admin_page_sitemap_and_cache_endpoints_success_and_failure(guest_client
         assert listing.status_code == 200
         robots = pq(listing.text)('meta[name="robots"]').attr("content")
         assert robots in {"index, follow", "noindex, follow"}
-        assert (path in paths) == (robots == "index, follow"), path
+        canonical = urlsplit(pq(listing.text)('link[rel="canonical"]').attr("href")).path
+        assert (canonical in paths) == (robots == "index, follow"), path
+        assert (path in paths) == (robots == "index, follow" and path == canonical), path
     assert "/Functional Topic Updated/articles" not in sitemap.text
     sitemap_failure = post(regular_client, "/generate-sitemap", json={})
     assert sitemap_failure.status_code == 403

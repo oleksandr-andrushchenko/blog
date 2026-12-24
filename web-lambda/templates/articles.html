@@ -17,7 +17,9 @@
 {% set meta_robots = page_metadata.robots %}
 {% set subtitle = page_metadata.subtitle %}
 {% set meta_title = page_metadata.title %}
-{% set meta_canonical_url = articles_url(query=article_query, topics=article_query.topics|unique|sort, offset=None, absolute=True) %}
+{% set canonical_order = canonical_order | default(article_query.type) %}
+{% set meta_canonical_url = articles_url(query=article_query, type=canonical_order, topics=article_query.topics|unique|sort,
+    limit=None if canonical_order != article_query.type else article_query.limit, offset=None, absolute=True) %}
 {% set meta_desc = page_metadata.description %}
 {% set og_img_filename = category.image_filename if category else None %}
 {% set og_img_alt = category.name if category and category.image_filename else None %}

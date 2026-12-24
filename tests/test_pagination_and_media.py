@@ -456,3 +456,33 @@ def test_mounted_handlers_preserve_root_path_without_prefixing_metadata():
                        'scheme': 'https', 'server': ('example.com', 443), 'headers': [], 'query_string': b''})
     assert get_url(request, 'items') == '/catalog/items'
     assert get_url(request, 'external') == '/external'
+
+
+@pytest.mark.parametrize('count,order', [(0, 'popular'), (3, 'latest'), (39, 'latest'), (40, 'latest'), (41, 'popular')])
+def test_archive_canonical_preserves_scope_and_page_boundaries(render, count, order):
+    from web_utils import listing_canonical_order
+
+    query = ArticleListingQueryDTO(type='popular', topics=['networking'], category='cloud')
+    cards = [SimpleNamespace(offset=None) for _ in range(min(count, query.limit))]
+    if count > query.limit:
+        cards[-1].offset = 'another-page'
+    assert listing_canonical_order(query, cards) == order
+    doc = PyQuery(render('articles.html', article_query=query, articles=[], topic=None, category=None,
+                         canonical_order=order, page_metadata=get_articles_page_metadata(query, cards),
+                         article_query_topic_names=['Networking'], article_query_topic_items=[]))
+    canonical = urlsplit(doc('link[rel="canonical"]').attr('href'))
+    assert canonical.path == ('/popular' if order == 'popular' else '') + '/networking/articles'
+    assert parse_qs(canonical.query) == {'category': ['cloud']}
+
+
+def test_popular_archive_lookahead_preserves_partial_or_private_pages(monkeypatch):
+    import web_utils
+
+    page = [SimpleNamespace(offset=cursor('rating_sk'))]
+    query = ArticleListingQueryDTO(type='popular', category='cloud-infrastructure', limit=1)
+    monkeypatch.setattr(web_utils, 'get_articles', lambda query, **kwargs: [object()])
+    assert web_utils.listing_canonical_order(query, page) == 'popular'
+    monkeypatch.setattr(web_utils, 'get_articles', lambda query, **kwargs: [])
+    assert web_utils.listing_canonical_order(query, page) == 'latest'
+    query.status = 'unpublished'
+    assert web_utils.listing_canonical_order(query, page) == 'popular'
