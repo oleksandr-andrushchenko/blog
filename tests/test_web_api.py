@@ -493,6 +493,7 @@ def test_public_html_compression(guest_client, encoding):
     assert response.status_code == 200
     assert pq(response.text)("#topics")
     assert "Cookie" in response.headers["Vary"]
+    assert "Sec-GPC" in response.headers["Vary"]
     if encoding == "gzip":
         assert response.headers["Content-Encoding"] == "gzip"
         assert "Accept-Encoding" in response.headers["Vary"]

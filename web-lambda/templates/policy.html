@@ -36,8 +36,8 @@
     <article>
         <header>
             <h1>{{ site_name }} {{ title }}</h1>
-            <p class="text-secondary"><b>Last updated:</b> <time datetime="2026-12-20">December 20, 2026</time></p>
-            <p class="small text-secondary">Updated to explain optional analytics, advertising, and how to change your choices.</p>
+            <p class="text-secondary"><b>Last updated:</b> <time datetime="2026-12-23">December 23, 2026</time></p>
+            <p class="small text-secondary">Updated to explain which services run by default and how to change your cookie preferences.</p>
             <p>Welcome to <b>{{ site_name }}</b> (“we,” “our,” or “us”). This Privacy Policy explains how we
                 collect, use, disclose, and protect your personal information when you visit <a
                         href="{{ url("index") }}" class="link-body-emphasis">{{ site_name }}</a>.</p>
@@ -151,7 +151,14 @@
                         {% if analytics_config or clarity_config %}
                             <tr>
                                 <td><code>analyticsConsent</code></td>
-                                <td>Local storage that remembers whether you allow optional analytics</td>
+                                <td>Local storage that remembers your analytics preferences</td>
+                                <td>Until you change your choice or clear this site's browser storage</td>
+                            </tr>
+                        {% endif %}
+                        {% if ad_preferences %}
+                            <tr>
+                                <td><code>advertisingConsent</code></td>
+                                <td>Local storage that remembers whether to load ads</td>
                                 <td>Until you change your choice or clear this site's browser storage</td>
                             </tr>
                         {% endif %}
@@ -159,11 +166,18 @@
                 </table>
             </div>
             {% if analytics_config or clarity_config %}
-                <p>Optional analytics start only after you select Accept. To change your choice, open
-                    <b>Analytics settings</b> in the footer of the <a href="{{ url('index') }}">homepage</a>.
-                    Select <b>Decline</b> to withdraw consent. You can still use the site.
-                    If storage is blocked, your choice applies only to this page. You can clear existing cookies
-                    in your browser.</p>
+                <p>Analytics services load by default on eligible pages, including before you make a choice.
+                    {% if analytics_config %}This includes visit measurement.{% endif %}
+                    {% if clarity_config %}Masked session recordings and heatmaps are on by default.{% endif %}
+                    You can turn these services off at any time.
+                    {% if ad_preferences %}Rejecting advertising alone leaves analytics unchanged.{% endif %}</p>
+            {% endif %}
+            {% if analytics_config or clarity_config or ad_preferences %}
+                <p>Use <b>Cookie preferences</b> in the <a href="{{ url('index') }}">homepage</a> footer
+                    to change your choices for this browser. Global Privacy Control turns off optional services
+                    while the signal is active. If storage is blocked, optional services stay off until you
+                    enable them for the current page. Clearing site data resets your choices to the defaults.
+                    Turning a service off does not undo data already sent.</p>
             {% endif %}
             {% if analytics_config %}
                 <p>Google Analytics receives usage information and may set analytics cookies.
@@ -172,7 +186,8 @@
                        target="_blank" rel="nofollow noopener noreferrer">Google's cookie information</a>.</p>
             {% endif %}
             {% if adsense_id %}
-                <p>We use Google AdSense. Where available, Google's consent message handles advertising
+                <p>We use Google AdSense. We request ads only after you enable advertising.
+                    Where available, Google's consent message handles advertising
                     choices separately from analytics. Google and other third-party vendors may use cookies to serve ads
                     based on your visits to this and other websites. Google and its partners may use these
                     cookies to personalize ads. You can turn off personalized Google ads in

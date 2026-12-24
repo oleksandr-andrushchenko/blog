@@ -339,10 +339,19 @@ values in the ignored `shared/data.json` packaged with the web Lambda. Leave unu
 | `google_adsense_horizontal_slot_id` | Horizontal display ad unit ID as a string. |
 | `startup_fame_url` | Optional link to this site's Startup Fame listing for the homepage badge. |
 
-Google Analytics and Clarity wait for explicit opt-in. The footer's **Analytics settings** control
-changes the saved choice across tabs. A legacy dismissal or a grant for different services does
-not enable tracking. Clarity starts when idle with the body masked. The privacy page describes
-configured providers without loading their scripts.
+Eligible pages use the same defaults worldwide. Google Analytics loads once at low priority
+and Clarity starts at idle with the body masked. Neither default sends an explicit consent
+grant. Provider settings may further restrict collection. Review these defaults against
+applicable consent requirements before release.
+
+The bottom-right card and **Cookie preferences** in the footer let visitors control visit
+analytics, session recording and advertising independently. The browser stores the configured
+analytics choices in `analyticsConsent` and the ad choice in `advertisingConsent`. Changes
+apply across tabs. Saved refusals still apply, and a grant for a different set of analytics
+services prompts a new choice. Rejecting ads alone leaves analytics unchanged. Global Privacy
+Control disables all three services. If storage is unreadable, optional services stay off
+until the visitor enables them for that page. The privacy page describes configured providers
+without loading their scripts.
 
 | Public page | Analytics | Ad placement |
 | --- | --- | --- |
@@ -358,8 +367,8 @@ Other views omit the integrations. Empty results omit ads. Searches hide the slo
 disappear, and pagination never adds a second slot. A valid publisher ID alone enables homepage
 verification and the seller record at `/ads.txt`. An invalid or absent ID returns 404 there.
 Before enabling the slot, set up Google's advertising consent message separately and turn off
-Auto ads and Auto optimize. The analytics choice does not control advertising. With a slot
-configured the page requests one horizontal ad as it approaches the viewport.
+Auto ads and Auto optimize. The page requests one horizontal ad only after the visitor
+enables advertising and the configured slot approaches the viewport.
 
 ## Fonts
 

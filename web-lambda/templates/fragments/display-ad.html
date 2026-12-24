@@ -1,12 +1,15 @@
 {% if slot_id %}
-    <ins class="adsbygoogle my-4" style="display:block"
+    <ins class="adsbygoogle my-4" style="display:block" hidden
          data-ad-client="{{ adsense_id | e }}"
          data-ad-slot="{{ slot_id | e }}"
          data-ad-format="horizontal" data-full-width-responsive="false"></ins>
     <script>
       (() => {
         const slot = document.currentScript.previousElementSibling
+        let requested = false
         function requestAd() {
+          if (requested || !window.sysdesproAdsAllowed) return
+          requested = true
           const script = document.createElement("script")
           script.async = true
           script.crossOrigin = "anonymous"
@@ -15,9 +18,16 @@
           window.adsbygoogle = window.adsbygoogle || []
           window.adsbygoogle.push({})
         }
-        if (!("IntersectionObserver" in window)) return requestAd()
+        let nearby = !("IntersectionObserver" in window)
+        window.addEventListener("sysdespro-ad-preference", () => {
+          slot.hidden = !window.sysdesproAdsAllowed
+          if (slot.hidden && requested) slot.replaceChildren()
+          if (window.sysdesproAdsAllowed && nearby) requestAd()
+        })
+        if (nearby) return
         const observer = new IntersectionObserver(entries => {
           if (!entries.some(entry => entry.isIntersecting) || !slot.offsetWidth) return
+          nearby = true
           observer.disconnect()
           requestAd()
         }, {rootMargin: "600px 0px"})

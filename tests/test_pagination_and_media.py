@@ -232,8 +232,10 @@ def render_categories(render, categories, **config):
 def test_analytics_requires_an_enabled_production_page(render):
     config = {"app_stage": "prod", "google_analytics_id": "G-EXAMPLE"}
     html = render_categories(render, [], **config)
-    assert PyQuery(html)("#analytics-settings")
-    assert PyQuery(html)("#cookie-alert")
+    page = PyQuery(html)
+    assert page("#analytics-settings").text() == "Cookie preferences"
+    assert page("#cookie-alert #cookie-ga")
+    assert not page("#cookie-clarity, #cookie-ads, #reject-advertising")
     assert not PyQuery(html)('script[src*="googletagmanager"]')
     for page in (render("layout.html", **config),
                  render_categories(render, [], app_stage="dev", google_analytics_id="G-EXAMPLE"),
@@ -248,8 +250,14 @@ def test_page_integrations_follow_public_content_and_publisher_settings(render):
     category = SimpleNamespace(name="Systems", slug="systems", description="Description",
                                published_articles_count=1, image_filename=None)
     page = PyQuery(render_categories(render, [category], **config))
-    assert len(page('ins[data-ad-slot="1234567890"]')) == 1
+    assert len(page('ins[data-ad-slot="1234567890"][hidden]')) == 1
     assert page('body[data-clarity-mask="true"]')
+    banner = page("#cookie-alert").text()
+    assert "We measure visits by default using analytics cookies." in banner
+    assert "Masked session recordings and heatmaps are on by default." in banner
+    assert "Google Analytics" not in banner and "Microsoft Clarity" not in banner
+    assert page("#cookie-ga") and page("#cookie-clarity") and page("#cookie-ads")
+    assert page("#reject-advertising") and page("#customize-cookies")
     assert not page('meta[name="google-adsense-account"]')
     assert not PyQuery(render_categories(render, [], **config))("ins[data-ad-slot]")
     assert not PyQuery(render("fragments/categories.html", categories=[category], **config))("ins[data-ad-slot]")
@@ -261,11 +269,21 @@ def test_page_integrations_follow_public_content_and_publisher_settings(render):
         assert "clarity.ms/tag/" not in html and "googletagmanager.com" not in html
         assert "adsbygoogle" not in html
 
+    policy = render("policy.html", page_metadata=get_policy_page_metadata(), **config)
+    assert "analyticsConsent" in policy and "advertisingConsent" in policy
+    assert "Global Privacy Control" in policy
+    ads_only = dict(config, google_analytics_id=None, clarity_project_id=None)
+    page = PyQuery(render_categories(render, [category], **ads_only))
+    assert page("#analytics-settings") and page("#cookie-ads")
+    assert not page("#cookie-ga, #cookie-clarity")
+    assert not PyQuery(render_categories(render, [], **ads_only))("#cookie-alert")
+
     config["google_adsense_horizontal_slot_id"] = None
     home = PyQuery(render("index.html", page_metadata=get_index_page_metadata(), metadata_only=True, popular_articles=[], **config))
     assert home('meta[name="google-adsense-account"]').attr("content") == config["google_adsense_id"]
     policy = render("policy.html", page_metadata=get_policy_page_metadata(), **config)
     assert "Google AdSense" in policy and "Microsoft Clarity" in policy
+    assert "advertisingConsent" not in policy
     assert "clarity.ms/tag/" not in policy and "googletagmanager.com" not in policy and "adsbygoogle" not in policy
     config["google_adsense_id"] = "ca-pub-123"
     assert "google-adsense-account" not in render("index.html", page_metadata=get_index_page_metadata(), metadata_only=True, popular_articles=[], **config)

@@ -247,7 +247,7 @@ async def add_private_page_headers(request: Request, call_next):
 
     if route_name in PUBLIC_HTML_ROUTES or banned:
         vary = {value.strip().lower() for value in response.headers.get("Vary", "").split(",")}
-        for header in ("Cookie", "Accept-Encoding"):
+        for header in ("Cookie", "Accept-Encoding", "Sec-GPC"):
             if header.lower() not in vary:
                 response.headers.add_vary_header(header)
     return response

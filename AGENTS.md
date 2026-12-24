@@ -184,8 +184,11 @@
   hardcoding `row-cols-*` or sized `col-*` classes. Plain `row` and `col` may remain when no sizes are specified.
   `col_classes` includes the base `col` class; use `"def": 12` when a responsive column must stack at full width.
 - Opt public templates into page integrations via `integrations`. Keep private and unpublished views excluded.
-  Load Google Analytics and masked Clarity only after explicit consent for the configured services.
-  Advertising consent is separate. Keep one horizontal ad per populated page, outside paginated fragments.
+  On eligible production pages, load Google Analytics once at low priority and masked Clarity at idle by
+  default. Respect saved refusals, Global Privacy Control and unavailable storage. Keep separate choices
+  for visits, recordings and advertising in the cookie card and footer preferences. Never signal a grant
+  from defaults or an advertising refusal. Require opt-in before requesting ads and keep Google's consent
+  flow separate. Keep one horizontal ad per populated page, outside paginated fragments.
   See README.md for verification, placement and configuration.
 - Bootstrap and Bootstrap Icons are loaded centrally in `web-lambda/templates/layout.html`.
 - Rebuild the Bootstrap Icons subset with `scripts/build_bootstrap_icons.py` when introducing icons. Include

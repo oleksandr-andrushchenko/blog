@@ -9,66 +9,119 @@ function inlineScript(name) {
   return html.split('<script>')[1].split('</script>')[0]
 }
 
-function consentPage(saved, blocked = false) {
+function consentPage(saved, {gpc = false, blocked = false, advertising} = {}) {
   // Exercise both providers. The rendering tests cover the template branches independently.
   const source = inlineScript('analytics-consent').replace(/{%.*?%}/g, '')
     .replace('{{ analytics_id | tojson }}', '"G-EXAMPLE"').replace('{{ clarity_id | tojson }}', '"example"')
   const scripts = [], idle = [], listeners = {}, elements = {}
   const window = {
     addEventListener: (name, handler) => { listeners[name] = handler },
+    navigator: {globalPrivacyControl: gpc},
+    dispatchEvent() {},
     requestIdleCallback: callback => idle.push(callback)
   }
   const document = {
+    referrer: 'https://example.com/articles?filter=example#results',
     head: {append: script => scripts.push(script)},
     createElement: () => ({}),
     documentElement: {classList: {toggle() {}}},
     getElementById: id => elements[id] ||= {
-      setAttribute() {}, focus() {}, addEventListener(name, handler) { this[name] = handler }
+      hasAttribute: () => false, setAttribute() {}, focus() {}, addEventListener(name, handler) { this[name] = handler }
     }
   }
-  const storage = new Map([['cookiesAccepted', 'true'], ['analyticsConsent', saved]])
+  const storage = new Map([['cookiesAccepted', 'true'], ['analyticsConsent', saved], ['advertisingConsent', advertising]])
   const localStorage = blocked ? {
     getItem() { throw new Error('Storage unavailable') },
     setItem() { throw new Error('Storage unavailable') }
   } : {getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value)}
-  runInNewContext(source, {window, document, localStorage, location: {origin: 'https://example.com', pathname: '/'}})
+  runInNewContext(source, {window, document, localStorage, Event, location: {origin: 'https://example.com', pathname: '/'}})
   return {scripts, window, idle, elements, listeners, storage}
 }
 
-test('old dismissal does not grant analytics and withdrawing cancels idle recording', () => {
+test('automatic loading sends no affirmative grant and rejecting ads leaves analytics alone', () => {
   const {scripts, idle, elements, window, storage} = consentPage()
+  assert.equal(scripts.length, 1)
+  assert.equal(window.dataLayer.some(entry => entry[0] === 'consent'), false)
+  assert.equal(window.dataLayer.find(entry => entry[0] === 'config')[2].page_referrer, 'https://example.com/articles')
+  assert.equal(window.sysdesproAdsAllowed, false)
+  elements['reject-advertising'].click()
+  assert.equal(storage.get('advertisingConsent'), 'deny')
+  assert.equal(storage.get('analyticsConsent'), undefined)
+  assert.equal(elements['cookie-alert'].hidden, true)
+  idle.shift()()
+  assert.equal(scripts.length, 2)
+  assert.equal(window.clarity.q, undefined)
+  assert.equal(window['ga-disable-G-EXAMPLE'], false)
+})
+
+test('Global Privacy Control overrides grants and prevents idle recording', () => {
+  const {scripts, idle, window, elements} = consentPage('allow:ga:clarity', {gpc: true, advertising: 'allow'})
   assert.equal(scripts.length, 0)
+  assert.equal(idle.length, 0)
+  assert.equal(window.sysdesproAdsAllowed, false)
+  assert.equal(elements['accept-cookies'].disabled, true)
+})
+
+test('custom preferences keep visits independent from recording and ads', () => {
+  const {elements, idle, scripts, storage, window} = consentPage()
+  elements['customize-cookies'].click()
+  elements['cookie-clarity'].checked = false
+  elements['customize-cookies'].click()
+  idle.shift()()
+  assert.equal(scripts.length, 1)
+  assert.equal(window.sysdesproAdsAllowed, false)
+  assert.equal(consentPage(storage.get('analyticsConsent')).idle.length, 0)
+})
+
+test('recordings and ads can be enabled with visit analytics off', () => {
+  const {scripts, idle, window, elements} = consentPage('allow:ga:clarity:recordings', {advertising: 'allow'})
+  assert.equal(elements['cookie-alert'].hidden, true)
+  assert.equal(window.sysdesproAdsAllowed, true)
+  assert.equal(scripts.length, 0)
+  idle.shift()()
+  assert.equal(scripts.length, 1)
+  assert.match(scripts[0].src, /clarity\.ms/)
+})
+
+test('accepting does not duplicate analytics and withdrawing cancels idle recording', () => {
+  const {scripts, idle, elements, window, storage} = consentPage()
+  assert.equal(scripts.length, 1)
   assert.equal(elements['cookie-alert'].hidden, false)
   elements['accept-cookies'].click()
   assert.equal(scripts.length, 1)
   assert.equal(scripts[0].fetchPriority, 'low')
   assert.equal(storage.get('analyticsConsent'), 'allow:ga:clarity')
+  assert.equal(window.sysdesproAdsAllowed, true)
   elements['analytics-settings'].click()
   elements['decline-cookies'].click()
   idle.shift()()
   assert.equal(window['ga-disable-G-EXAMPLE'], true)
   assert.equal(scripts.length, 1)
   assert.equal(storage.get('analyticsConsent'), 'deny')
+  assert.equal(window.sysdesproAdsAllowed, false)
 })
 
 test('saved choices match the service set and other tabs can revoke consent', () => {
   assert.equal(consentPage('allow:ga').scripts.length, 0)
   assert.equal(consentPage('deny').scripts.length, 0)
-  const {scripts, idle, window, listeners} = consentPage('allow:ga:clarity')
+  const {scripts, idle, window, listeners, storage} = consentPage('allow:ga:clarity')
   idle.shift()()
   assert.equal(scripts.length, 2)
   assert.equal(window.clarity.q[0][1].analytics_Storage, 'granted')
+  storage.set('analyticsConsent', 'deny')
   listeners.storage({key: 'analyticsConsent', newValue: 'deny'})
   assert.equal(window.clarity.q[1][1].analytics_Storage, 'denied')
   assert.equal(window['ga-disable-G-EXAMPLE'], true)
+  storage.set('analyticsConsent', 'allow:ga:clarity')
   listeners.storage({key: 'analyticsConsent', newValue: 'allow:ga:clarity'})
   assert.equal(scripts.length, 2)
   assert.equal(window.dataLayer.filter(entry => entry[0] === 'config').length, 1)
 })
 
-test('AdSense waits for a nearby visible slot and disconnects after requesting it', () => {
-  const scripts = [], window = {}
-  const slot = {dataset: {adClient: 'ca-pub-1234567890123456'}, offsetWidth: 0}
+test('AdSense requires a nearby visible slot and permission, and clears the slot on withdrawal', () => {
+  const scripts = [], listeners = {}
+  const window = {addEventListener: (name, handler) => { listeners[name] = handler }}
+  const slot = {dataset: {adClient: 'ca-pub-1234567890123456'}, offsetWidth: 0, replaceChildren() { this.cleared = true }}
   const document = {currentScript: {previousElementSibling: slot}, createElement: () => ({}),
     head: {append: script => scripts.push(script)}}
   let notify, disconnected = false
@@ -84,15 +137,27 @@ test('AdSense waits for a nearby visible slot and disconnects after requesting i
   assert.equal(scripts.length, 0)
   notify(true)
   assert.equal(disconnected, true)
+  assert.equal(scripts.length, 0)
+  window.sysdesproAdsAllowed = true
+  listeners['sysdespro-ad-preference']()
+  listeners['sysdespro-ad-preference']()
   assert.equal(scripts.length, 1)
   assert.equal(scripts[0].crossOrigin, 'anonymous')
   assert.equal(window.adsbygoogle.length, 1)
+  window.sysdesproAdsAllowed = false
+  listeners['sysdespro-ad-preference']()
+  assert.equal(slot.hidden, true)
+  assert.equal(slot.cleared, true)
 })
 
 test('blocked storage still allows a choice for this page', () => {
-  const {scripts, elements} = consentPage(undefined, true)
+  const {scripts, elements} = consentPage(undefined, {blocked: true})
   assert.equal(scripts.length, 0)
   elements['accept-cookies'].click()
   assert.equal(elements['cookie-alert'].hidden, true)
   assert.equal(scripts.length, 1)
+  elements['analytics-settings'].click()
+  assert.equal(elements['cookie-ga'].checked, true)
+  assert.equal(elements['cookie-clarity'].checked, true)
+  assert.equal(elements['cookie-ads'].checked, true)
 })

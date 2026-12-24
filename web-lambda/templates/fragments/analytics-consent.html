@@ -1,36 +1,75 @@
-<div class="alert alert-primary border-0 border-top border-primary-subtle rounded-0 fixed-bottom m-0 px-0 py-2"
-     role="region" aria-label="Analytics preferences" id="cookie-alert" hidden>
-    <div class="container d-flex flex-wrap flex-md-nowrap justify-content-between align-items-center gap-2">
-        <div>
-            May we use optional cookies to measure site usage{% if clarity_config %} and record masked sessions with Microsoft Clarity{% endif %}?
-            <a href="{{ url('policy') }}#cookies" class="alert-link">Privacy policy</a>
+<div class="position-fixed bottom-0 end-0 m-3 p-3 bg-white border rounded-3 shadow overflow-auto"
+     style="width:min(24rem, 100% - 2rem); max-height:calc(100% - 2rem); z-index:1030"
+     role="region" aria-labelledby="cookie-title" id="cookie-alert" hidden
+     {% if request.headers.get('sec-gpc') == '1' %}data-gpc{% endif %}>
+    <h2 class="h6" id="cookie-title">Cookie preferences</h2>
+    <p class="small mb-2">
+        We use essential cookies to run this site.
+        {% if analytics_config %}We measure visits by default using analytics cookies.{% endif %}
+        {% if clarity_config %}Masked session recordings and heatmaps are on by default.{% endif %}
+        {% if ad_preferences %}
+            Ads are optional.{% if analytics_config or clarity_config %} Rejecting ads alone keeps your analytics settings.{% endif %}
+        {% endif %}
+        <a href="{{ url('policy') }}#cookies" class="link-body-emphasis">Privacy policy</a>
+    </p>
+    <p id="cookie-defaults" class="small mb-2" hidden></p>
+    <div id="cookie-options" class="small mb-3" hidden>
+        <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" id="essential-cookies" checked disabled>
+            <label class="form-check-label" for="essential-cookies">Essential</label>
         </div>
-        <div class="d-flex gap-2 flex-shrink-0">
-            <button type="button" class="btn btn-light" id="decline-cookies">
-                <i class="bi bi-x-lg" aria-hidden="true"></i> <span>Decline</span>
-            </button>
-            <button type="button" class="btn btn-primary" id="accept-cookies">
-                <i class="bi bi-check2-all" aria-hidden="true"></i> <span>Accept</span>
-            </button>
-        </div>
+        {% for name, label, available in [('ga', 'Visit analytics', analytics_config),
+                                           ('clarity', 'Session recordings and heatmaps', clarity_config),
+                                           ('ads', 'Load ads subject to Google’s consent settings', ad_preferences)] %}
+            {% if available %}
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="cookie-{{ name }}">
+                    <label class="form-check-label" for="cookie-{{ name }}">{{ label }}</label>
+                </div>
+            {% endif %}
+        {% endfor %}
+    </div>
+    <div class="d-grid gap-2">
+        {% if ad_preferences and (analytics_config or clarity_config) %}
+            <button type="button" class="btn btn-light border" id="reject-advertising" hidden>Reject advertising only</button>
+        {% endif %}
+        <button type="button" class="btn btn-light border" id="decline-cookies">Reject optional cookies</button>
+        <button type="button" class="btn btn-primary" id="accept-cookies">Accept all</button>
+        <button type="button" class="btn btn-outline-secondary" id="customize-cookies">Customize</button>
     </div>
 </div>
 <script>
   (() => {
-    const banner = document.getElementById("cookie-alert")
-    const settings = document.getElementById("analytics-settings")
-    const accept = document.getElementById("accept-cookies")
-    const decline = document.getElementById("decline-cookies")
+    const byId = id => document.getElementById(id)
+    const banner = byId("cookie-alert")
+    const settings = byId("analytics-settings")
+    const options = byId("cookie-options")
+    const message = byId("cookie-defaults")
+    const accept = byId("accept-cookies")
+    const decline = byId("decline-cookies")
+    const customize = byId("customize-cookies")
+    const ga = byId("cookie-ga")
+    const replay = byId("cookie-clarity")
+    const ads = byId("cookie-ads")
+    const rejectAds = byId("reject-advertising")
+    const inputs = [ga, replay, ads].filter(Boolean)
+    const gpc = banner.hasAttribute("data-gpc") || window.navigator?.globalPrivacyControl === true
     const key = "analyticsConsent"
-    // A previous dismissal or consent to a different set of services is not permission.
+    const adKey = "advertisingConsent"
     const grant = "allow{% if analytics_config %}:ga{% endif %}{% if clarity_config %}:clarity{% endif %}"
-    let enabled = false
+    let showAdChoice = false
     let openedFromSettings = false
+    let analyticsState
+    let replayState
 
-    function showBanner(show) {
+    function showBanner(show, edit = false) {
       banner.hidden = !show
       document.documentElement.classList.toggle("show-cookie-alert", show)
       settings.setAttribute("aria-expanded", String(show))
+      options.hidden = !edit
+      if (rejectAds) rejectAds.hidden = edit || !showAdChoice || gpc
+      customize.textContent = gpc ? "Close" : edit ? "Save preferences" : "Customize"
+      message.hidden = !gpc
     }
 
     function loadScript(src) {
@@ -45,27 +84,15 @@
     const measurementId = {{ analytics_id | tojson }}
     let analyticsStarted = false
     function gtag() { window.dataLayer.push(arguments) }
-    {% endif %}
-    {% if clarity_id %}
-    let clarityScheduled = false
-    function startClarity() {
-      clarityScheduled = false
-      if (!enabled) return
-      window.clarity = function () { (window.clarity.q ||= []).push(arguments) }
-      window.clarity("consentv2", {analytics_Storage: "granted", ad_Storage: "denied"})
-      loadScript("https://www.clarity.ms/tag/" + encodeURIComponent({{ clarity_id | tojson }}))
-    }
-    {% endif %}
-
-    function apply(choice) {
-      showBanner(choice !== grant && choice !== "deny")
-      const allow = choice === grant
-      if (enabled === allow) return
-      enabled = allow
-      {% if analytics_id %}
+    function setAnalytics(state) {
+      if (analyticsState === state) return
+      analyticsState = state
+      const allow = state !== "denied"
       window["ga-disable-" + measurementId] = !allow
       window.dataLayer = window.dataLayer || []
-      gtag("consent", analyticsStarted ? "update" : "default", {analytics_storage: allow ? "granted" : "denied"})
+      if (state !== "default") {
+        gtag("consent", analyticsStarted ? "update" : "default", {analytics_storage: state})
+      }
       if (allow && !analyticsStarted) {
         analyticsStarted = true
         gtag("js", new Date())
@@ -77,37 +104,130 @@
         })
         loadScript("https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(measurementId))
       }
-      {% endif %}
-      {% if clarity_id %}
+    }
+    {% endif %}
+    {% if clarity_id %}
+    let clarityScheduled = false
+    function startClarity() {
+      clarityScheduled = false
+      if (replayState === "denied") return
+      window.clarity = function () { (window.clarity.q ||= []).push(arguments) }
+      if (replayState === "granted") {
+        window.clarity("consentv2", {analytics_Storage: "granted", ad_Storage: "denied"})
+      }
+      loadScript("https://www.clarity.ms/tag/" + encodeURIComponent({{ clarity_id | tojson }}))
+    }
+
+    function setReplay(state) {
+      if (replayState === state) return
+      replayState = state
       if (window.clarity) {
-        window.clarity("consentv2", {analytics_Storage: allow ? "granted" : "denied", ad_Storage: "denied"})
-      } else if (allow && !clarityScheduled) {
+        if (state !== "default") window.clarity("consentv2", {analytics_Storage: state, ad_Storage: "denied"})
+        // Denied storage alone can leave cookieless recording active.
+        if (state === "denied") window.clarity("consent", false)
+      } else if (state !== "denied" && !clarityScheduled) {
         clarityScheduled = true
         if ("requestIdleCallback" in window) window.requestIdleCallback(startClarity, {timeout: 3000})
         else window.setTimeout(startClarity, 1000)
       }
+    }
+    {% endif %}
+
+    function apply(choice, advertising) {
+      // A default-on service is not an affirmative grant. Preserve prior refusals.
+      const automatic = choice == null
+      const visits = choice === grant + ":visits"
+      const recordings = choice === grant + ":recordings"
+      const all = choice === grant
+      if (ga) ga.checked = !gpc && (automatic || all || visits)
+      if (replay) replay.checked = !gpc && (automatic || all || recordings)
+      if (ads) {
+        ads.checked = !gpc && advertising === "allow"
+        window.sysdesproAdsAllowed = ads.checked
+        window.dispatchEvent(new Event("sysdespro-ad-preference"))
+      }
+      // Keep the applied choices for this page even when storage is blocked.
+      for (const input of inputs) input.defaultChecked = input.checked
+      function state(input) {
+        return !input.checked ? "denied" : automatic ? "default" : "granted"
+      }
+      {% if analytics_id %}
+      setAnalytics(state(ga))
       {% endif %}
+      {% if clarity_id %}
+      setReplay(state(replay))
+      {% endif %}
+      showAdChoice = automatic && Boolean(ga || replay) && !advertising
+      if (gpc) message.textContent = "Global Privacy Control is on. Optional services are off."
+      const needsChoice = (ga || replay) && !all && !visits && !recordings && choice !== "deny"
+      const adsOnly = automatic && advertising === "deny"
+      const needsAdChoice = ads && !advertising && choice !== "deny"
+      showBanner(Boolean(!gpc && !adsOnly && (needsChoice || needsAdChoice)))
     }
 
-    function choose(choice) {
-      try { localStorage.setItem(key, choice) } catch {}
-      apply(choice)
+    function restore() {
+      let choice, advertising
+      try {
+        choice = localStorage.getItem(key)
+        if (ads) advertising = localStorage.getItem(adKey)
+      } catch {
+        choice = "unavailable"
+      }
+      apply(choice, advertising)
+    }
+
+    function choose() {
+      let choice = "deny"
+      if (ga?.checked || replay?.checked) {
+        choice = grant
+        if (ga && replay && ga.checked !== replay.checked) choice += ga.checked ? ":visits" : ":recordings"
+      }
+      const advertising = ads?.checked ? "allow" : "deny"
+      try {
+        if (ga || replay) localStorage.setItem(key, choice)
+        if (ads) localStorage.setItem(adKey, advertising)
+      } catch {}
+      apply(choice, advertising)
       if (openedFromSettings) settings.focus({preventScroll: true})
       openedFromSettings = false
     }
 
     settings.addEventListener("click", () => {
-      openedFromSettings = banner.hidden
-      showBanner(openedFromSettings)
-      if (!banner.hidden) (enabled ? accept : decline).focus({preventScroll: true})
+      openedFromSettings = banner.hidden || options.hidden
+      for (const input of inputs) input.checked = input.defaultChecked
+      showBanner(openedFromSettings, true)
+      if (openedFromSettings) (gpc ? customize : inputs[0]).focus({preventScroll: true})
     })
-    accept.addEventListener("click", () => choose(grant))
-    decline.addEventListener("click", () => choose("deny"))
+    customize.addEventListener("click", () => {
+      if (gpc) {
+        showBanner(false)
+        return settings.focus({preventScroll: true})
+      }
+      if (!options.hidden) return choose()
+      showBanner(true, true)
+      inputs[0].focus({preventScroll: true})
+    })
+    rejectAds?.addEventListener("click", () => {
+      // Advertising choices never grant analytics consent.
+      try { localStorage.setItem(adKey, "deny") } catch {}
+      apply(null, "deny")
+    })
+    for (const button of [accept, decline]) {
+      button.addEventListener("click", () => {
+        for (const input of inputs) input.checked = button === accept
+        choose()
+      })
+    }
+    if (gpc) {
+      for (const input of [...inputs, accept, decline]) input.disabled = true
+      settings.title = "Global Privacy Control is on"
+    }
     window.addEventListener("storage", event => {
-      if (event.key === key || event.key === null) apply(event.newValue)
+      if (event.key === key || event.key === adKey || event.key === null) restore()
     })
-    let saved
-    try { saved = localStorage.getItem(key) } catch {}
-    apply(saved)
+    window.addEventListener("pageshow", event => {
+      if (event.persisted) restore()
+    })
+    restore()
   })()
 </script>
