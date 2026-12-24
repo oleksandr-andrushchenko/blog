@@ -22,14 +22,17 @@ import shared_utils
 from web import HTTPException
 
 
+@pytest.fixture(scope="module", autouse=True)
+def deletion_table():
+    # Each erasure phase scans the table. Start with just this module's fixtures.
+    from test_utils import recreate_dynamodb_table
+    recreate_dynamodb_table()
+
+
 @pytest.fixture
 def account(monkeypatch, tmp_path):
-    from test_utils import dynamodb_table, recreate_dynamodb_table
+    from test_utils import dynamodb_table
 
-    try:
-        dynamodb_table.load()
-    except dynamodb_table.meta.client.exceptions.ResourceNotFoundException:
-        recreate_dynamodb_table()
     monkeypatch.setattr(shared_utils, 'get_dynamodb_table', lambda: dynamodb_table)
     monkeypatch.setattr(service, 'get_dynamodb_table', lambda: dynamodb_table)
     monkeypatch.setattr(providers, 'get_dynamodb_table', lambda: dynamodb_table)

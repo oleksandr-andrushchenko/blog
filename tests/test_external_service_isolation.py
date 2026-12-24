@@ -85,3 +85,12 @@ def test_all_python_test_services_install_guard_and_network_has_no_public_egress
         assert service['environment']['TEST_EXTERNAL_CALL_LOG'] == '/test-audit/external-calls.jsonl'
         assert './tests/support:/test-support:ro' in service['volumes']
         assert './.tmp/test-audit:/test-audit' in service['volumes']
+
+
+def test_mailbox_is_shared_only_by_the_isolated_test_services():
+    compose = yaml.safe_load((ROOT / 'docker-compose.test.yml').read_text())
+    assert compose['volumes']['test-emails']['driver_opts']['type'] == 'tmpfs'
+    for name in ('tests', 'api-lambda', 'web-lambda'):
+        service = compose['services'][name]
+        assert 'test-emails:' + service['environment']['EMAIL_FILES_DIR'] in service['volumes']
+        assert not any(mount.startswith('./.emails:') for mount in service['volumes'])

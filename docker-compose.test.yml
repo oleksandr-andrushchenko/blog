@@ -71,8 +71,7 @@ services:
       - ./.media-originals:/app-media-originals
       - ./static:/app-static
       - ./static:/app/static
-      - ./.emails:/app-emails
-      - ./.emails:/app/.emails
+      - test-emails:/app-emails
 
   api-lambda:
     build:
@@ -145,8 +144,7 @@ services:
       - ./.media-originals:/app-media-originals
       - ./static:/app-static
       - ./static:/app/static
-      - ./.emails:/app-emails
-      - ./.emails:/app/.emails
+      - test-emails:/app-emails
 
   tests:
     build:
@@ -161,6 +159,7 @@ services:
     environment:
       TEST_EXTERNAL_CALL_LOG: "/test-audit/external-calls.jsonl"
       TEST_SERVICE_NAME: tests
+      EMAIL_FILES_DIR: "/app/.emails"
       PYTHONPATH: "/test-support:/tests:/scripts"
       WEB_TEST_BASE_URL: "http://web-lambda:5000"
       API_TEST_BASE_URL: "http://api-lambda:5000"
@@ -214,7 +213,7 @@ services:
       - ./tests/site-config.json:/project/shared/data.json:ro
       - ./scripts:/scripts
       - ./static:/app/static
-      - ./.emails:/app/.emails
+      - test-emails:/app/.emails
 
   dynamodb:
     image: amazon/dynamodb-local
@@ -227,6 +226,11 @@ services:
 
 volumes:
   dynamodb-test-data:
+  test-emails:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "mode=1777"
 
 networks:
   default:
