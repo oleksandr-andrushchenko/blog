@@ -161,3 +161,21 @@ def test_message_email_respects_current_recipient_settings_and_blocks(monkeypatc
         assert send.call_args.args[:2] == (recipient, 'notify_direct_messages')
         assert send.call_args.kwargs['target_url'] == 'https://example.com/messages/sender'
         assert url.call_args.kwargs['user_id'] == sender.id
+
+
+@pytest.mark.parametrize("codes,retry", [
+    (["ConditionalCheckFailed", "None"], True),
+    (["TransactionConflict", "ConditionalCheckFailed"], True),
+    (["None"], False),
+    (["TransactionConflict", "ValidationError"], False),
+    ([], False),
+])
+def test_only_known_transaction_conflicts_are_retryable(codes, retry):
+    from transaction_errors import is_transaction_conflict
+
+    error = DynamoDBTransactionError("Write failed")
+    error.__context__ = ClientError({
+        "Error": {"Code": "TransactionCanceledException"},
+        "CancellationReasons": [{"Code": code} for code in codes],
+    }, "TransactWriteItems")
+    assert is_transaction_conflict(error) is retry

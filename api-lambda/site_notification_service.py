@@ -19,14 +19,8 @@ from site_notifications import (
     notification_status, require_notification_user,
 )
 from validation import validate_catalog_text
+from transaction_errors import is_transaction_conflict
 from web import HTTPException
-
-
-def _retryable(error):
-    response = getattr(error.__context__, "response", {})
-    reasons = {item.get("Code") for item in response.get("CancellationReasons", [])} - {None, "None"}
-    return (response.get("Error", {}).get("Code") == "TransactionCanceledException"
-            and bool(reasons) and reasons <= {"ConditionalCheckFailed", "TransactionConflict"})
 
 
 def _target_url(value):
@@ -92,7 +86,7 @@ def create_site_notification(user, preference, title, message, target_url, *, de
             dynamodb_transact_write(transacts)
             return {"created": True, "email": email}
         except DynamoDBTransactionError as exc:
-            if not _retryable(exc):
+            if not is_transaction_conflict(exc):
                 raise
             time.sleep(random.uniform(.005, .02) * (attempt + 1))
     raise HTTPException(409, "Notification state changed. Please try again")
@@ -153,7 +147,7 @@ def mark_site_notification_read(user, identifier):
             dynamodb_transact_write(transacts)
             break
         except DynamoDBTransactionError as exc:
-            if not _retryable(exc):
+            if not is_transaction_conflict(exc):
                 raise
             time.sleep(random.uniform(.005, .02) * (attempt + 1))
     else:

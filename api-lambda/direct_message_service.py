@@ -12,14 +12,8 @@ from shared_utils import (
     build_dynamodb_put_item_params, dynamodb_transact_write, get_dynamodb_item,
     get_dynamodb_table_name, get_url, get_user_url, logger, utc_now,
 )
+from transaction_errors import is_transaction_conflict
 from web import HTTPException
-
-
-def _retryable(error):
-    response = getattr(error.__context__, "response", {})
-    reasons = {item.get("Code") for item in response.get("CancellationReasons", [])} - {None, "None"}
-    return (response.get("Error", {}).get("Code") == "TransactionCanceledException"
-            and bool(reasons) and reasons <= {"ConditionalCheckFailed", "TransactionConflict"})
 
 
 def _participant_guards(sender, recipient):
@@ -91,7 +85,7 @@ def send_direct_message(user, peer_id, dto):
         try:
             dynamodb_transact_write(transacts)
         except DynamoDBTransactionError as exc:
-            if not _retryable(exc):
+            if not is_transaction_conflict(exc):
                 raise
             time.sleep(random.uniform(.01, .04) * (attempt + 1))
             continue
@@ -145,7 +139,7 @@ def mark_direct_messages_read(user, peer_id, message_key):
     try:
         dynamodb_transact_write(writes)
     except DynamoDBTransactionError as exc:
-        if not _retryable(exc):
+        if not is_transaction_conflict(exc):
             raise
         current = get_dynamodb_item(f'USER#{user.id}', 'META', consistent_read=True)
         if not current or current.get('deletion_id') or current.get('status') != 'active':
