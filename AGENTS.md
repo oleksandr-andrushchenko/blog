@@ -91,6 +91,58 @@
 - Record useful, durable repository knowledge in this file when work reveals conventions, tooling limitations, or
   build and deployment requirements that will help future changes.
 
+## Syncing changes from sibling projects
+
+- For cross-project checks, syncs and ports, run `python3 scripts/sibling_sync.py`
+  for both `../promptcatalog-2` and `../examme` by default. When the user names
+  a source, append only its directory name, e.g. `python3 scripts/sibling_sync.py promptcatalog-2`.
+  Each destination maintains its own `SOURCES` relative to the repository's parent.
+  Preserve the destination's stack and conventions when porting this workflow.
+  Read committed changes from local `main` and leave sibling checkouts untouched.
+  Review the last 30 days on the first run for each source, then changes since
+  its last successful port plus deferred items. Keep snapshots, proposals and
+  checkpoints in ignored `.tmp/sibling-sync/`. If a source or its history is
+  unavailable, report it without resetting state.
+- The script groups matching patches. Review the actual behavior across the
+  selected sources and SysDesPro, including follow-up fixes and reversions.
+  Group equivalent changes once and retain all relevant source references.
+  Use `Ported-from` trailers to trace earlier ports and changes returning to
+  their original project. Inspect the diff for new work even when a reference
+  matches. Never skip or combine changes solely because they share a reference.
+- Apply all three checks before proposing a change and again before porting it.
+  - **No regression.** Preserve stronger local behavior, safeguards, usability,
+    performance and maintainability. Adapt only the parts that improve quality.
+    Skip changes with unresolved regression risks.
+  - **A real gap.** Exclude behavior already implemented here, even when the
+    code differs. For partial overlaps, consider only the missing improvement.
+  - **Concrete value to SysDesPro.** Identify an existing project need,
+    how the change addresses it and how to verify the benefit. Skip speculative
+    features, cosmetic churn and changes whose benefits do not justify the cost.
+  Apply these checks to deferred items too. If nothing qualifies, say so.
+- Present a numbered proposal of unique applicable changes with priority,
+  description, benefit, risks or dependencies and source commits. Wait for the
+  user's approval before editing. Adapt only approved changes to SysDesPro.
+  Leave them unstaged and uncommitted unless separately instructed.
+- After an approved port succeeds, run `python3 scripts/sibling_sync.py SOURCE --complete SHA`
+  for each successfully ported source. Use the full `through` SHA from its
+  reviewed snapshot, never a newly resolved tip. Include `--defer SHA` for
+  each still-pending source commit, including partially ported commits.
+  Do not advance a source on a check, a proposal, an unsuccessful port or
+  a run with no approved changes from that source.
+- When explicitly asked to commit ports, make one focused commit per independent
+  improvement, including its tests and documentation. Combine overlapping
+  implementations of the same improvement. Preserve the source subject and
+  description when accurate. For partial, adapted or combined ports, describe
+  the resulting local behavior, relevant adaptations and scope in the commit
+  message. Avoid generic sync titles.
+- End each port commit message with a Git trailer block separated by a blank
+  line. Use one `Ported-from: Project@SHA` per contributing source commit,
+  with the stable project name and full reviewed commit ID. Retain distinct
+  upstream trailers relevant to the ported changes, including across multiple
+  hops. Exclude unrelated references from partial ports. Verify the trailers
+  against the reviewed sources before committing. Original work has no such
+  trailer.
+
 ## Shared code and Lambda boundaries
 
 - Keep `shared` limited to genuinely shared domain models, persistence primitives, validation, and helpers used by both Lambdas.
