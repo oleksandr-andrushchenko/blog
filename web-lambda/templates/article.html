@@ -220,7 +220,7 @@
     {% if author_articles %}
         <section class="mb-4" id="author-article-section" aria-labelledby="author-articles-heading">
             <h2 class="h5 mb-2" id="author-articles-heading">More articles from this author</h2>
-            <div id="author-articles" data-article-grid class="{{ {"def": 1, "sm": 2, "lg": 3, "xl": 4} | row_classes }} g-1"
+            <div id="author-articles" data-article-grid class="{{ {"def": 1, "sm": 2, "lg": 3, "xl": 4} | row_classes }} g-2"
                  data-masonry-options='{"percentPosition": true}'>
                 {% with articles=author_articles %}{% include "fragments/related-articles.html" %}{% endwith %}
             </div>
@@ -242,7 +242,7 @@
         <section class="mb-4" id="related-article-section" aria-labelledby="related-articles-heading">
             <h2 class="h5 mb-0" id="related-articles-heading">Related articles</h2>
             <p class="small text-secondary mb-2">These articles share a topic with this one.</p>
-            <div id="related-articles" data-article-grid class="{{ {"def": 1, "sm": 2, "lg": 3, "xl": 4} | row_classes }} g-1 mb-2"
+            <div id="related-articles" data-article-grid class="{{ {"def": 1, "sm": 2, "lg": 3, "xl": 4} | row_classes }} g-2 mb-2"
                  data-masonry-options='{"percentPosition": true }'>
                 {% with articles=related_articles %}
                     {% include "fragments/related-articles.html" %}

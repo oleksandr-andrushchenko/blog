@@ -13,7 +13,7 @@
     </div>
     <p class="text-secondary small">{{ page_metadata.subtitle }}</p>
     {% if articles %}
-        <div id="bookmarked-articles" data-article-grid class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-1">
+        <div id="bookmarked-articles" data-article-grid class="{{ {"def": 1, "sm": 2, "lg": 3} | row_classes }} g-2">
             {% with show_bookmark_controls=true,
                     article_img_sizes={"1400px": "347px", "992px": "307px", "768px": "344px", "576px": "254px", "default": "calc(100vw - 26px)"} %}
                 {% include "fragments/articles.html" %}

@@ -68,7 +68,7 @@
         {% if popular_articles %}
             <section class="mb-4" aria-labelledby="popular-articles-heading">
                 <h2 id="popular-articles-heading" class="h5">Popular articles</h2>
-                <div id="popular-articles" data-article-grid class="{{ homepage_article_grid }} g-1"
+                <div id="popular-articles" data-article-grid class="{{ homepage_article_grid }} g-2"
                      data-masonry-options='{"percentPosition": true }'>
                     {% with articles=popular_articles,
                             first_row=true, eager_article_images=1 %}
@@ -125,7 +125,7 @@
         {% if latest_articles %}
             <section class="mb-4" aria-labelledby="latest-articles-heading">
                 <h2 class="h5" id="latest-articles-heading">Latest articles</h2>
-                <div id="articles" data-article-grid class="{{ homepage_article_grid }} g-1"
+                <div id="articles" data-article-grid class="{{ homepage_article_grid }} g-2"
                      data-masonry-options='{"percentPosition": true }'>
                     {% with articles=latest_articles,
                             first_row=not popular_articles, eager_article_images=0 if popular_articles else 1 %}

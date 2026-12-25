@@ -239,6 +239,7 @@
 - Generate responsive Bootstrap grid sizes with the Jinja `row_classes` and `col_classes` filters rather than
   hardcoding `row-cols-*` or sized `col-*` classes. Plain `row` and `col` may remain when no sizes are specified.
   `col_classes` includes the base `col` class; use `"def": 12` when a responsive column must stack at full width.
+- Use Bootstrap `g-2` on every article card grid marked with `data-article-grid`.
 - Opt public templates into page integrations via `integrations`. Keep private and unpublished views excluded.
   On eligible production pages, load Google Analytics once at low priority and masked Clarity at idle by
   default. Respect saved refusals, Global Privacy Control and unavailable storage. Keep separate choices

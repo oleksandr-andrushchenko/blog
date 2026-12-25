@@ -5,7 +5,7 @@
         {% if catalog_query.type == "latest" %}
             <p class="small text-secondary mb-2">Each page ranks recent articles by community feedback.</p>
         {% endif %}
-        <div id="catalog-articles" data-article-grid class="{{ {"def": 1, "sm": 2, "lg": 4} | row_classes }} g-1"
+        <div id="catalog-articles" data-article-grid class="{{ {"def": 1, "sm": 2, "lg": 4} | row_classes }} g-2"
              data-masonry-options='{"percentPosition": true}'>
             {% with articles=popular_articles, first_row=true %}
                 {% include "fragments/catalog-articles.html" %}

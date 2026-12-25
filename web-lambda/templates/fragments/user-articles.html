@@ -48,7 +48,7 @@
     {% endif %}
 
     {% if articles %}
-        <div id="articles" data-article-grid class="{{ {"def": 1, "sm": 2, "lg": 4} | row_classes }} g-1"
+        <div id="articles" data-article-grid class="{{ {"def": 1, "sm": 2, "lg": 4} | row_classes }} g-2"
              data-masonry-options='{"percentPosition": true }'>
             {% with first_row=true, eager_article_images=1 %}
                 {% include "fragments/catalog-articles.html" %}
