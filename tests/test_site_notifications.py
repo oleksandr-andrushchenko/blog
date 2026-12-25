@@ -11,8 +11,9 @@ ROOT = Path(os.environ.get("PROJECT_ROOT", Path(__file__).resolve().parents[1]))
 sys.path[:0] = [str(ROOT / "shared"), str(ROOT / "api-lambda")]
 
 import site_notification_service as service
-from shared_utils import user_from_dynamodb
+from shared_utils import NOTIFICATION_DEFAULTS, user_from_dynamodb
 from site_notifications import NOTIFICATION_ICONS, ONLINE_WINDOW_MS, PRESENCE_INTERVAL_MS, is_online, notification_icon
+from topic_compat import TOPIC_STORAGE_NAMES
 
 
 @pytest.mark.parametrize("seen,status,expected", [(None, "active", False), (1000000, "active", True),
@@ -38,6 +39,9 @@ def test_fresh_presence_uses_cached_user_state_without_a_write(monkeypatch):
                                                        (None, "user@example.com", True), (None, None, False)])
 def test_delivery_and_counter_writes_are_atomic(monkeypatch, preference, seen, email, expected_email):
     item = {"id": "user", "name": "User", "created_at": 1, "status": "active", "user_email_pk": email}
+    storage_field = TOPIC_STORAGE_NAMES.get(preference, preference)
+    if not NOTIFICATION_DEFAULTS[preference]:
+        item[storage_field] = True
     if seen is not None:
         item["last_seen_at"] = seen
     user = user_from_dynamodb(item)
@@ -52,6 +56,8 @@ def test_delivery_and_counter_writes_are_atomic(monkeypatch, preference, seen, e
     transactions = write.call_args.args[0]
     assert len(transactions) == 3
     update = transactions[-1]["Update"]
+    assert update["ExpressionAttributeNames"]["#preference"] == storage_field
+    assert ("attribute_not_exists(#preference)" in update["ConditionExpression"]) is NOTIFICATION_DEFAULTS[preference]
     assert "updated_at" not in update["UpdateExpression"]
     assert update["ExpressionAttributeValues"][":delta_unread_notifications_count"] == 1
     assert update["ExpressionAttributeValues"][":delta_notifications_revision"] == 1
@@ -75,7 +81,7 @@ def test_duplicate_notification_does_not_increment_or_email(monkeypatch):
 @pytest.mark.parametrize("preference", NOTIFICATION_ICONS)
 def test_disabled_preferences_suppress_both_delivery_channels(monkeypatch, preference):
     item = {"id": "user", "name": "User", "created_at": 1, "status": "active",
-            "user_email_pk": "user@example.com", preference: False}
+            "user_email_pk": "user@example.com", TOPIC_STORAGE_NAMES.get(preference, preference): False}
     user = user_from_dynamodb(item)
     monkeypatch.setattr(service, "get_dynamodb_item", lambda pk, sk, **kwargs: item if sk == "META" else None)
     write = Mock()
@@ -83,6 +89,17 @@ def test_disabled_preferences_suppress_both_delivery_channels(monkeypatch, prefe
     assert service.create_site_notification(user, preference, "Update", "Private update", "/messages") == {
         "created": False, "email": False,
     }
+    write.assert_not_called()
+
+
+@pytest.mark.parametrize("preference", [name for name, default in NOTIFICATION_DEFAULTS.items() if not default])
+def test_removed_opt_in_stops_delivery_even_with_stale_user(monkeypatch, preference):
+    item = {"id": "user", "name": "User", "created_at": 1, "status": "active"}
+    user = user_from_dynamodb({**item, preference: True})
+    monkeypatch.setattr(service, "get_dynamodb_item", lambda pk, sk, **kwargs: item if sk == "META" else None)
+    write = Mock()
+    monkeypatch.setattr(service, "dynamodb_transact_write", write)
+    assert not service.create_site_notification(user, preference, "Update", "Private update", "/messages")["created"]
     write.assert_not_called()
 
 
@@ -94,7 +111,7 @@ def test_disabled_preferences_suppress_both_delivery_channels(monkeypatch, prefe
     ("notify_article_status", "unpublished", "journal"),
 ])
 def test_notification_icons_follow_event_actions(preference, action, icon, monkeypatch):
-    item = {"id": "user", "name": "User", "created_at": 1, "status": "active"}
+    item = {"id": "user", "name": "User", "created_at": 1, "status": "active", preference: True}
     user = user_from_dynamodb(item)
     monkeypatch.setattr(service, "get_dynamodb_item", lambda pk, sk, **kwargs: item if sk == "META" else None)
     write = Mock()

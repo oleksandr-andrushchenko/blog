@@ -420,9 +420,11 @@ replacement, or disconnect; expired links cannot complete a connection.
 
 ### Account email notifications
 
-The profile editor's Notifications tab controls emails for manual article status changes, new profile follows/blocks,
-new article likes/dislikes, and articles matching subscribed interests. Existing accounts default to enabled; each
-preference can be disabled independently. Toggling or switching an existing reaction does not send another email.
+The profile editor's Notifications tab controls website alerts and offline emails. Private messages, manual
+article status changes, articles matching subscribed interests and comments on your articles are on by default.
+Profile follows and blocks, article likes and dislikes, shares and share clicks, and anonymous bookmarks are
+off by default. Each saved choice overrides its default independently.
+Toggling or switching an existing reaction does not send another email.
 Emails are sent after successful writes, and delivery failures do not undo the action. Production uses SES and
 `SES_FROM_EMAIL`; development saves multipart text/HTML messages in `EMAIL_FILES_DIR`.
 
@@ -504,7 +506,7 @@ include a link to follow the connected account. Truncation reserves the title, a
 shortening only the preview. Private Telegram channels do not expose an invite link.
 
 Profiles have separate notification preferences for new article comments and article shares.
-New preferences default to enabled. Emails follow successful persistence, skip self-notifications
+Emails follow successful persistence, skip self-notifications
 and inactive recipients, and never undo an action if delivery fails. Comment emails link to the comment's
 rendered anchor.
 

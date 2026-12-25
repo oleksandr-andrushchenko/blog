@@ -12,7 +12,7 @@ import sys
 import time
 import uuid
 from contextvars import ContextVar
-from dataclasses import dataclass, asdict, field
+from dataclasses import dataclass, asdict, field, fields
 from datetime import datetime, timezone
 from decimal import Decimal
 from enum import StrEnum
@@ -52,9 +52,7 @@ from query_dtos import (BaseQueryDTO, ArticleCommentQueryDTO, ArticleQueryDTO, A
                         CategoryQueryDTO, CategorySortType,
                         TopicQueryDTO, TopicQueryType, UserQueryDTO, UserQueryType, UserStatus)
 from topic_subscription_dtos import TopicSubscription
-from topic_compat import (
-    LEGACY_TOPIC_PERMISSIONS, TOPICS_STORAGE_FIELD, TOPIC_NOTIFICATION_STORAGE_FIELD, TOPIC_STORAGE_NAMES,
-)
+from topic_compat import LEGACY_TOPIC_PERMISSIONS, TOPICS_STORAGE_FIELD, TOPIC_STORAGE_NAMES
 from user_dtos import UserImpressionAction
 from creator_link_models import SupportLink
 
@@ -120,12 +118,12 @@ class User:
     notify_direct_messages: bool = True
     crypto_wallets: list[dict] = field(default_factory=list)
     notify_article_status: bool = True
-    notify_user_impressions: bool = True
-    notify_article_impressions: bool = True
+    notify_user_impressions: bool = False
+    notify_article_impressions: bool = False
     notify_topic_articles: bool = True
     notify_article_comments: bool = True
-    notify_article_shares: bool = True
-    notify_article_bookmarks: bool = True
+    notify_article_shares: bool = False
+    notify_article_bookmarks: bool = False
     welcome_state: str | None = None
     welcome_seen_at: int | None = None
     blockers_count: int = 0
@@ -140,6 +138,9 @@ class User:
     article_comments_given_count: int = 0
     article_shares_received_counts: dict[str, int] = field(default_factory=dict)
     article_shares_given_counts: dict[str, int] = field(default_factory=dict)
+
+
+NOTIFICATION_DEFAULTS = {f.name: f.default for f in fields(User) if f.name.startswith("notify_")}
 
 
 @dataclass(slots=True)
@@ -1685,15 +1686,9 @@ def user_from_dynamodb(d_item: dict[str, Any]) -> User:
         last_seen_at=d_item.get("last_seen_at"),
         unread_notifications_count=d_item.get("unread_notifications_count", 0),
         notifications_revision=d_item.get("notifications_revision", 0),
-        notify_direct_messages=d_item.get("notify_direct_messages", True),
         crypto_wallets=d_item.get("crypto_wallets", []),
-        notify_article_status=d_item.get("notify_article_status", True),
-        notify_user_impressions=d_item.get("notify_user_impressions", True),
-        notify_article_impressions=d_item.get("notify_article_impressions", True),
-        notify_topic_articles=d_item.get(TOPIC_NOTIFICATION_STORAGE_FIELD, True),
-        notify_article_comments=d_item.get("notify_article_comments", True),
-        notify_article_shares=d_item.get("notify_article_shares", True),
-        notify_article_bookmarks=d_item.get("notify_article_bookmarks", True),
+        **{name: d_item.get(TOPIC_STORAGE_NAMES.get(name, name), default)
+           for name, default in NOTIFICATION_DEFAULTS.items()},
         welcome_state=d_item.get("welcome_state"),
         welcome_seen_at=d_item.get("welcome_seen_at"),
         blockers_count=d_item.get("blockers_count", 0),

@@ -396,8 +396,11 @@
 
 ## Account email notifications
 
-- Account notification preferences default to enabled for existing users. Deliver status emails only for actual manual
-  status changes and reaction emails only for newly created reactions; skip self reactions and inactive recipients.
+- Enable notifications for private messages, article status changes, matching interests and article comments
+  by default. Leave profile and article reactions, shares and bookmarks off by default. Use the `User` defaults
+  and the same stored fields for profile reads and delivery guards, including `notify_tag_articles` for topic matches.
+  Deliver status emails only for actual manual status changes and reaction emails only for newly created reactions.
+  Skip self reactions and inactive recipients.
 - Request-free scripts resolve notification links through canonical route metadata and configured base URLs.
 - Send account emails after successful persistence through the API's `email_service`; delivery failures must not fail
   the committed action. Topic subscription emails honor `notify_topic_articles`. Development emails are saved as `.eml`.
@@ -440,7 +443,7 @@
   `POST_SHARE#<article_id>` event markers deduplicate provider IDs (Telegram includes the channel ID) or client UUIDs.
   Never record incomplete or uncertain provider responses as confirmed shares. Persistence failures must preserve
   remote success and must not encourage a duplicate post.
-- Comment and share emails honor independent default-enabled preferences, skip self-notifications
+- Comment and share emails honor independent preferences, skip self-notifications
   and inactive recipients, and run after persistence. Detailed profile statistics are rendered only for the owner.
 - Historical engagement repairs use `scripts/rebuild_engagement_statistics.py` through scripts-production, dry-run
   by default and `--apply` for guarded metadata writes. The backfill checks both engagement revision and update time
@@ -656,7 +659,7 @@
   Migration is dry-run by default; activation verifies staged totals, and detail pruning is separately opt-in.
 - Article bookmarks are private account records with public aggregate totals. Web detail/private lists render
   state on the server; public lists never fetch membership. Mutations, revisions, pointers, and totals commit
-  together. Notifications are anonymous to authors and honor default-enabled `notify_article_bookmarks`.
+  together. Notifications are anonymous to authors and honor `notify_article_bookmarks`.
   Erasure removes reverse references, repairs surviving totals, and advances notification revisions.
 - Sign-in handoffs use `shared/login_flow.py` with state, nonce, PKCE, browser binding, single-use claims,
   and session-bound continuations. Finish only explicit guest actions through the API, atomically consuming

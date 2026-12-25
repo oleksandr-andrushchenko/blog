@@ -214,7 +214,8 @@ def test_bookmark_notifications_follow_preferences_and_keep_membership_private(l
 
     settings_url = '/users/' + owner + '/edit'
     settings = PyQuery(get(author, settings_url).text)
-    assert settings('[name="notify_article_bookmarks"]').is_(':checked')
+    assert not settings('[name="notify_article_bookmarks"]').is_(':checked')
+    assert patch(author, '/users/' + owner, json={'notify_article_bookmarks': True}).status_code == 200
     private(post(author, '/bookmarks/' + ids[0], json={'saved': True}))
     assert notices() == []  # Self-bookmarks do not notify.
     private(post(reader, '/bookmarks/' + ids[0], json={'saved': True}))

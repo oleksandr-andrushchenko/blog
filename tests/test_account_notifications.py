@@ -22,15 +22,21 @@ from shared_utils import article_from_dynamodb, user_from_dynamodb
 from topic_compat import TOPIC_STORAGE_NAMES
 from user_dtos import UpdateUserDTO, UpdateUserImpressionDTO
 
-PREFERENCES = ('notify_direct_messages', 'notify_article_status', 'notify_user_impressions', 'notify_article_impressions', 'notify_topic_articles', 'notify_article_comments', 'notify_article_shares')
+PREFERENCES = {
+    'notify_direct_messages': True, 'notify_article_status': True,
+    'notify_user_impressions': False, 'notify_article_impressions': False,
+    'notify_topic_articles': True, 'notify_article_comments': True,
+    'notify_article_shares': False, 'notify_article_bookmarks': False,
+}
 
 
-@pytest.mark.parametrize('preference', PREFERENCES)
-def test_email_preferences_default_enabled_and_preserve_explicit_opt_out(preference):
+@pytest.mark.parametrize('preference,default', PREFERENCES.items())
+def test_notification_preferences_default_and_preserve_explicit_choices(preference, default):
     item = {'id': 'owner', 'name': 'Creator', 'created_at': 1}
-    assert getattr(user_from_dynamodb(item), preference) is True
-    assert getattr(user_from_dynamodb({**item, TOPIC_STORAGE_NAMES.get(preference, preference): False}), preference) is False
-    assert UpdateUserDTO(**{preference: False}).get_changes() == {preference: False}
+    assert getattr(user_from_dynamodb(item), preference) is default
+    saved = {**item, TOPIC_STORAGE_NAMES.get(preference, preference): not default}
+    assert getattr(user_from_dynamodb(saved), preference) is not default
+    assert UpdateUserDTO(**{preference: not default}).get_changes() == {preference: not default}
 
 
 @pytest.mark.parametrize('preference', PREFERENCES)
@@ -42,7 +48,8 @@ def test_email_preferences_require_booleans(preference, invalid):
 
 @pytest.fixture
 def actions(monkeypatch):
-    owner = user_from_dynamodb({'id': 'owner', 'name': 'Creator', 'user_email_pk': 'owner@example.com', 'created_at': 1})
+    owner = user_from_dynamodb({'id': 'owner', 'name': 'Creator', 'user_email_pk': 'owner@example.com', 'created_at': 1,
+                                'notify_user_impressions': True, 'notify_article_impressions': True})
     actor = user_from_dynamodb({'id': 'actor', 'name': '<Actor>', 'username': 'actor',
                                 'permissions': ['root'], 'created_at': 1})
     resource = article_from_dynamodb({

@@ -1046,7 +1046,12 @@ def test_user_edit_update_and_fragment_endpoints_success_and_failure(root_user_c
     ]
     assert edit_doc('#delete-account #delete-account-form')
     assert not form('#delete-account-form')
-    assert len(form('#notifications input[type="checkbox"]:checked')) == 8
+    assert len(form('#notifications input[type="checkbox"]')) == 8
+    assert {item.attr('name') for item in form('#notifications input:checked').items()} == {
+        'notify_direct_messages', 'notify_article_status', 'notify_topic_articles', 'notify_article_comments',
+    }
+    assert form('label[for="notify_article_shares"]').text() == 'Shares of my articles'
+    assert form('label[for="notify_article_bookmarks"]').text() == 'New bookmarks on my articles'
     assert form('.tab-pane.active').attr('id') == 'personal-info'
     assert form('#personal-info [name="name"]') and form('#personal-info [name="avatar_action"]')
     assert form('#links [name="website"]') and form('#links [name="github_username"]')
@@ -2358,7 +2363,8 @@ def test_email_notification_preferences_and_manual_actions_end_to_end(guest_clie
 
     form = pq(get(owner, user_path + '/edit').text)
     for field in preferences:
-        assert form(f'#notifications input[name="{field}"]:checked')
+        assert form(f'#notifications input[name="{field}"]').is_(':checked') == (
+            field in ('notify_article_status', 'notify_topic_articles'))
     assert patch(guest_client, user_path, json={'notify_article_status': False}).status_code == 401
     assert patch(actor, user_path, json={'notify_article_status': False}).status_code == 403
     for invalid in (None, 'false', 0):
@@ -2389,6 +2395,7 @@ def test_email_notification_preferences_and_manual_actions_end_to_end(guest_clie
 
     assert post(admin, article_path + '/status', json={'status': 'published'}).status_code == 200
     emails()
+    assert patch(owner, user_path, json={'notify_article_impressions': True, 'notify_user_impressions': True}).status_code == 200
     for action, expected_count in (('like', 1), ('dislike', 0), ('dislike', 0), ('dislike', 1)):
         response = post(actor, article_path + '/impression', json={'action': action})
         assert response.status_code == 200, response.text
@@ -2540,6 +2547,7 @@ def test_engagement_endpoints_and_notifications_end_to_end(guest_client):
         assert post(guest_client, path + '/share-click', json=event).json() == {'recorded': False}
         assert get_dynamodb_article(item['id'])['shares_counts'][platform + '_share_click'] == 1
     seen |= set(directory.glob('*.eml'))
+    assert patch(owner, '/users/' + owner_id, json={'notify_article_shares': True}).status_code == 200
     comment_response = post(actor, path + '/comments', json={'text': 'A useful discussion.'})
     assert comment_response.status_code == 200, comment_response.text
     assert get_dynamodb_user(owner_id)['article_comments_received_count'] == 1
@@ -3140,6 +3148,7 @@ def test_presence_routes_all_account_updates_to_site_notifications_with_atomic_c
     assert get(receiver, '/notifications/history').json()['notifications'][0]['is_read'] is True
 
     # Other account notification types use the same online routing.
+    assert patch(receiver, f'/users/{receiver_id}', json={'notify_user_impressions': True}).status_code == 200
     followed = post(sender, f'/users/{receiver_id}/impression', json={'action': 'follow'})
     assert followed.status_code == 200, followed.text
     assert get(receiver, '/notifications/status').json()['unread_count'] == 1

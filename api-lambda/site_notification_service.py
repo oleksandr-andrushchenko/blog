@@ -11,13 +11,14 @@ from botocore.exceptions import ClientError
 
 from app_config import get_web_base_url
 from shared_utils import (
-    DynamoDBTransactionError, add_dynamodb_put_transact, add_dynamodb_update_transact,
+    DynamoDBTransactionError, NOTIFICATION_DEFAULTS, add_dynamodb_put_transact, add_dynamodb_update_transact,
     dynamodb_transact_write, get_dynamodb_item, get_dynamodb_table, utc_now,
 )
 from site_notifications import (
     NOTIFICATION_ACTION_ICONS, NOTIFICATION_ICONS, PRESENCE_INTERVAL_MS, is_online, notification_icon,
     notification_status, require_notification_user,
 )
+from topic_compat import TOPIC_STORAGE_NAMES
 from validation import validate_catalog_text
 from transaction_errors import is_transaction_conflict
 from web import HTTPException
@@ -38,6 +39,8 @@ def create_site_notification(user, preference, title, message, target_url, *, de
         raise ValueError("Unknown notification type")
     if action is not None and action not in NOTIFICATION_ACTION_ICONS.get(preference, {}):
         raise ValueError("Unknown notification action")
+    storage_field = TOPIC_STORAGE_NAMES.get(preference, preference)
+    default = NOTIFICATION_DEFAULTS[preference]
     title = validate_catalog_text(title)
     message = validate_catalog_text(message)
     detail = validate_catalog_text(detail) if detail else None
@@ -49,7 +52,8 @@ def create_site_notification(user, preference, title, message, target_url, *, de
         if get_dynamodb_item(partition, receipt_key, consistent_read=True):
             return {"created": False, "email": False}
         current = get_dynamodb_item(partition, "META", consistent_read=True)
-        if not current or current.get("status") != "active" or current.get("deletion_id") or not current.get(preference, True):
+        if (not current or current.get("status") != "active" or current.get("deletion_id")
+                or not current.get(storage_field, default)):
             return {"created": False, "email": False}
         now = utc_now()
         online = is_online(current, now)
@@ -70,9 +74,10 @@ def create_site_notification(user, preference, title, message, target_url, *, de
                                       deltas={"unread_notifications_count": 1, "notifications_revision": 1},
                                       add_updated_at=False)
         update = transacts[-1]["Update"]
+        guard = "(attribute_not_exists(#preference) OR #preference = :enabled)" if default else "#preference = :enabled"
         update["ConditionExpression"] = ("attribute_exists(pk) AND #status = :active AND attribute_not_exists(deletion_id) AND "
-                                         "(attribute_not_exists(#preference) OR #preference = :enabled) AND ")
-        update["ExpressionAttributeNames"].update({"#status": "status", "#preference": preference})
+                                         f"{guard} AND ")
+        update["ExpressionAttributeNames"].update({"#status": "status", "#preference": storage_field})
         update["ExpressionAttributeValues"].update({":active": "active", ":enabled": True})
         if "last_seen_at" in current:
             update["ConditionExpression"] += "last_seen_at = :seen"
