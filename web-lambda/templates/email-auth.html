@@ -2,11 +2,19 @@
 {% set meta_title = page_metadata.title %}
 {% set meta_robots = page_metadata.robots %}
 
+{% set back_url = return_url if linking else url('login', state=state, redirect_url=return_url if state is none else none) %}
+{% block breadcrumbs %}
+    {% with breadcrumbs=[("Home", url("index")), ("Integrations" if linking else "Sign in", back_url),
+                         (page_metadata.title, none)], nofollow_url=back_url %}
+        {% include "fragments/breadcrumbs.html" %}
+    {% endwith %}
+{% endblock %}
+
 {% block content %}
     <div class="row justify-content-center py-4">
         <section class="{{ ({"def": 12, "sm": 8, "md": 6, "lg": 5}) | col_classes }}" aria-labelledby="email-auth-heading">
             <div class="card card-body p-4">
-                <h1 class="h3 mb-3" id="email-auth-heading">{{ 'Connect an email login' if linking else 'Sign in with email' }}</h1>
+                <h1 class="h3 mb-3" id="email-auth-heading">{{ page_metadata.title }}</h1>
                 <p class="small mb-2" id="email-auth-status" role="status" hidden></p>
                 <form id="email-auth-form" method="post" novalidate class="d-grid gap-3">
                     <div>
@@ -34,7 +42,7 @@
                     <button class="btn btn-link btn-sm p-0" type="button" id="email-auth-resend" hidden><i class="bi bi-envelope-arrow-up me-1" aria-hidden="true"></i>Resend verification code</button>
                 </div>
                 <a class="small link-secondary align-self-start mt-3"
-                   href="{{ return_url if linking else url('login', state=state, redirect_url=return_url if state is none else none) }}">{{ 'Back to integrations' if linking else 'Other sign-in methods' }}</a>
+                   href="{{ back_url }}" rel="nofollow">{{ 'Back to integrations' if linking else 'Other sign-in methods' }}</a>
                 <noscript><p class="mt-3 mb-0">Enable JavaScript to use email sign-in</p></noscript>
             </div>
         </section>
@@ -48,6 +56,7 @@
       const form = document.getElementById('email-auth-form')
       const status = document.getElementById('email-auth-status')
       const heading = document.getElementById('email-auth-heading')
+      const breadcrumb = document.querySelector('main .breadcrumb [aria-current="page"]')
       const password = form.elements.password
       const code = form.elements.code
       const submit = form.querySelector('button[type="submit"]')
@@ -55,7 +64,7 @@
       const resend = document.getElementById('email-auth-resend')
       const views = [...document.querySelectorAll('[data-email-view]')]
       const steps = {
-        'sign-in': {title: linking ? 'Connect an email login' : 'Sign in with email', button: linking ? 'Connect email' : 'Sign in', password: 'current-password'},
+        'sign-in': {title: heading.textContent, button: linking ? 'Connect email' : 'Sign in', password: 'current-password'},
         'sign-up': {title: 'Create an email login', button: 'Send verification code', password: 'new-password'},
         'verify': {title: 'Verify your email', button: 'Verify email', code: true},
         'forgot-password': {title: 'Reset your password', button: 'Send reset code'},
@@ -83,6 +92,7 @@
         current = view
         const step = steps[view]
         heading.textContent = step.title
+        breadcrumb.textContent = step.title
         submitLabel.textContent = step.button
         for (const [input, enabled] of [[password, Boolean(step.password)], [code, Boolean(step.code)]]) {
           input.parentElement.hidden = !enabled

@@ -6,7 +6,7 @@
                 {% if loop.last or url is none %}
                     <li class="breadcrumb-item active" aria-current="page">{{ label }}</li>
                 {% else %}
-                    <li class="breadcrumb-item"><a href="{{ url }}"
+                    <li class="breadcrumb-item"><a href="{{ url }}"{% if url == nofollow_url | default(none) %} rel="nofollow"{% endif %}
                                                    class="link-body-emphasis text-decoration-none">{{ label }}</a></li>
                 {% endif %}
             {% endfor %}

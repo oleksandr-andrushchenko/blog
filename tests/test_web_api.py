@@ -902,6 +902,9 @@ def test_login_endpoint_success_and_wrong_method_failure(guest_client):
     assert success.status_code == 200
     assert "Continue with Google" in success.text
     assert "Continue with email" in success.text
+    crumbs = pq(success.text)('nav[aria-label="breadcrumb"]')
+    assert crumbs('a[href="/"]').text() == "Home"
+    assert crumbs('[aria-current="page"]').text() == "Sign in"
     assert "location" not in success.headers
     assert success.headers["X-Robots-Tag"] == "noindex, nofollow"
     assert success.headers["Cache-Control"] == "no-store"
@@ -909,6 +912,9 @@ def test_login_endpoint_success_and_wrong_method_failure(guest_client):
     email_page = get(guest_client, "/login", params={"provider": "COGNITO"}, allow_redirects=False)
     assert email_page.status_code == 200
     assert 'id="email-auth-form"' in email_page.text
+    crumbs = pq(email_page.text)('nav[aria-label="breadcrumb"]')
+    assert crumbs('a[href^="/login"][rel~="nofollow"]').text() == "Sign in"
+    assert crumbs('[aria-current="page"]').text() == "Sign in with email"
     assert email_page.headers["Referrer-Policy"] == "no-referrer"
     assert get(guest_client, "/login", params={"provider": "unknown"}, allow_redirects=False).status_code == 400
     assert post(guest_client, "/auth/email", json={}, headers={"Origin": "https://external.example"}).status_code == 403

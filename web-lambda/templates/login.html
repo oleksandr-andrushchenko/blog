@@ -2,11 +2,17 @@
 {% set meta_title = page_metadata.title %}
 {% set meta_robots = page_metadata.robots %}
 
+{% block breadcrumbs %}
+    {% with breadcrumbs=[("Home", url("index")), (page_metadata.title, none)] %}
+        {% include "fragments/breadcrumbs.html" %}
+    {% endwith %}
+{% endblock %}
+
 {% block content %}
     <div class="row justify-content-center py-4">
         <section class="{{ ({"def": 12, "sm": 8, "md": 6, "lg": 5, "xl": 4}) | col_classes }}" aria-labelledby="sign-in-heading">
             <div class="card card-body p-4">
-                <h1 class="h3 mb-3" id="sign-in-heading">Sign in</h1>
+                <h1 class="h3 mb-3" id="sign-in-heading">{{ page_metadata.title }}</h1>
                 <div class="d-grid gap-2">
                     {% for provider, label, icon in providers %}
                         <a class="btn btn-outline-primary text-start" rel="nofollow"
