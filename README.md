@@ -508,7 +508,7 @@ New preferences default to enabled. Emails follow successful persistence, skip s
 and inactive recipients, and never undo an action if delivery fails. Comment emails link to the comment's
 rendered anchor.
 
-The owner's profile includes given/received totals for article reactions, comments, blocks,
+The application tracks given and received totals for article reactions, comments, blocks,
 and sharing by channel. Share controls support WhatsApp, Telegram, X, Bluesky, Threads, Facebook,
 LinkedIn, Reddit, and email using the canonical page URL. Clicks count opening a sharing control; they
 do not establish that a post was sent. Confirmed Telegram/Threads posts are counted separately.

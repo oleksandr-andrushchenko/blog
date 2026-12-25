@@ -7,7 +7,6 @@
 
 {% set title = page_metadata.heading %}
 {% set meta_robots = page_metadata.robots %}
-{% set subtitle = page_metadata.subtitle %}
 {% set meta_title = page_metadata.title %}
 {% set meta_canonical_url = users_url(query=user_query, offset=None, absolute=True) %}
 {% set meta_desc = page_metadata.description %}
@@ -66,7 +65,6 @@
 
 {% block content %}
     <h1>{{ title }}</h1>
-    <p class="small text-secondary">{{ subtitle }}</p>
 
     {% include "fragments/user-filters.html" %}
 

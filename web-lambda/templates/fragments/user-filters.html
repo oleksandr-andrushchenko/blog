@@ -5,24 +5,15 @@
     <input type="hidden" name="type" value="{{ user_query.type }}">
     <input type="hidden" name="status" value="{{ user_query.status }}">
 
-    <div class="d-flex align-items-center gap-2">
-        <small class="text-secondary bi bi-sort-down"> Show:</small>
-        <div class="btn-group btn-group-sm" role="group" aria-label="Sort users">
-            {% set is_latest = user_query.type == UserQueryType.LATEST %}
-            <a href="{{ users_url(**user_query.get_dict({"type": None if is_latest else UserQueryType.LATEST, "offset": None})) }}"
-               class="btn {% if is_latest %}btn-dark active{% else %}btn-light{% endif %} bi bi-clock{{ "-fill" if is_latest else "" }}">
-                {{ UserQueryType.LATEST | title }} first
-            </a>
-            {% set is_popular = user_query.type == UserQueryType.POPULAR %}
-            <a href="{{ users_url(**user_query.get_dict({"type": None if is_popular else UserQueryType.POPULAR, "offset": None})) }}"
-               class="btn {% if is_popular %}btn-dark active{% else %}btn-light{% endif %} bi bi-heart{{ "-fill" if is_popular else "" }}">
-                {{ UserQueryType.POPULAR | title }} first
-            </a>
-        </div>
-    </div>
-    <div id="user-filter-options" class="filter-fields collapse d-md-block">
-        <div class="filter-controls d-flex flex-wrap align-items-center gap-3">
-            {% if cur_user and check_auth(cur_user, Permission.READ_NON_ACTIVE_USER) %}
+    {% if cur_user and check_auth(cur_user, Permission.READ_NON_ACTIVE_USER) %}
+        <button type="button" class="btn btn-light btn-sm collapsed"
+                data-bs-toggle="collapse" data-bs-target="#user-filter-options"
+                aria-expanded="false" aria-controls="user-filter-options">
+            <i class="bi bi-filter" aria-hidden="true"></i>
+            Filters{% if user_query.status != UserQueryDTO.DEFAULT_STATUS %} (1){% endif %}
+        </button>
+        <div id="user-filter-options" class="filter-fields collapse">
+            <div class="filter-controls d-flex flex-wrap align-items-center gap-3">
                 <div class="d-flex align-items-center gap-2">
                     <small class="text-secondary bi bi-toggle2-on"> Filter by status:</small>
                     <div class="btn-group btn-group-sm" role="group" aria-label="User status">
@@ -39,19 +30,25 @@
                         </a>
                     </div>
                 </div>
-            {% endif %}
-
-            {% if user_query.status != UserQueryDTO.DEFAULT_STATUS %}
-                <div>
+                {% if user_query.status != UserQueryDTO.DEFAULT_STATUS %}
                     <a href="{{ users_url(type=user_query.type) }}" class="btn btn-light btn-sm bi bi-x-lg"> Reset</a>
-                </div>
-            {% endif %}
+                {% endif %}
+            </div>
+        </div>
+    {% endif %}
+    <div class="d-flex align-items-center gap-2">
+        <small class="text-secondary bi bi-sort-down"> Show:</small>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Sort users">
+            {% set is_latest = user_query.type == UserQueryType.LATEST %}
+            <a href="{{ users_url(**user_query.get_dict({"type": None if is_latest else UserQueryType.LATEST, "offset": None})) }}"
+               class="btn {% if is_latest %}btn-dark active{% else %}btn-light{% endif %} bi bi-clock{{ "-fill" if is_latest else "" }}">
+                {{ UserQueryType.LATEST | title }} first
+            </a>
+            {% set is_popular = user_query.type == UserQueryType.POPULAR %}
+            <a href="{{ users_url(**user_query.get_dict({"type": None if is_popular else UserQueryType.POPULAR, "offset": None})) }}"
+               class="btn {% if is_popular %}btn-dark active{% else %}btn-light{% endif %} bi bi-heart{{ "-fill" if is_popular else "" }}">
+                {{ UserQueryType.POPULAR | title }} first
+            </a>
         </div>
     </div>
-    {% if (cur_user and check_auth(cur_user, Permission.READ_NON_ACTIVE_USER)) or user_query.status != UserQueryDTO.DEFAULT_STATUS %}
-        <button class="btn btn-sm btn-light d-md-none collapsed" type="button" data-bs-toggle="collapse"
-                data-bs-target="#user-filter-options" aria-expanded="false" aria-controls="user-filter-options">
-            <i class="bi bi-filter" aria-hidden="true"></i> Show filters
-        </button>
-    {% endif %}
 </form>

@@ -7,13 +7,11 @@ from user_utils import is_user_indexable, is_users_indexable
 def get_users_page_metadata(query, users):
     robots = robots_directive(is_users_indexable(query, users), nofollow=query.status != UserStatus.ACTIVE)
     if query.status != UserStatus.ACTIVE:
-        result = simple_metadata('Banned Users', subtitle='Browse banned user profiles', description='Browse banned user profiles.')
+        result = simple_metadata('Banned Users', description='Browse banned user profiles.')
         result['robots'] = robots
         return result
     popular = query.type == UserQueryType.POPULAR
-    result = simple_metadata('Popular Users' if popular else 'Latest Users',
-        subtitle=('Explore popular community members, visit their profiles, and discover the articles they share'
-                  if popular else 'Meet the newest members and explore their profiles and shared articles'),
+    result = simple_metadata('Popular Users' if popular else 'Users',
         description=('Discover popular members of the system design community and explore their public profiles and articles.'
                      if popular else 'Meet the newest members of the system design community and explore their public profiles and articles.'))
 

@@ -27,7 +27,7 @@
 {% set articles_icon = val_map[ArticleQueryType.LATEST]["icon"] %}
 {% set articles_title = ([val_map[article_query.type]["title"]] + [val_map[article_query.status]["title"]] + ["Articles"]) | select | join(" ") | title %}
 {% if article_query.type == ArticleQueryType.LATEST and article_query.status == ArticleStatus.PUBLISHED %}
-    {% set articles_title = "Recently Added Articles" %}
+    {% set articles_title = "Latest Articles" %}
 {% endif %}
 {% set meta_robots = page_metadata.robots %}
 {% set articles_subtitle = ([val_map[article_query.type]["subtitle"]] + [val_map[article_query.status]["subtitle"]] + ["Articles"]) | select | join(" ") | title %}
@@ -135,13 +135,9 @@
                         {% endif %}
                     </div>
 
-                    {% with extended=true, meta_class="mb-2" %}
+                    {% with extended=true %}
                         {% include "fragments/user-meta.html" %}
                     {% endwith %}
-
-                    {% if not banned_session %}
-                        {% include "fragments/engagement-statistics.html" %}
-                    {% endif %}
                 </div>
             </div>
         </div>

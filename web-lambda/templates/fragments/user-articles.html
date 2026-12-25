@@ -6,7 +6,13 @@
 
     {% if cur_user and check_auth(cur_user, Permission.READ_NON_PUBLISHED_ARTICLE, user) %}
         <div class="filter-toolbar d-flex flex-wrap align-items-center gap-2 gap-md-3 mb-3">
-            <div class="filter-fields collapse d-md-block" id="profile-article-filters">
+            <button type="button" class="btn btn-light btn-sm collapsed"
+                    data-bs-toggle="collapse" data-bs-target="#profile-article-filters"
+                    aria-expanded="false" aria-controls="profile-article-filters">
+                <i class="bi bi-filter" aria-hidden="true"></i>
+                Filters{% if article_query.status != ArticleStatus.PUBLISHED %} (1){% endif %}
+            </button>
+            <div class="filter-fields collapse" id="profile-article-filters">
                 <div class="filter-controls d-flex flex-wrap align-items-center gap-3">
                     <small class="text-secondary">Filter by status:</small>
 
@@ -38,11 +44,6 @@
                     {% endif %}
                 </div>
             </div>
-            <button type="button" class="btn btn-light btn-sm d-md-none collapsed"
-                    data-bs-toggle="collapse" data-bs-target="#profile-article-filters"
-                    aria-expanded="false" aria-controls="profile-article-filters">
-                <i class="bi bi-filter" aria-hidden="true"></i> Show filters
-            </button>
         </div>
     {% endif %}
 

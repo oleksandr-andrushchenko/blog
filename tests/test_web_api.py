@@ -265,6 +265,17 @@ def check_user(doc, followers_count: int, following_count: int, follow_control: 
     check_user_status(doc, activate_control=activate_control, ban_control=ban_control)
 
 
+def check_collapsed_filters(container, panel_id, visible):
+    toggle = container(f'button[data-bs-target="#{panel_id}"]')
+    filters = container("#" + panel_id)
+    if visible:
+        assert toggle.text() == "Filters" and toggle.attr("aria-expanded") == "false"
+        assert not toggle.has_class("d-md-none")
+        assert filters.has_class("collapse") and not filters.has_class("show") and not filters.has_class("d-md-block")
+    else:
+        assert not toggle and not filters
+
+
 def check_articles(doc, articles_count: int, unpublished_control: bool, rejected_control: bool, topics_control: bool,
                    popular_control: bool, article_aliases: list[str], css_id="articles"):
     main_el = doc("main")
@@ -282,6 +293,9 @@ def check_articles(doc, articles_count: int, unpublished_control: bool, rejected
         assert not articles_el
     form_el = main_el("form")
     profile_articles = main_el("#my-articles")
+    if profile_articles:
+        assert profile_articles("h2").eq(0).text() == "Latest Articles"
+        check_collapsed_filters(profile_articles, "profile-article-filters", unpublished_control)
     status_controls_el = profile_articles if profile_articles else (form_el if form_el else main_el)
     unpublished_el = status_controls_el('a[href*="status=unpublished"]')
     if unpublished_control:
@@ -324,13 +338,16 @@ def check_users(doc, users_count: int, banned_control: bool, popular_control: bo
         assert not users_el
     form_el = main_el("form")
     banned_el = form_el('a[href*="status=banned"]')
+    check_collapsed_filters(form_el, "user-filter-options", banned_control)
+    filters = form_el('#user-filter-options')
     if banned_control:
-        assert banned_el
+        assert filters('a[href*="status=banned"]')
     else:
         assert not banned_el
     popular_el = form_el('a[href*="popular"].bi-heart')
     if popular_control:
-        assert popular_el
+        assert main_el("h1").text() == "Users"
+        assert popular_el and not filters('[aria-label="Sort users"]')
     else:
         assert not popular_el
 
@@ -2515,10 +2532,9 @@ def test_engagement_endpoints_and_notifications_end_to_end(guest_client):
     assert post(guest_client, path + '/share-click', json={'channel': 'threads_publish', 'event_id': str(uuid.uuid4())}).status_code == 422
     assert get_dynamodb_user(owner_id)['article_shares_received_counts']['email_share_click'] == 1
     own_profile = pq(get(owner, '/users/' + owner_id).text)
-    assert own_profile('#engagement-heading button').attr('aria-expanded') == 'false'
-    assert own_profile('#community-activity').hasClass('collapse')
-    assert not own_profile('#community-activity').hasClass('show')
-    assert not pq(get(guest_client, '/users/' + owner_id).text)('#engagement-heading')
+    assert own_profile('.user-meta [title="Comments received count"]')
+    assert not own_profile('#engagement-heading, #community-activity')
+    assert not pq(get(guest_client, '/users/' + owner_id).text)('#engagement-heading, #community-activity')
     messages = [BytesParser(policy=policy.default).parsebytes(file.read_bytes()) for file in set(directory.glob('*.eml')) - seen]
     assert any(message['To'] == owner_data['email'] and message['Subject'] == 'New comment on your article' for message in messages)
     assert any(message['To'] == owner_data['email'] and message['Subject'] == 'Your article was shared' for message in messages)
