@@ -22,6 +22,7 @@ WEB_URL_ROUTES = WEB_AUTH_URL_ROUTES | {
     "new-article": "/articles/new",
     "articles": "/articles",
     "topics": "/topics",
+    "topics-a-z": "/topics-a-z",
     "topic": "/topics/{slug}",
     "categories": "/categories",
     "category": "/categories/{slug}",

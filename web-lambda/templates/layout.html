@@ -1,5 +1,5 @@
 {% set banned_session = cur_user and cur_user.status == UserStatus.BANNED %}
-{% set guest_engagement_enabled = not cur_user and request.scope.get('route_name') in ['index', 'articles', 'articles-by-slugs', 'article', 'article-by-slugs', 'topics', 'topic', 'categories', 'category', 'users', 'users-by-slugs', 'user', 'user-by-slug'] %}
+{% set guest_engagement_enabled = not cur_user and request.scope.get('route_name') in ['index', 'articles', 'articles-by-slugs', 'article', 'article-by-slugs', 'topics', 'topics-a-z', 'topic', 'categories', 'category', 'users', 'users-by-slugs', 'user', 'user-by-slug'] %}
 {% set integrations = integrations | default({}) %}
 {% set production = app_stage == "prod" %}
 {% set analytics_config = (google_analytics_id or "") | trim if production else "" %}
@@ -17,8 +17,8 @@
 {% set current_route = request.scope.get("route_name") %}
 {% set layout_assets = layout_assets | default({}) %}
 {% set articles_active = current_route in ["articles", "article", "edit-article", "articles-by-slugs", "article-by-slugs"] %}
-{% set categories_active = current_route in ["categories", "category", "edit-category"] %}
-{% set topics_active = current_route in ["topics", "topic", "edit-topic"] %}
+{% set categories_active = current_route in ["categories", "category", "new-category", "edit-category"] %}
+{% set topics_active = current_route in ["topics", "topics-a-z", "topic", "new-topic", "edit-topic"] %}
 {% set users_active = current_route in ["users", "users-by-slugs", "user", "edit-user", "user-by-slug"] %}
 {% set css_filenames = [
     static_url('vendor/bootstrap-5.3.7/bootstrap.min.css'),

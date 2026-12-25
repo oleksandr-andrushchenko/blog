@@ -133,6 +133,7 @@ def sitemap_entries(req):
     while topics := get_topics(TopicQueryDTO(limit=1000, offset=offset)):
         if not offset and is_topics_indexable(TopicQueryDTO(), topics):
             yield get_url(req, "topics", True), None
+            yield get_url(req, "topics-a-z", True), None
         for topic in topics:
             if is_topic_indexable(topic):
                 yield get_url(req, "topic", True, slug=topic.slug), None

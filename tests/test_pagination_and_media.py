@@ -134,7 +134,9 @@ def render():
 def test_sort_links_restart_pagination(render, template, metadata, data):
     html = render(template, page_metadata=metadata(data), **data)
     if template == "topics.html":
-        sort_links = [link.attrib for link in PyQuery(html)("#topic-sort a")]
+        links = PyQuery(html)("#topic-sort a")
+        assert links.filter('[href="/topics-a-z"]').text() == "A–Z"
+        sort_links = [link.attrib for link in links if link.attrib["href"] != "/topics-a-z"]
     elif template == "articles.html":
         sort_links = [link.attrib for link in PyQuery(html)('[aria-label="Sort articles"] a')]
     else:

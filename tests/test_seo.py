@@ -106,6 +106,7 @@ def test_sitemap_escapes_urls_paginates_topics_and_uses_real_dates(monkeypatch):
     for directory in ("topics", "categories"):
         assert f"https://example.com/{directory}?type=popular" not in urls
         assert f"https://example.com/{directory}?a=1&b=2" in urls
+    assert "https://example.com/topics-a-z?a=1&b=2" in urls
     assert "https://example.com/latest/queues/articles" in urls
     assert "https://example.com/topic/queues" in urls
     assert "https://example.com/topic/cache" not in urls
@@ -324,3 +325,26 @@ def test_topic_prefix_query_keeps_alphabetical_order_and_continuation(monkeypatc
     assert calls[0]["scan_index_forward"] is True
     assert calls[0]["exclusive_start_key"] == cursor
     assert shared_utils.decode_offset(topics[-1].offset) == cursor
+
+
+def test_topic_index_reads_only_names_and_keys_and_groups_by_display_name(monkeypatch):
+    cursor = {"pk": "POST_TAG#a", "sk": "META", "tag_name_sk": "a", "tag_type_pk": "POST_TAG"}
+    pages = iter([
+        {"Items": [{"name": "Azure", "tag_name_sk": "a"}, {"name": "3D", "tag_name_sk": "3d"}],
+         "LastEvaluatedKey": cursor},
+        {"Items": [{"name": "api", "tag_name_sk": "old__api"}, {"tag_name_sk": "база"}]},
+    ])
+    requests = []
+
+    def fetch(**kw):
+        requests.append(kw)
+        return next(pages)
+
+    monkeypatch.setattr(web_utils, "query_dynamodb_table", fetch)
+    groups = web_utils.get_topic_index()
+    assert list(groups) == ["#", "A", "Б"]
+    assert groups["A"] == [("api", "old__api"), ("Azure", "a")]
+    assert groups["Б"] == [("база", "база")]
+    assert [req["exclusive_start_key"] for req in requests] == [None, cursor]
+    assert all(req["index_name"] == "TAGS_BY_TYPE_NAME" and req["projection_expr"] == "#name, tag_name_sk"
+               and req["projection_names"] == {"#name": "name"} for req in requests)

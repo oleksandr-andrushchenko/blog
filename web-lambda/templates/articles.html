@@ -99,8 +99,10 @@
 {% endblock %}
 
 {% block content %}
-    <h1>{{ title }}</h1>
-    <p class="small text-secondary">{{ subtitle }}</p>
+    <h1{% if subtitle %} class="mb-0"{% endif %}>{{ title }}</h1>
+    {% if subtitle %}
+        <p class="small text-secondary">{{ subtitle }}</p>
+    {% endif %}
 
     {% include "fragments/article-filters.html" %}
     <script>

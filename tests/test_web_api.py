@@ -519,6 +519,21 @@ def test_public_html_compression(guest_client, encoding):
         assert "Content-Encoding" not in response.headers
 
 
+@pytest.mark.parametrize("path,action", [
+    ("/articles", "/articles/new"), ("/categories", "/new-category"),
+    ("/topics", "/new-topic"), ("/topics-a-z", "/new-topic"),
+])
+def test_listing_toolbar_creation_links(guest_client, regular_user_client, root_user_client, path, action):
+    selector = f'main .filter-toolbar a[href="{action}"]'
+    for client in (guest_client, regular_user_client, root_user_client):
+        response = client.get(WEB_TEST_BASE_URL + path, timeout=30)
+        assert response.status_code == 200
+        doc = pq(response.text)
+        show_link = client is root_user_client and path != "/articles"
+        assert len(doc(selector)) == int(show_link)
+        assert not doc("main h1 + p")
+
+
 def test_guest_user_get_articles(guest_client):
     doc = get_articles(guest_client)
     check_articles(doc, articles_count=0, unpublished_control=False, rejected_control=False, topics_control=True,
@@ -775,6 +790,7 @@ def test_legacy_article_endpoint_urls_preserve_method_and_redirect(
     "/articles-fragment",
     "/users-fragment",
     "/topics",
+    "/topics-a-z",
     "/categories",
     "/privacy-policy",
     "/rules",
@@ -793,6 +809,7 @@ def test_public_read_endpoints_allow_get_and_reject_guest_post(guest_client, pat
 @pytest.mark.parametrize("path, schema_type", [
     ("/", "WebSite"),
     ("/articles", "CollectionPage"),
+    ("/topics-a-z", "CollectionPage"),
     ("/users", "CollectionPage"),
     ("/latest/users", "CollectionPage"),
     ("/contacts", "ContactPage"),
@@ -899,6 +916,7 @@ def test_topics_page_type_is_in_metadata_and_heading(guest_client, topic_type, e
     schema = json.loads(doc('script[type="application/ld+json"]').text())
     assert expected_title.replace("Topics", "System Design Topics") in doc("head title").text()
     assert doc("main h1").text() == expected_title
+    assert doc('#topic-sort a[href="/topics-a-z"]').text() == "A–Z"
     assert "system design topics" in doc('meta[name="description"]').attr("content")
     assert schema["name"] == expected_title
     assert schema["url"].endswith(canonical_suffix)
@@ -1873,7 +1891,7 @@ def test_admin_page_sitemap_and_cache_endpoints_success_and_failure(guest_client
     sitemap = get(guest_client, "/sitemap.xml")
     assert sitemap.status_code == 200
     paths = {urlsplit(loc.text).path for loc in fromstring(sitemap.content).findall(".//{*}loc")}
-    assert "/topics" in paths
+    assert "/topics" in paths and "/topics-a-z" in paths
     for path in ("/articles", "/popular/articles", "/functional-topic/articles", "/popular/functional-topic/articles"):
         listing = get(guest_client, path)
         assert listing.status_code == 200
@@ -3653,6 +3671,11 @@ def test_empty_guides_survive_first_publication_and_count_once(guest_client):
     dynamodb_table.put_item(Item={'pk': 'POST_TAG_REDIRECT#' + alias, 'sk': 'META', 'redirect_to': topic})
     assert post(admin, '/topics', json={'name': alias}).status_code == 422
     assert not read('POST_TAG#' + alias)
+    directory = pq(get(guest_client, '/topics-a-z').text)
+    assert directory('link[rel="canonical"]').attr('href').endswith('/topics-a-z')
+    assert directory('a[aria-current="page"][href="/topics-a-z"]')
+    assert directory(f'section a[href="/topics/{quote(topic)}"]').text() == topic.capitalize().replace('-', ' ')
+    assert not directory(f'section a[href="/topics/{alias}"]')
     assert read('POST_TAG#' + topic)['posts_count'] == read('CATEGORY', category)['published_articles_count'] == 0
 
     for count in range(1, 4):

@@ -5,6 +5,11 @@
         <input type="hidden" name="type" value="popular">
     {% endif %}
     <div class="filter-toolbar d-flex flex-wrap align-items-center gap-2 gap-md-3">
+        {% if cur_user and cur_user.status == UserStatus.ACTIVE and check_auth(cur_user, Permission.UPDATE_CATEGORY) %}
+            <a class="btn btn-light btn-sm" href="{{ url('new-category') }}">
+                <i class="bi bi-plus-lg" aria-hidden="true"></i> Add category
+            </a>
+        {% endif %}
         {{ directory_filter_fields("category", "categories", "Categories", category_prefix,
                 url("categories", type="popular" if category_sort == "popular" else none)) }}
         <div id="category-sort"{% if category_prefix %} class="d-none"{% endif %}>

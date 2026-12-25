@@ -1,7 +1,7 @@
 from app_config import config
 from category_utils import is_categories_indexable, is_category_indexable
 from metadata_common import metadata_title, robots_directive, simple_metadata
-from query_dtos import TopicQueryType
+from query_dtos import TopicQueryDTO, TopicQueryType
 from topic_utils import is_topic_indexable, is_topics_indexable
 
 
@@ -33,11 +33,17 @@ def _catalog_metadata(entity, indexable):
     }
 
 
+def get_topic_index_page_metadata(groups):
+    return simple_metadata(
+        "Topics A–Z", description="Browse system design topics by name and jump to a guide and its related articles.",
+        indexable=is_topics_indexable(TopicQueryDTO(), groups), nofollow=False,
+    )
+
+
 def get_topics_page_metadata(query, topics=()):
     robots = robots_directive(is_topics_indexable(query, topics))
     if query is not None and query.prefix:
         result = simple_metadata('Search Topics',
-            subtitle='Find topics by prefix, in alphabetical order',
             description='Search system design topics by prefix to find engineering concepts and related articles.')
         result['title'] = metadata_title('Search System Design Topics')
         result["robots"] = robots
@@ -45,8 +51,6 @@ def get_topics_page_metadata(query, topics=()):
     popular = query is not None and query.type == TopicQueryType.POPULAR
     heading = 'Popular Topics' if popular else 'Topics'
     result = simple_metadata(heading,
-        subtitle=('Explore popular topics to find articles about the systems and engineering decisions that interest you'
-                  if popular else 'Explore topics to find articles about the systems and engineering decisions that interest you'),
         description=('Explore popular system design topics and discover articles about backend engineering, architecture, and production systems.'
                      if popular else 'Explore system design topics and discover articles about backend engineering, architecture, and production systems.'))
 
@@ -65,7 +69,6 @@ def get_categories_page_metadata(query, categories):
         result["robots"] = robots
         return result
     result = simple_metadata('Categories',
-        subtitle='Choose an engineering area to explore architecture, databases, distributed systems, and production practices',
         description='Find system design articles by category, including architecture, databases, distributed systems, cloud infrastructure, and reliability.')
 
     result['title'] = metadata_title('System Design Articles by Category')

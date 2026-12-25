@@ -1,16 +1,26 @@
 {% from "fragments/directory-filter-fields.html" import directory_filter_fields %}
+{% set limit = topics_query.limit if topics_query and topics_query.limit != TopicQueryDTO.DEFAULT_LIMIT else none %}
+{% if topics_query %}
 <form action="{{ url('topics') }}" method="get" aria-label="Filter topics" class="mb-4" id="topic-filters"
       data-url="{{ url('topics-fragment', absolute=True) }}">
     <input type="hidden" name="type" value="{{ topics_query.type }}">
-    {% if topics_query.limit != TopicQueryDTO.DEFAULT_LIMIT %}
-        <input type="hidden" name="limit" value="{{ topics_query.limit }}">
+    {% if limit %}
+        <input type="hidden" name="limit" value="{{ limit }}">
     {% endif %}
-
-    <div class="filter-toolbar d-flex flex-wrap align-items-center gap-2 gap-md-3">
-        {{ directory_filter_fields("topic", "topics", "Topics", topics_query.prefix,
-                url("topics", type=topics_query.type if topics_query.type != TopicQueryDTO.DEFAULT_TYPE else none,
-                    limit=topics_query.limit if topics_query.limit != TopicQueryDTO.DEFAULT_LIMIT else none)) }}
-        <div id="topic-sort"{% if topics_query.prefix %} class="d-none"{% endif %}>
+{% endif %}
+    <div class="filter-toolbar d-flex flex-wrap align-items-center gap-2 gap-md-3{% if not topics_query %} mb-4{% endif %}">
+        {% if cur_user and cur_user.status == UserStatus.ACTIVE
+              and check_auth(cur_user, Permission.READ_TOPIC) and check_auth(cur_user, Permission.UPDATE_TOPIC) %}
+            <a class="btn btn-light btn-sm" href="{{ url('new-topic') }}">
+                <i class="bi bi-plus-lg" aria-hidden="true"></i> Add topic
+            </a>
+        {% endif %}
+        {% if topics_query %}
+            {{ directory_filter_fields("topic", "topics", "Topics", topics_query.prefix,
+                    url("topics", type=topics_query.type if topics_query.type != TopicQueryDTO.DEFAULT_TYPE else none,
+                        limit=limit)) }}
+        {% endif %}
+        <div id="topic-sort"{% if topics_query and topics_query.prefix %} class="d-none"{% endif %}>
             <div class="d-flex flex-wrap align-items-center gap-2">
                 <small class="text-secondary bi bi-sort-down d-none d-sm-inline"> Show:</small>
                 <div class="btn-group btn-group-sm" role="group" aria-label="Sort topics">
@@ -18,15 +28,18 @@
                         (TopicQueryType.ALPHABETICAL, "Alphabetical", "sort-alpha-down", "btn-secondary"),
                         (TopicQueryType.POPULAR, "Popular first", "star", "btn-primary")
                     ] %}
-                        <a href="{{ url('topics', type=None if sort == TopicQueryDTO.DEFAULT_TYPE else sort,
-                                        limit=topics_query.limit if topics_query.limit != TopicQueryDTO.DEFAULT_LIMIT else None) }}"
-                           class="btn {{ active_class ~ ' active' if topics_query.type == sort else 'btn-light' }}"
-                           {% if topics_query.type == sort %}aria-current="true"{% endif %}>
-                            <i class="bi bi-{{ icon }}" aria-hidden="true"></i> {{ label }}
+                        {% set active = topics_query and topics_query.type == sort %}
+                        <a href="{{ url('topics', type=none if sort == TopicQueryDTO.DEFAULT_TYPE else sort, limit=limit) }}"
+                           class="btn {{ active_class ~ ' active' if active else 'btn-light' }}"
+                           {% if active %}aria-current="true"{% endif %}>
+                            <i class="bi bi-{{ icon }} d-none d-sm-inline" aria-hidden="true"></i> {{ label }}
                         </a>
                     {% endfor %}
+                    <a href="{{ url('topics-a-z') }}" aria-label="Topics A–Z"
+                       class="btn text-nowrap {{ 'btn-light' if topics_query else 'btn-secondary active' }}"
+                       {% if not topics_query %}aria-current="page"{% endif %}>A–Z</a>
                 </div>
             </div>
         </div>
     </div>
-</form>
+{% if topics_query %}</form>{% endif %}

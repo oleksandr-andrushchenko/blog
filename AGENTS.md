@@ -285,6 +285,8 @@
   API topic fragment directly. Keep normalized prefixes, stale-request guards, and pagination replacement consistent.
   The directory defaults to alphabetical order. Existing newest-first URLs and cursors remain valid.
   Prefix search is covered by `tests/test_topic_search_ui.cjs`.
+- Keep Topics A–Z crawlable without pagination or JavaScript. Read only names and existing topic keys
+  from `TAGS_BY_TYPE_NAME`, group by display name, and preserve legacy keys in guide links.
 - Category directory prefix search uses the shared category cards and a private, no-store API fragment. Match
   display names or slugs case-insensitively, and preserve the selected sort when clearing a prefix. Popularity
   orders by published article count with alphabetical ties. Filtered directory pages use the unfiltered canonical URL.

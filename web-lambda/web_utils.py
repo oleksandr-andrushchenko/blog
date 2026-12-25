@@ -181,6 +181,31 @@ def listing_indexing_sample_count(query):
         return None
 
 
+def get_topic_index():
+    """Group public display names while retaining the original topic keys."""
+    entries = []
+    cursor = None
+    while True:
+        page = query_dynamodb_table(
+            index_name="TAGS_BY_TYPE_NAME", key_condition_expr=Key("tag_type_pk").eq("POST_TAG"),
+            projection_expr="#name, tag_name_sk", projection_names={"#name": "name"},
+            exclusive_start_key=cursor, scan_index_forward=True,
+        )
+        for item in page.get("Items", []):
+            slug = item["tag_name_sk"]
+            name = (item.get("name") or "").strip() or slug
+            entries.append((name, slug))
+        cursor = page.get("LastEvaluatedKey")
+        if not cursor:
+            break
+
+    groups = {}
+    for name, slug in sorted(entries, key=lambda entry: (entry[0].casefold(), entry[1])):
+        initial = name[0].upper() if name[0].isalpha() else "#"
+        groups.setdefault(initial, []).append((name, slug))
+    return groups
+
+
 def get_topics_by_slugs(slugs):
     """Keep missing positions and resolve legacy redirects for filter labels."""
     unique_slugs = dict.fromkeys(slugs)

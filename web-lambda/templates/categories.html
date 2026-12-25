@@ -47,12 +47,7 @@
 {% endblock %}
 
 {% block content %}
-    <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-2">
-        <h1 class="mb-0">{{ title }}</h1>
-        {% if cur_user and cur_user.status == UserStatus.ACTIVE and check_auth(cur_user, Permission.UPDATE_CATEGORY) %}
-            <a class="btn btn-dark" href="{{ url('new-category') }}"><i class="bi bi-plus-lg"></i> New category</a>
-        {% endif %}
-    </div>
+    <h1{% if popular %} class="mb-0"{% endif %}>{{ title }}</h1>
     {% if popular %}
         <p class="small text-secondary">{{ page_metadata.subtitle }}</p>
     {% endif %}

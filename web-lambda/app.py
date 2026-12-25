@@ -25,7 +25,8 @@ from article_metadata import (
 from catalog_content import CatalogGuide
 from catalog_metadata import (
     get_categories_page_metadata, get_category_page_metadata, get_edit_category_page_metadata,
-    get_edit_topic_page_metadata, get_new_guide_page_metadata, get_topic_page_metadata, get_topics_page_metadata,
+    get_edit_topic_page_metadata, get_new_guide_page_metadata, get_topic_index_page_metadata,
+    get_topic_page_metadata, get_topics_page_metadata,
 )
 from page_metadata import (
     get_contacts_page_metadata, get_earn_page_metadata, get_index_page_metadata, get_policy_page_metadata,
@@ -82,7 +83,7 @@ from web_deps import (
 from web_utils import (
     drop_token_cookie, find_redirect, redirect_creator_link, redirect_with_query, get_redirect_url,
     optional_site_statistics, get_article_listing, listing_indexing_sample_count, get_topics_by_slugs, get_related_topics,
-    get_related_categories, get_latest_article_comments, get_user_activities,
+    get_related_categories, get_latest_article_comments, get_topic_index, get_user_activities,
 )
 from creator_integrations import creator_integration_links
 from site_socials import website_social_links
@@ -166,7 +167,7 @@ app.add_url_route(WEB_URL_ROUTES["static-file"], "static-file")
 # Keep auth handoffs, private messages and editing forms outside compression.
 PUBLIC_HTML_ROUTES = {
     "index", "articles", "articles-by-slugs", "article", "article-by-slugs",
-    "categories", "category", "topics", "topic",
+    "categories", "category", "topics", "topics-a-z", "topic",
     "users", "users-by-slugs", "user", "user-by-slug", "contacts", "policy", "rules", "terms",
     "account-deletion", "earn",
 }
@@ -493,6 +494,16 @@ async def new_article(cur_user: CurUserDep) -> str:
 @route("get", "articles", response_class=HTMLResponse)
 async def articles(query_dto: ArticleListingQueryDep, cur_user: OptCurUserDep) -> str:
     return await _articles(query_dto, cur_user)
+
+
+@route("get", "topics-a-z", response_class=HTMLResponse)
+async def topics_a_z(cur_user: OptCurUserDep) -> str:
+    groups = await to_thread(get_topic_index)
+    return get_html_content("topics-a-z.html", {
+        "page_metadata": get_topic_index_page_metadata(groups),
+        "groups": groups,
+        "cur_user": cur_user,
+    })
 
 
 @route("get", "topics", response_class=HTMLResponse)

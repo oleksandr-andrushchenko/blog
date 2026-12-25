@@ -41,10 +41,7 @@ def get_articles_page_metadata(query, articles, *, category=None, topic=None, to
              'The newest articles about system design, backend engineering, and production systems')
     if category_context:
         scope += f' in {category_context}'
-    subtitle = guide or (scope if subject else
-                        'Browse system design articles ranked by community feedback' if order else
-                        'Explore the newest articles about architecture, databases, distributed systems, and production practices')
-    result = simple_metadata(heading, subtitle=subtitle,
+    result = simple_metadata(heading, subtitle=guide if single_entity else '',
                              description=description_summary(saved_meta or scope, guide if not saved_meta else ''))
     count = None
     if query.status == ArticleStatus.PUBLISHED:

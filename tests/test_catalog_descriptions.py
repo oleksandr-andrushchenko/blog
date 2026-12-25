@@ -103,6 +103,7 @@ def test_collection_uses_visible_description_and_separate_search_summary():
     assert result['description'] == COPY['meta_description']
     intersection = get_articles_page_metadata(ArticleQueryDTO(category='data', topics=['replication']), [],
                                               category=category, topic=topic)
+    assert not intersection['subtitle']
     assert intersection['description'] != COPY['meta_description']
     assert 'Replication' in intersection['description'] and 'Data' in intersection['description']
 
@@ -110,7 +111,7 @@ def test_collection_uses_visible_description_and_separate_search_summary():
 def test_recent_topic_copy_and_complete_sentence_summary():
     result = get_topics_page_metadata(TopicQueryDTO())
     assert result['heading'] == 'Topics'
-    assert result['subtitle'] != result['heading']
+    assert not result['subtitle'] and result['description']
     sentence = 'An explanation ' + 'with context ' * 25 + 'and its conclusion.'
     assert description_summary(sentence, 'Extra detail.') == sentence
     assert description_summary('<p>First.</p><p>Second.</p>') == 'First. Second.'
