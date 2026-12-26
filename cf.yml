@@ -1522,6 +1522,38 @@ Resources:
           CookiesConfig:
             CookieBehavior: none
 
+  # Generated sitemap filenames are reused. Bound edge freshness independently
+  # of the viewer Cache-Control header and the generator's exact-path invalidations.
+  SitemapCachePolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name: !Sub "${AWS::StackName}-sitemap-cache"
+        MinTTL: 0
+        DefaultTTL: 300
+        MaxTTL: 300
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingGzip: true
+          EnableAcceptEncodingBrotli: true
+          QueryStringsConfig:
+            QueryStringBehavior: none
+          HeadersConfig:
+            HeaderBehavior: whitelist
+            Headers: [ Origin ]
+          CookiesConfig:
+            CookieBehavior: none
+
+  SitemapResponseHeadersPolicy:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub "${AWS::StackName}-sitemap-headers"
+        CustomHeadersConfig:
+          Items:
+            - Header: Cache-Control
+              Value: public, max-age=0, must-revalidate
+              Override: true
+
   S3OriginRequestPolicy:
     Type: AWS::CloudFront::OriginRequestPolicy
     Properties:
@@ -1571,6 +1603,23 @@ Resources:
           CachePolicyId: !Ref S3CachePolicy
           OriginRequestPolicyId: !Ref S3OriginRequestPolicy
           ResponseHeadersPolicyId: !Ref StaticResponseHeadersPolicy
+        CacheBehaviors:
+          - PathPattern: sitemap.xml
+            TargetOriginId: s3Origin
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [ GET, HEAD ]
+            CachedMethods: [ GET, HEAD ]
+            Compress: true
+            CachePolicyId: !Ref SitemapCachePolicy
+            ResponseHeadersPolicyId: !Ref SitemapResponseHeadersPolicy
+          - PathPattern: sitemap-*.xml
+            TargetOriginId: s3Origin
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [ GET, HEAD ]
+            CachedMethods: [ GET, HEAD ]
+            Compress: true
+            CachePolicyId: !Ref SitemapCachePolicy
+            ResponseHeadersPolicyId: !Ref SitemapResponseHeadersPolicy
         ViewerCertificate:
           AcmCertificateArn: !Ref CertificateArn
           SslSupportMethod: sni-only

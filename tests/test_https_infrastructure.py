@@ -53,6 +53,30 @@ def test_web_edge_preserves_gateway_domain_and_disables_page_and_error_caching()
     assert static['DefaultCacheBehavior']['CachePolicyId'] == {'Ref': 'S3CachePolicy'}
 
 
+def test_sitemap_index_and_parts_have_short_edge_caching_and_viewer_revalidation():
+    resources = yaml.load((ROOT / 'cf.yml').read_text(), Loader=CloudFormationLoader)['Resources']
+    static = resources['CloudFrontDistribution']['Properties']['DistributionConfig']
+    default = static['DefaultCacheBehavior']
+    assert default['ResponseHeadersPolicyId'] == {'Ref': 'StaticResponseHeadersPolicy'}
+    behaviors = static['CacheBehaviors']
+    assert {item['PathPattern'] for item in behaviors} == {'sitemap.xml', 'sitemap-*.xml'}
+    for item in behaviors:
+        assert item['TargetOriginId'] == default['TargetOriginId']
+        assert item['ViewerProtocolPolicy'] == 'redirect-to-https'
+        assert item['AllowedMethods'] == ['GET', 'HEAD']
+        assert item['Compress'] is True
+        assert item['CachePolicyId'] == {'Ref': 'SitemapCachePolicy'}
+        assert item['ResponseHeadersPolicyId'] == {'Ref': 'SitemapResponseHeadersPolicy'}
+
+    cache = resources['SitemapCachePolicy']['Properties']['CachePolicyConfig']
+    assert cache['MinTTL'] == 0
+    assert cache['DefaultTTL'] == cache['MaxTTL'] == 300
+    headers = resources['SitemapResponseHeadersPolicy']['Properties']['ResponseHeadersPolicyConfig']
+    assert headers['CustomHeadersConfig']['Items'] == [
+        {'Header': 'Cache-Control', 'Value': 'public, max-age=0, must-revalidate', 'Override': True},
+    ]
+
+
 def test_web_certificate_is_exported_and_required_before_main_deploy(tmp_path):
     template = yaml.load((ROOT / 'cf-cert.yml').read_text(), Loader=CloudFormationLoader)
     certificate = template['Resources']['Certificate']['Properties']

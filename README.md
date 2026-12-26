@@ -491,6 +491,11 @@ current permission before writing. It processes one invocation at a time and log
 The local API runs this work in a single background thread. Production requires `SITEMAP_FUNCTION_NAME`,
 provided by CloudFormation; asynchronous function-error retries are disabled.
 
+If Utils cannot confirm that a request reached the worker, check the current sitemap and worker logs
+before submitting another request. The link can still show the previous generation. CloudFront caches
+the sitemap index and numbered parts for at most five minutes and requires browsers to revalidate them.
+Generation still requests invalidation only for the exact files it wrote. Other assets keep their existing cache policy.
+
 Infrastructure and API/static changes must be deployed together when deployment is explicitly requested.
 The sitemap worker shares `ApiFuncS3Key`, so subsequent API bundle updates also require an infrastructure
 update to refresh the worker. No credentials, webhook registrations, deployment, or live posts are created

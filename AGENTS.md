@@ -428,6 +428,7 @@
   and sitemap generation. Keep web copy in the web Lambda and sitemap traversal in `api-lambda/sitemap_generation.py`.
 - Sitemap generation returns 202 and runs in `sitemap_handler.handler`. Its worker shares the API artifact; refreshing
   that worker after API bundle changes requires an explicitly authorized infrastructure update.
+  Keep the index and numbered XML parts on the five-minute CloudFront policy with browser revalidation.
 - Google sitemap submission uses the Search Console Domain property configured by
   `GOOGLE_SEARCH_CONSOLE_SITE_URL` in production because the sitemap is served on the static subdomain.
   A successful OAuth token exchange does not establish property access. For a submission 403,
