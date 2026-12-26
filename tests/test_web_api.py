@@ -3589,9 +3589,13 @@ def test_article_provenance_is_validated_persisted_and_kept_out_of_public_conten
     '/articles?topics=openai-gpt-image-2-0-и-2-5-одинаковый-оригинал-и-один-промпт',
     '/articles/日本語?topics=café&next=%2Ftags#résultats',
     '/articles?topics=openai-gpt-image-%D0%B8&limit=10',
+    '/' + '学' * 227 + 'abcd',  # Exactly 2048 characters after encoding.
+    '/' + '学' * 227 + 'abcde',
 ])
 def test_auth_handoffs_encode_unicode_return_urls_without_double_encoding(endpoint, destination):
     expected = quote(destination, safe="/#%[]=:;$&()+,!?*@'~")
+    if len(expected) > 2048:
+        expected = '/'
     client = get_guest_client()
     params = {'redirect_url': destination}
     if endpoint == '/login':

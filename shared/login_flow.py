@@ -58,7 +58,8 @@ def return_url(value):
     if any(key == 'offset' for key, _ in query):
         value = parsed._replace(query=urlencode([(key, item) for key, item in query if key != 'offset'])).geturl()
     # Cookies and Location headers require ASCII; preserve existing URL escapes.
-    return quote(value, safe="/#%[]=:;$&()+,!?*@'~")
+    encoded = quote(value, safe="/#%[]=:;$&()+,!?*@'~")
+    return encoded if len(encoded) <= 2048 else '/'
 
 
 def browser_cookie(response, value=None):
