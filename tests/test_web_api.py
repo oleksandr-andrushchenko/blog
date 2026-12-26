@@ -1841,6 +1841,9 @@ def test_admin_page_sitemap_and_cache_endpoints_success_and_failure(guest_client
         assert form.siblings('.btn-group')('button[data-project-disconnect]').attr('aria-label')
         assert form('.input-group-text').text() == 'hrs'
     assert grid('#upsert-redirect-form')
+    result = grid('#generate-sitemap-form #sitemap-result[hidden] a')
+    assert result.attr('href') == f'{WEB_TEST_BASE_URL}/sitemap.xml'
+    assert result.text() == 'View current sitemap'
     utils_failure = get(guest_client, "/utils")
     assert utils_failure.status_code == 401
     assert utils_failure.headers["Cache-Control"] == "private, no-store"

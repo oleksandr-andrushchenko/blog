@@ -1,5 +1,8 @@
 const assert = require("node:assert/strict")
+const {readFileSync} = require("node:fs")
+const {join} = require("node:path")
 const test = require("node:test")
+const {runInNewContext} = require("node:vm")
 const {installFormSubmit} = require("./form_ui_harness.cjs")
 const flush = () => new Promise(resolve => setImmediate(resolve))
 const reply = (body = {}, status = 200) => ({ok: status < 400, status, json: async () => body})
@@ -18,6 +21,41 @@ function setup({fields = [{name: "text", value: "A message", required: true}], o
   const validator = context.handleFormSubmit("#form", options.url || "/messages/peer", options)
   return {form, fields, button, requests, validator, submit: () => form.listeners.submit({preventDefault() {}})}
 }
+
+test("sitemap requests distinguish missing confirmation from acceptance and rejection without retrying", async () => {
+  const page = readFileSync(join(__dirname, "../web-lambda/templates/utils.html"), "utf8")
+  const source = page.split('id="generate-sitemap-form"')[1].match(/<script>([\s\S]*?)<\/script>/)[1]
+  const result = {hidden: true}
+  let options
+  runInNewContext(source.replace(/\{\{.*?\}\}/, '"/generate-sitemap"'), {
+    document: {
+      addEventListener: (_event, init) => init(),
+      getElementById: id => id === "sitemap-result" ? result : null,
+    },
+    handleFormSubmit: (_selector, url, callbacks) => {options = {url, ...callbacks}},
+  })
+  const responses = [
+    {...reply({}, 0), ok: false}, reply({}, 504), {...reply({}, 202), ok: false},
+    reply({status: "accepted"}, 202), reply({}, 401), reply({details: "Permission denied"}, 403),
+  ]
+  const app = setup({fields: [], options, handler: () => responses.shift()})
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await app.submit()
+    assert.equal(app.requests.length, attempt)
+    assert.match(app.form.statusDiv.textContent, /couldn’t confirm.*check the sitemap before trying again/)
+    assert.equal(result.hidden, false)
+  }
+  await app.submit()
+  assert.match(app.form.statusDiv.innerHTML, /Request accepted/)
+  assert.equal(result.hidden, false)
+  await app.submit()
+  assert.match(app.form.statusDiv.textContent, /logged in/)
+  assert.equal(result.hidden, true)
+  await app.submit()
+  assert.match(app.form.statusDiv.textContent, /Permission denied/)
+  assert.equal(result.hidden, true)
+  assert.equal(app.requests.length, 6)
+})
 
 test("missing validation library sends values to API and shows its errors without native validation", async () => {
   const field = {name: "text", value: "x".repeat(5001), attrs: {maxlength: "5000"},
@@ -114,13 +152,10 @@ test("a cancelled pre-submit hook sends nothing and does not show a false failur
 })
 
 test("article form constraints allow content above 10000 characters and agree with the API limit", async () => {
-  const {readFileSync} = require("node:fs")
-  const {join} = require("node:path")
   const template = readFileSync(join(__dirname, "../web-lambda/templates/fragments/article-form.html"), "utf8")
   const textarea = template.match(/<textarea[^>]*id="content"[^>]*>/)[0]
   assert.doesNotMatch(textarea, /\b(?:required|minlength|maxlength)\b/)
   const contentRules = template.match(/content: (\[[^\n]+\])/)[1]
-  const {runInNewContext} = require("node:vm")
   const rules = runInNewContext(contentRules)
   assert.equal(rules.find(rule => rule.rule === "minLength").value, 5000)
   assert.equal(rules.find(rule => rule.rule === "maxLength").value, 100000)

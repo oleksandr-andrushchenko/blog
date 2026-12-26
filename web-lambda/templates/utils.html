@@ -34,6 +34,11 @@
                     </p>
 
                     <form id="generate-sitemap-form" novalidate>
+                        <div class="form-status alert d-none" role="alert"></div>
+                        <p id="sitemap-result" hidden>
+                            <a href="{{ static_url('sitemap.xml', absolute=True) }}" target="_blank"
+                               rel="nofollow noopener noreferrer">View current sitemap</a>
+                        </p>
                         <button class="btn btn-dark" type="submit">
                             <i class="bi bi-diagram-3" aria-hidden="true"></i> Generate sitemap
                         </button>
@@ -41,9 +46,20 @@
 
                     <script>
                       document.addEventListener("DOMContentLoaded", () => {
+                        const result = document.getElementById("sitemap-result")
                         handleFormSubmit("#generate-sitemap-form", {{ url("generate-sitemap", absolute=True) | tojson }}, {
                           method: "POST",
-                          onSuccess: (res) => `Sitemap generation queued. Check the sitemap after processing: <a href="${res.sitemap_url}" target="_blank" rel="nofollow noopener noreferrer">${res.sitemap_url}</a>`,
+                          beforeSubmit: () => {result.hidden = true},
+                          onSuccess: () => {
+                            result.hidden = false
+                            return "Request accepted. The sitemap will update when generation finishes."
+                          },
+                          onError: error => {
+                            if (error.status === 0 || error.status === 202 || error.status >= 500) {
+                              result.hidden = false
+                              return "We couldn’t confirm whether generation started. Wait a few minutes, then check the sitemap before trying again."
+                            }
+                          },
                         })
                       })
                     </script>
