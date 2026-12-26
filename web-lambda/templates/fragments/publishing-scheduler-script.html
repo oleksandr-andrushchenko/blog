@@ -114,7 +114,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         return
     }
     const labels = {scheduled: 'Scheduled', paused: 'Paused', running: 'Publishing', setup_failed: 'Retry needed',
-                    overdue: 'Overdue', unconfirmed: 'Needs review'}
+                    overdue: 'Overdue', unconfirmed: 'Needs review', needs_rebooking: 'Reschedule'}
     for (const button of article.querySelectorAll('[data-schedule-publication]')) {
         const provider = button.dataset.scheduleProvider
         const account = accounts[provider]
@@ -129,6 +129,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             label.textContent = job ? labels[job.state] : 'Schedule'
             message(job?.state === 'scheduled' ? 'Scheduled for ' + date.format(job.scheduled_at) : '')
             if (!job || job.state === 'running') return
+            if (job.state === 'needs_rebooking') {
+                message('Check the Pinterest board in Utils, cancel this schedule and book again.')
+            }
             if (job.state === 'unconfirmed') message('Check the destination before scheduling again')
             const addAction = (action, text, confirmation) => {
                 const control = document.createElement('button')

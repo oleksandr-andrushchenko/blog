@@ -23,6 +23,34 @@ function element() {
   }
 }
 
+test('a changed Pinterest board keeps the schedule visible with only a cancellation action', async () => {
+  const template = readFileSync(join(__dirname, '../web-lambda/templates/fragments/publishing-scheduler-script.html'), 'utf8')
+  const script = template.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/{{.*?}}/g, '"/PROVIDER"')
+  const actions = []
+  const status = {append: button => actions.push(button.textContent)}
+  const label = {}
+  const button = {...element(), dataset: {scheduleProvider: 'pinterest'}, querySelector: () => label,
+    closest: () => ({querySelector: () => status})}
+  const article = {dataset: {articleScheduling: '/schedule'}, querySelectorAll: () => [button]}
+  let init
+  runInNewContext(script, {
+    AbortSignal,
+    document: {
+      addEventListener: (_event, callback) => {init = callback},
+      querySelectorAll: () => [], querySelector: () => article, createElement: element,
+    },
+    fetch: async () => ({ok: true, json: async () => ({
+      accounts: {pinterest: {can_schedule: false, job: {state: 'needs_rebooking'}}},
+    })}),
+  })
+  await init()
+  assert.equal(button.hidden, false)
+  assert.equal(button.disabled, true)
+  assert.equal(label.textContent, 'Reschedule')
+  assert.match(status.textContent, /Pinterest board.*cancel.*book again/)
+  assert.deepEqual(actions, ['Cancel schedule'])
+})
+
 for (const provider of ['telegram', 'threads', 'linkedin', 'pinterest']) {
   for (const connected of [false, true]) {
     test(`${provider} ${connected ? "connected" : "disconnected"} style survives errors and follows disconnects`, async () => {

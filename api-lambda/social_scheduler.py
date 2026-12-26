@@ -210,7 +210,7 @@ def preview(provider, actor, article):
     if pointer:
         job = _read((_account(provider)[0], pointer['job_id']))
         if job:
-            return _job_status(job, account)
+            return _job_status(provider, job, account)
     return {'scheduled_at': _next_slot(account)}
 
 
@@ -253,10 +253,20 @@ def book(provider, actor, article, expected_slot):
     return {'job_id': job_id, 'scheduled_at': slot, 'state': 'scheduled' if armed else 'setup_failed'}
 
 
-def _job_status(job, account):
+def _board_issue(job, connection):
+    if not job.get('board_id') or job['board_id'] != connection.get('board_id'):
+        # A continuation may already have reached the provider.
+        return 'unconfirmed' if job.get('continuation_pending') else 'needs_rebooking'
+    return None
+
+
+def _job_status(provider, job, account):
     state = job['state']
-    if state in ('scheduled', 'setup_failed') and not _current(job, account):
-        state = 'paused'
+    if state in ('scheduled', 'setup_failed'):
+        if not _current(job, account):
+            state = 'paused'
+        if provider == 'pinterest':
+            state = _board_issue(job, _read(connection_key(provider))) or state
     if state == 'running' and int(job.get('started_at', 0)) + RUN_TIMEOUT <= utc_now():
         state = 'unconfirmed'
     if state == 'scheduled' and int(job['run_at']) + 5 * MINUTE <= utc_now():
@@ -280,17 +290,22 @@ def overview(actor, article=None):
             )
             pointer = _read((key[0], 'ARTICLE#' + article.id))
             if pointer and (job := _read((key[0], pointer['job_id']))):
-                settings['job'] = _job_status(job, account)
+                settings['job'] = _job_status(provider, job, account)
         accounts[provider] = settings
     return {'accounts': accounts}
 
 
 def _reconcile(provider):
+    connection = _read(connection_key(provider)) if provider == 'pinterest' else None
     for previous in _query(provider, 'PENDING#'):
-        if previous['state'] in ('running', 'unconfirmed'):
+        if previous['state'] in ('running', 'unconfirmed', 'needs_rebooking'):
             continue
         account = _read(_account(provider))
         job_id = previous['sk']
+        if connection is not None and (issue := _board_issue(previous, connection)):
+            _finish_job(provider, previous, issue)
+            _disarm(job_id, previous)
+            continue
         if _current(previous, account) and previous['state'] == 'scheduled':
             continue
         if not account.get('enabled'):
@@ -338,9 +353,9 @@ def update_settings(actor, payload):
 
 def _finish_job(provider, job, outcome, *, post_url=None):
     writes = []
-    if outcome == 'unconfirmed':
+    if outcome in ('unconfirmed', 'needs_rebooking'):
         # Keep the article reservation until an operator checks the destination.
-        _replace(writes, (job['pk'], job['sk']), job, {'state': 'unconfirmed'})
+        _replace(writes, (job['pk'], job['sk']), job, {'state': outcome})
     else:
         add_dynamodb_delete_transact(writes, (job['pk'], job['sk']))
         _guard(writes, (job['pk'], job['sk']), job, operation=writes[-1]['Delete'])
@@ -382,6 +397,8 @@ def manage_job(provider, job_id, actor, action):
         if job['state'] not in ('scheduled', 'setup_failed') or (
                 job['state'] == 'scheduled' and int(job['run_at']) + 5 * MINUTE > utc_now()):
             raise HTTPException(409, 'This post cannot be retried yet')
+        if provider == 'pinterest' and _board_issue(job, _read(connection_key(provider))):
+            raise HTTPException(409, 'Check the Pinterest destination before scheduling again')
         writes = []
         _replace(writes, (_account(provider)[0], job_id), job, {'state': 'setup_failed'})
         _write(writes)
@@ -392,7 +409,7 @@ def manage_job(provider, job_id, actor, action):
         }})
     key = _account(provider)
     current = _read((key[0], job_id))
-    return {'job': _job_status(current, _read(key)) if current else None}
+    return {'job': _job_status(provider, current, _read(key)) if current else None}
 
 
 def run_event(event):
@@ -409,12 +426,20 @@ def run_event(event):
         return
     writes = []
     _guard(writes, _account(provider), account, field='generation')
+    issue = _board_issue(job, _read(connection_key(provider))) if provider == 'pinterest' else None
     now = utc_now()
-    running = _replace(writes, key, job, {'state': 'running', 'started_at': now,
-                                        'attempt_at': int(job.get('attempt_at', now))})
+    changes = {'state': issue} if issue else {
+        'state': 'running', 'started_at': now, 'attempt_at': int(job.get('attempt_at', now)),
+    }
+    running = _replace(writes, key, job, changes)
     try:
         _write(writes)
     except HTTPException:
+        return
+    if issue:
+        logger.warning('Scheduled Pinterest destination changed', extra={'context': {
+            'article_id': job['article_id'], 'job_id': job_id, 'outcome': issue,
+        }})
         return
     running.update(pk=key[0], sk=job_id)
     logger.debug('Scheduled project publishing started', extra={'context': {
@@ -436,6 +461,9 @@ def run_event(event):
                                                     expected_session=job['session_hash'], expected_board=job.get('board_id'))
     except (HTTPException, NotAuthorizedError, ArticleNotFoundError) as error:
         outcome = 'unconfirmed' if getattr(error, 'status_code', 0) >= 500 else 'failed'
+        if provider == 'pinterest' and getattr(error, 'status_code', 0) == 409:
+            # The board may have changed between claiming the job and the guarded publish.
+            outcome = _board_issue(job, _read(connection_key(provider))) or outcome
         _finish_job(provider, running, outcome)
         return
     except Exception:

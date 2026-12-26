@@ -46,8 +46,9 @@ def publishing(monkeypatch):
     # Keep scheduler state and connection pointers isolated from other provider tests.
     before = []
     partitions = ['POST#sample', 'POST#another', *(f'POST#queued-{i}' for i in range(13)),
-                  'SOCIAL_SCHEDULE#threads', 'SOCIAL_SCHEDULE#telegram',
-                  'SITE_PUBLISHER#threads', 'SITE_PUBLISHER#telegram', 'USER#scheduler-admin']
+                  'SOCIAL_SCHEDULE#threads', 'SOCIAL_SCHEDULE#telegram', 'SOCIAL_SCHEDULE#pinterest',
+                  'SITE_PUBLISHER#threads', 'SITE_PUBLISHER#telegram', 'SITE_PUBLISHER#pinterest',
+                  'USER#scheduler-admin']
     for partition in partitions:
         items = dynamodb_table.query(KeyConditionExpression=Key('pk').eq(partition), ConsistentRead=True)['Items']
         before.extend(items)
@@ -146,6 +147,65 @@ def test_pause_invalidates_old_delivery_and_worker_publishes_once(publishing, ca
                if record.getMessage() == 'Scheduled project publishing finished']
     assert len(records) == 1 and records[0]['outcome'] == 'published'
     assert records[0]['post_url'] == 'https://www.threads.com/@example/post/sample'
+
+
+@pytest.mark.parametrize('case', ['unchanged', 'changed', 'missing', 'legacy', 'conflict', 'continuation', 'settings'])
+def test_pinterest_delivery_keeps_jobs_with_a_changed_board_for_review(publishing, case):
+    actor, article, clock = publishing
+    settings = {'provider': 'pinterest', 'enabled': True, 'hours': 3}
+    connection = {'pk': 'SITE_PUBLISHER#pinterest', 'sk': 'META', 'session_hash': 'session', 'owner_id': actor.id}
+    dynamodb_table.put_item(Item={**connection, 'board_id': '11'})
+    scheduler.update_settings(actor, settings)
+    post = reserve('pinterest', actor, article)
+    key = ('SOCIAL_SCHEDULE#pinterest', post['job_id'])
+    job = scheduler._read(key)
+    assert job['board_id'] == '11'
+    publish = scheduler.project_social_service.publish
+
+    def change_during_publish(*args, **kwargs):
+        dynamodb_table.put_item(Item={**connection, 'board_id': '12'})
+        raise HTTPException(409, 'The scheduled destination changed')
+
+    if case == 'legacy':
+        job.pop('board_id')
+        dynamodb_table.put_item(Item=job)
+    elif case == 'missing':
+        dynamodb_table.put_item(Item=connection)
+    elif case == 'conflict':
+        publish.side_effect = change_during_publish
+    elif case in ('changed', 'continuation', 'settings'):
+        if case == 'continuation':
+            dynamodb_table.put_item(Item={**job, 'continuation_pending': True})
+        dynamodb_table.put_item(Item={**connection, 'board_id': '12'})
+        if case == 'settings':
+            scheduler.update_settings(actor, {**settings, 'hours': 5})
+            scheduler._disarm.assert_called_once()
+
+    held = 'unconfirmed' if case == 'continuation' else 'needs_rebooking'
+    state = scheduler.overview(actor, article)['accounts']['pinterest']['job']['state']
+    assert state == ('scheduled' if case in ('unchanged', 'conflict') else held)
+    clock[0] = post['scheduled_at']
+    event = {'provider': 'pinterest', 'job_id': key[1], 'revision': job['revision']}
+    scheduler.run_event(event)
+    scheduler.run_event(event)
+    if case in ('unchanged', 'conflict'):
+        publish.assert_called_once()
+        assert publish.call_args.kwargs['expected_board'] == '11'
+    else:
+        publish.assert_not_called()
+    if case == 'unchanged':
+        assert 'job' not in scheduler.overview(actor, article)['accounts']['pinterest']
+        return
+
+    assert scheduler._read(key)['state'] == held
+    dynamodb_table.put_item(Item={**connection, 'board_id': '12'})
+    scheduler.update_settings(actor, {**settings, 'hours': 4})
+    scheduler._arm.assert_called_once()
+    assert scheduler.preview('pinterest', actor, article)['state'] == held
+    with pytest.raises(HTTPException, match='cannot be retried'):
+        scheduler.manage_job('pinterest', key[1], actor, 'retry')
+    assert scheduler.manage_job('pinterest', key[1], actor, 'cancel') == {'job': None}
+    assert reserve('pinterest', actor, article)['job_id'] != key[1]
 
 
 def test_one_time_trigger_contains_only_the_worker_task_reference(monkeypatch):

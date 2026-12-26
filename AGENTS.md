@@ -761,5 +761,7 @@
 - Keep scheduling limited to project destinations other than TikTok. The API background worker needs the
   scheduler role and the same provider configuration as the API for scheduled destinations. Keep credentials
   out of the web Lambda. Preserve connection and job revision guards and require explicit TikTok review.
+  Hold scheduled Pins with missing or changed boards for cancellation and rebooking. Keep uncertain
+  attempts under review and never rearm either state when scheduling settings change.
 - Generated drafts carry reviewed `topic_details` for new topics until publication. Keep metadata creation
   atomic with the topic counters. See [article creation rules](docs/article-creation-rules.md).

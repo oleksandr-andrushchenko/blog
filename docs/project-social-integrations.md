@@ -39,6 +39,8 @@ Inbox delivery uses `user.info.basic` and `video.upload`. The creator completes 
 
 In Utils, enable scheduling for each connected destination and choose an interval from 1 to 168 hours. Scheduling starts disabled with a three-hour interval. TikTok and personal accounts use manual sharing only. On a published article, preview the next available time and confirm it. Use the article controls to cancel a reservation or retry a failed schedule setup. Check the remote account before dismissing an unconfirmed outcome.
 
+Scheduled Pins stay bound to the board selected at booking. If the board changes or the job has no recorded board, the article shows **Reschedule**. Check the board in Utils, cancel the old schedule and book again. If the job shows **Needs review**, check Pinterest for an existing Pin before dismissing it.
+
 Production uses one-time EventBridge Scheduler triggers targeting the API background worker. Deploy the infrastructure, worker, API, web and static changes together after authorization. The worker rechecks the operator, connection and article before posting. Changing the destination requires a new reservation.
 
 Local bookings stay in DynamoDB. Inspect jobs with `docker compose exec -T api-lambda python - threads < scripts/run_scheduled_publish.py`. Substitute the provider key as needed. To dispatch one due job after authorization, add its quoted job ID and `--apply` after the provider. This can publish to a real account.
