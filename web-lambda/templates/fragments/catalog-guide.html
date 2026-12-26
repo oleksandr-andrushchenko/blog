@@ -61,12 +61,17 @@
         </section>
     {% endif %}
     {% if entity.resources %}
+        {% set site_root = url("index", absolute=True) %}
+        {% set site_prefixes = (site_root ~ "/", site_root ~ "?", site_root ~ "#") %}
         <section class="mb-4">
             <h2 class="h5 mb-3">Helpful resources</h2>
             <ul class="mb-0">
                 {% for resource in entity.resources %}
+                    {% set internal = site_root and resource.url is string
+                        and (resource.url == site_root or resource.url.startswith(site_prefixes)) %}
                     <li>
-                        <a href="{{ resource.url }}" rel="nofollow noopener noreferrer" target="_blank">
+                        <a href="{{ resource.url }}" target="_blank"
+                           rel="{{ 'noopener noreferrer' if internal else 'nofollow noopener noreferrer' }}">
                             {{ resource.title }} <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
                         </a>
                     </li>

@@ -1484,7 +1484,10 @@ def test_categories_page_and_admin_update_endpoints(guest_client):
         "use_cases": "Coordinate systems across regions.",
         "engineering_tips": "Measure failure recovery time.",
         "faq": [{"question": "How do services coordinate?", "answer": "They exchange messages."}],
-        "resources": [{"title": "Architecture resource", "url": "https://example.com/architecture"}],
+        "resources": [
+            {"title": "Architecture resource", "url": "https://example.com/architecture"},
+            {"title": "Service contracts", "url": f"{WEB_TEST_BASE_URL}/topics/functional-topic"},
+        ],
         "official_url": "https://example.com/",
         "image_action": "keep",
     })
@@ -1512,6 +1515,8 @@ def test_categories_page_and_admin_update_endpoints(guest_client):
     assert category_entry("#popular-articles ~ section #guide-questions")
     assert category_entry('#guide-questions').closest('section').next('section')('a[href="https://example.com/architecture"]')
     assert category_entry('a[href="https://example.com/architecture"]').attr("rel") == "nofollow noopener noreferrer"
+    internal = category_entry(f'a[target="_blank"][href="{WEB_TEST_BASE_URL}/topics/functional-topic"]')
+    assert internal.attr("rel") == "noopener noreferrer" and internal.attr("target") == "_blank"
     assert category_entry('a[href="/categories/distributed-systems#popular-articles"]')
     assert not category_entry(f'a[href="{category_edit_path}"]')
 
@@ -1535,10 +1540,18 @@ def test_categories_page_and_admin_update_endpoints(guest_client):
     assert not empty.text.strip()
 
     topic_description = "Understand service contracts and practical API trade-offs"
+    origin = urlsplit(WEB_TEST_BASE_URL)
+    external = [
+        f"{origin.scheme}://{origin.hostname}.example.org/guide",
+        f"{origin.scheme}://{origin.hostname}:8443/guide",
+        origin._replace(scheme="https" if origin.scheme == "http" else "http", path="/guide").geturl(),
+    ]
     topic_summary = "Articles about service contracts, compatibility, API decisions, versioning strategies, request validation, failure handling, operational visibility, and production trade-offs."
     topic_update = patch(root_client, "/topics/functional-topic", json={
         "description": topic_description, "meta_description": topic_summary, "meta_title": "Service Contracts Guide",
         "faq": [{"question": "What is a service contract?", "answer": "An agreement about service behavior."}],
+        "resources": [{"title": "Article directory", "url": f"{WEB_TEST_BASE_URL}/articles"}]
+                     + [{"title": "External guide", "url": link} for link in external],
     })
     assert topic_update.status_code == 200, topic_update.text
     topic_collection = pq(get(guest_client, "/articles?topics=functional-topic").text)
@@ -1551,6 +1564,9 @@ def test_categories_page_and_admin_update_endpoints(guest_client):
     assert topic_entry("title").text().startswith("Service Contracts Guide |")
     assert topic_entry('meta[property="og:description"]').attr("content") == topic_summary
     assert topic_entry("#guide-questions h3").eq(0).text() == "What is a service contract?"
+    assert topic_entry(f'a[target="_blank"][href="{WEB_TEST_BASE_URL}/articles"]').attr("rel") == "noopener noreferrer"
+    for link in external:
+        assert topic_entry(f'a[href="{link}"]').attr("rel") == "nofollow noopener noreferrer"
     assert topic_entry('[data-auth-action="subscribe"]')
     assert not topic_entry('a[href="/topics/functional-topic/edit"]')
     directory_response = guest_client.get(f"{WEB_TEST_BASE_URL}/topics?prefix=functional-topic", timeout=30)

@@ -52,7 +52,7 @@
 {% endblock %}
 
 {% block content %}
-    {% from "fragments/catalog-guide.html" import guide, references %}
+    {% from "fragments/catalog-guide.html" import guide, references with context %}
     {% set show_subscription = is_topic and (not cur_user or cur_user.status == UserStatus.ACTIVE) %}
     {% set show_sidebar = entity.image_filename or show_subscription %}
     <div class="row g-4 align-items-start mb-4">
