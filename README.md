@@ -169,7 +169,9 @@ The command runs these steps sequentially, including with `make -j`:
 
 1. Deploy `cf-cert.yml` in `us-east-1` and wait for the `static.${DOMAIN_NAME}` CloudFront certificate.
 2. Deploy `cf-code.yml` in `AWS_REGION` to create the Lambda artifact bucket.
-3. Build and upload all three Lambda ZIPs.
+3. Build all three Lambda ZIPs. Before uploading, verify that the web and API archives each contain
+   one root `data.json` matching `shared/data.json` byte for byte. The scoped web and API targets
+   enforce the same check. The image Lambda does not use site configuration.
 4. Read the CloudFront certificate ARN from its stack output and deploy `cf.yml`
    in `AWS_REGION`, including the API certificate and application resources.
 5. Build and upload static files after the application creates the site bucket. The

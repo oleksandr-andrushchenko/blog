@@ -251,6 +251,7 @@ delete-infra: check-env check-aws ## Delete CF stack
 
 .PHONY: deploy-code-files
 deploy-code-files: check-env check-aws generate-code-files ## Zip and upload Lambda code to S3
+	@python3 scripts/verify_packaged_config.py $(CODE_BUILD_DIR)/web-function-*.zip $(CODE_BUILD_DIR)/api-function-*.zip
 	@echo "📤 Uploading Lambda code to s3://$(CODE_STACK_NAME)..."
 	aws s3 sync ./$(CODE_BUILD_DIR) s3://$(CODE_STACK_NAME) \
 		--profile $(AWS_PROJECT) \
@@ -259,11 +260,13 @@ deploy-code-files: check-env check-aws generate-code-files ## Zip and upload Lam
 
 .PHONY: deploy-web-lambda
 deploy-web-lambda: check-env check-aws generate-web-lambda-code-files ## Build, upload, and deploy only the Web Lambda
+	@python3 scripts/verify_packaged_config.py $(CODE_BUILD_DIR)/web-function-$$(sed -n 's/^WEB_LAMBDA_CODE_TIMESTAMP=//p' "$(PROD_ENV_FILE)").zip
 	aws s3 cp $(CODE_BUILD_DIR)/web-function-$$(sed -n 's/^WEB_LAMBDA_CODE_TIMESTAMP=//p' "$(PROD_ENV_FILE)").zip s3://$(CODE_STACK_NAME)/web-function-$$(sed -n 's/^WEB_LAMBDA_CODE_TIMESTAMP=//p' "$(PROD_ENV_FILE)").zip --profile $(AWS_PROJECT) --region $(AWS_REGION)
 	$(MAKE) deploy-infra
 
 .PHONY: deploy-api-lambda
 deploy-api-lambda: check-env check-aws generate-api-lambda-code-files ## Build, upload, and deploy only the API Lambda
+	@python3 scripts/verify_packaged_config.py $(CODE_BUILD_DIR)/api-function-$$(sed -n 's/^API_LAMBDA_CODE_TIMESTAMP=//p' "$(PROD_ENV_FILE)").zip
 	aws s3 cp $(CODE_BUILD_DIR)/api-function-$$(sed -n 's/^API_LAMBDA_CODE_TIMESTAMP=//p' "$(PROD_ENV_FILE)").zip s3://$(CODE_STACK_NAME)/api-function-$$(sed -n 's/^API_LAMBDA_CODE_TIMESTAMP=//p' "$(PROD_ENV_FILE)").zip --profile $(AWS_PROJECT) --region $(AWS_REGION)
 	$(MAKE) deploy-infra
 

@@ -1,10 +1,38 @@
 """Check deployment command expansion using only synthetic configuration."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
+from zipfile import ZipFile
+
+import pytest
 
 
 ROOT = Path(os.environ.get('PROJECT_ROOT', Path(__file__).resolve().parents[1]))
+
+
+@pytest.mark.parametrize('case', ['matching', 'missing', 'nested', 'duplicate', 'stale'])
+def test_release_checks_each_packaged_config_without_printing_it(tmp_path, case):
+    script = tmp_path / 'scripts' / 'verify_packaged_config.py'
+    script.parent.mkdir()
+    shutil.copy2(ROOT / 'scripts' / script.name, script)
+    (tmp_path / 'shared').mkdir()
+    (tmp_path / 'shared' / 'data.json').write_bytes(b'private-config')
+    web, api = tmp_path / 'web.zip', tmp_path / 'api.zip'
+    with ZipFile(web, 'w') as archive:
+        archive.writestr('data.json', b'private-config')
+    with ZipFile(api, 'w') as archive:
+        if case != 'missing':
+            archive.writestr('shared/data.json' if case == 'nested' else 'data.json',
+                             b'stale-config' if case == 'stale' else b'private-config')
+        if case == 'duplicate':
+            with pytest.warns(UserWarning, match='Duplicate name'):
+                archive.writestr('data.json', b'private-config')
+    result = subprocess.run([sys.executable, script, web, api], capture_output=True)
+    assert (result.returncode == 0) == (case == 'matching')
+    assert b'private-config' not in result.stdout + result.stderr
+    assert b'stale-config' not in result.stdout + result.stderr
 
 
 def test_deployment_reads_credentials_without_echoing_them(tmp_path):
