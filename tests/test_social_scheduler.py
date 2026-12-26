@@ -14,6 +14,7 @@ for directory in ('shared', 'api-lambda'):
     sys.path.insert(0, str(ROOT / directory))
 
 import social_scheduler as scheduler
+from notifications import ContextFormatter, TelegramFormatter
 from query_dtos import ArticleStatus, UserStatus
 from shared_utils import Permission
 from test_utils import dynamodb_table, recreate_dynamodb_table
@@ -249,6 +250,34 @@ def test_unconfirmed_job_cannot_be_automatically_rebooked(publishing, caplog):
     with pytest.raises(HTTPException):
         scheduler.manage_job('threads', key[1], actor, 'retry')
     assert scheduler.manage_job('threads', key[1], actor, 'cancel') == {'job': None}
+
+
+def test_unexpected_publish_error_logs_locations_without_credentials(publishing, caplog):
+    actor, article, clock = publishing
+    enable(actor)
+    post = reserve('telegram', actor, article)
+    key = ('SOCIAL_SCHEDULE#telegram', post['job_id'])
+    clock[0] = post['scheduled_at']
+
+    def send_photo(*args, **kwargs):
+        raise ConnectionError('https://api.telegram.org/bot123:private-token/sendPhoto') from ValueError(
+            'Authorization: Bearer private-key')
+
+    scheduler.project_social_service.publish.side_effect = send_photo
+    scheduler.run_event({'task': scheduler.TASK, 'provider': 'telegram', 'job_id': key[1],
+                         'revision': scheduler._read(key)['revision']})
+
+    assert scheduler._read(key)['state'] == 'unconfirmed'
+    [record] = [r for r in caplog.records if r.getMessage() == 'Scheduled project publication could not be confirmed']
+    assert record.context['provider'] == 'telegram'
+    assert record.context['article_id'] == article.id and record.context['job_id'] == key[1]
+    assert record.context['error_type'] == 'ConnectionError'
+    assert record.context['locations'][-1].startswith(f'{__name__}.send_photo:')
+    assert record.exc_info is None
+    for formatter in (ContextFormatter('%(message)s'), TelegramFormatter('%(message)s')):
+        rendered = formatter.format(record)
+        assert 'private-token' not in rendered and 'private-key' not in rendered
+        assert 'test-telegram' not in rendered and 'api.telegram.org' not in rendered
 
 
 def test_failed_scheduled_post_is_visible_in_logs(publishing, caplog):

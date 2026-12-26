@@ -2,6 +2,7 @@
 import json
 import re
 from datetime import datetime, timezone
+from traceback import walk_tb
 from uuid import uuid4
 
 import boto3
@@ -466,9 +467,17 @@ def run_event(event):
             outcome = _board_issue(job, _read(connection_key(provider))) or outcome
         _finish_job(provider, running, outcome)
         return
-    except Exception:
+    except Exception as error:
         _finish_job(provider, running, 'unconfirmed')
-        logger.error('Scheduled project publication could not be confirmed', extra={'context': {'provider': provider}})
+        # Provider errors can contain credentials in URLs. Keep only code locations, never messages or locals.
+        locations = [
+            f"{frame.f_globals.get('__name__')}.{frame.f_code.co_name}:{line}"
+            for frame, line in walk_tb(error.__traceback__)
+        ]
+        logger.error('Scheduled project publication could not be confirmed', extra={'context': {
+            'provider': provider, 'article_id': job['article_id'], 'job_id': job_id,
+            'error_type': type(error).__name__, 'locations': locations[-10:],
+        }})
         return
     if result.get('status') == 'processing' and utc_now() - int(running['attempt_at']) < 30 * MINUTE:
         next_at = (utc_now() // MINUTE + 2) * MINUTE
