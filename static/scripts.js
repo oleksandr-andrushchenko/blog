@@ -3,6 +3,28 @@ $.ajaxSetup({
   xhrFields: {withCredentials: true}
 })
 
+let reloadingSession = false
+if (window.CONFIG.current_user) {
+  const apiOrigin = new URL(window.CONFIG.api_base_url || "/", window.location.href).origin
+  const reloadIfUnauthorized = (status, url) => {
+    if (status !== 401 || reloadingSession || new URL(url, window.location.href).origin !== apiOrigin) return
+    reloadingSession = true
+    window.location.reload()
+  }
+
+  const originalFetch = window.fetch
+  window.fetch = async (...args) => {
+    const response = await originalFetch(...args)
+    reloadIfUnauthorized(response.status, response.url)
+    return response
+  }
+
+  // Register before individual error handlers so their alerts cannot block the reload.
+  $.ajaxPrefilter((options, _original, xhr) => {
+    xhr.fail(() => reloadIfUnauthorized(xhr.status, options.url))
+  })
+}
+
 function formatUrl(template, params = {}) {
   return template.replace(/(?:\{|%7B)(\w+)(?:\}|%7D)/gi, (match, key) =>
     Object.hasOwn(params, key)
@@ -249,6 +271,7 @@ $(document).on("click", ".btn-article-like, .btn-article-dislike", function () {
     url, method: "POST", timeout: 15000, contentType: "application/json", data: JSON.stringify({action}), success: function (res) {
       $btn.closest(".article-impressions").replaceWith(res)
     }, error: function (xhr) {
+      if (reloadingSession) return
       console.error(`Error on article ${action}:`, xhr.responseText)
       alert(`Failed to ${action} article. Please try again.`)
     }, complete: function () {
@@ -276,6 +299,7 @@ $(document).on("click", ".btn-user-follow, .btn-user-block", function () {
     url, method: "POST", timeout: 15000, contentType: "application/json", data: JSON.stringify({action}), success: function (res) {
       $btn.closest(".user-impressions").replaceWith(res)
     }, error: function (xhr) {
+      if (reloadingSession) return
       console.error(`Error on user ${action}:`, xhr.responseText)
       alert(`Failed to ${action} user. Please try again.`)
     }, complete: function () {
@@ -476,7 +500,7 @@ function initializeBookmarks() {
       }
     } catch (_) {
       restoreControls()
-      window.alert("Could not update bookmark. Please try again")
+      if (!reloadingSession) window.alert("Could not update bookmark. Please try again")
     } finally {
       busy.delete(id)
     }

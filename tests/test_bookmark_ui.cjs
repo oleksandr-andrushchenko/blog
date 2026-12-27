@@ -44,7 +44,7 @@ function setup(buttons, handler, signedIn = true, counters = []) {
       }
     }),
     CustomEvent: class {constructor(type, options) {this.type = type; this.detail = options.detail}},
-    AbortController,
+    AbortController, reloadingSession: false,
     setTimeout: callback => {timers.add(callback); return callback},
     clearTimeout: callback => timers.delete(callback),
     fetch: async (url, options) => {

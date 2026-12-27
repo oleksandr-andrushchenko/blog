@@ -400,6 +400,7 @@
       welcome_seen_url: {{ url('welcome-seen', absolute=True) | tojson }},
       welcome_pending: {{ (cur_user and cur_user.welcome_state == 'ready' and not cur_user.welcome_seen_at) | default(false) | tojson }},
 
+    api_base_url: {{ api_base_url | tojson }},
     current_user: {{ ({"id": cur_user.id, "status": cur_user.status} | tojson) if cur_user else "null" }},
     update_article_status_url: {{ url("update-article-status", article_id="{article_id}", absolute=True) | tojson }},
     update_article_impression_url: {{ url("update-article-impression", article_id="{article_id}", absolute=True) | tojson }},
