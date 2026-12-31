@@ -645,6 +645,9 @@
 
 - Make only consumes nonsecret owner/stage/domain/zone deployment settings; application values and asset counters
   belong to `production_config.py`. Build cleanup must preserve unrelated `.tmp` checkpoints and importer state.
+- Resolve `CONTACT_EMAIL` at deployment for the web and mail stacks. Use `.env` and the test environment
+  file for local and test mailboxes. Keep the address out of site JSON. Only the isolated mail deployment
+  decrypts `CONTACT_FORWARD_TO`. Keep the forwarding target out of site data, site deployments and application logs.
 
 ## November 2026 PromptCatalog ports
 

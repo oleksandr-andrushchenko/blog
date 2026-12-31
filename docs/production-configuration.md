@@ -7,6 +7,8 @@ Each production value has its own AWS record, named after its uppercase environm
 | `AUTH_JWT_SECRET` | Parameter Store SecureString `/sysdespro/prod/AUTH_JWT_SECRET` | The raw signing secret |
 | `TELEGRAM_BOT_TOKEN` | Parameter Store SecureString `/sysdespro/prod/TELEGRAM_BOT_TOKEN` | The raw bot token |
 | `DOMAIN_NAME` | Parameter Store String `/sysdespro/prod/DOMAIN_NAME` | The domain name |
+| `CONTACT_EMAIL` | Parameter Store String `/sysdespro/prod/CONTACT_EMAIL` | Public contact mailbox on the production domain |
+| `CONTACT_FORWARD_TO` | Parameter Store SecureString `/sysdespro/prod/CONTACT_FORWARD_TO` | Private Gmail destination for the mail stack only |
 | `TELEGRAM_LOG_LEVEL` | Parameter Store String `/sysdespro/prod/TELEGRAM_LOG_LEVEL` | The log level |
 
 There is no aggregate JSON record or stored key manifest. Bootstrap prefixes identify the namespaces;
@@ -172,3 +174,27 @@ maintenance retains its original snapshot; coordinate explicitly if it must not 
 
 Scripts derive `SES_FROM_EMAIL=no-reply@DOMAIN_NAME` when no sender is configured, matching the existing
 Lambda default. An explicitly configured sender is preserved. `SES_FROM_EMAIL` is a nonsecret script setting.
+
+## Public contact address and forwarding
+
+Set `CONTACT_EMAIL` to a lowercase mailbox on `DOMAIN_NAME`. The application deployment injects it into the
+web Lambda. Set `CONTACT_EMAIL` in `.env` for local development and in `.env.test` (or `.env.test.local`
+when present) for tests. Site JSON cannot override it. The mail stack uses the same public address for its
+SES receipt rule and as the sender of forwarded mail. The contact form's SNS subscription
+(`NOTIFICATION_EMAIL`) and normal application sender
+(`SES_FROM_EMAIL`) are independent.
+
+Only the mail deployment reads and decrypts `CONTACT_FORWARD_TO`. Keep this value out of site JSON, local
+environment files and command arguments. CloudFormation masks the `Destination` parameter with `NoEcho`.
+Authorized AWS administrators can still see the resolved address in the forwarder's environment and its
+IAM recipient restriction. Neither the website nor the forwarder queries Parameter Store at runtime.
+
+Changing the destination requires a mail deployment. Changing the public address requires both deployments.
+Deploy and verify forwarding first so the website lists a working mailbox.
+
+1. Run `make contact-mail` for a read-only check of the configuration and mail route.
+2. With deployment approval, run `make contact-mail MAIL_ARGS=--plan` and review the redacted change set.
+3. Apply that plan with `make contact-mail MAIL_ARGS='--apply NAME'`, using the name from the review.
+   If the addresses or template change, prepare a fresh plan.
+4. Send a uniquely identified message to the public mailbox and confirm it arrived in the intended inbox.
+   When the public address changes, deploy the application stack and verify the contact page.

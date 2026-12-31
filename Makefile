@@ -153,6 +153,11 @@ delete-cert-infra: check-env check-aws ## Delete cert CF stack
 		--profile $(AWS_PROJECT)
 	@echo "✅ Stack $(CERT_STACK_NAME) deleted."
 
+.PHONY: contact-mail
+contact-mail: check-env ## Preview the isolated contact mail stack or apply a reviewed change set
+	@HOST_UID=$(HOST_UID) HOST_GID=$(HOST_GID) $(DC) -f docker-compose.scripts.production.yml run \
+		--rm --no-deps -T scripts-production python -B scripts/contact_mail.py $(MAIL_ARGS)
+
 .PHONY: deploy-code-infra
 deploy-code-infra: check-env check-aws ## Deploy S3 bucket for Lambda / CloudFront code
 	@echo "📦 Deploying code bucket for $(AWS_STACK)..."

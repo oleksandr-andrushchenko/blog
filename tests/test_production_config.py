@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import yaml
@@ -20,7 +21,7 @@ import production_config as config
 def stores():
     settings = {'AWS_OWNER': 'example-owner', 'APP_STAGE': 'prod', 'APP_ENV': 'prod', 'APP_DEBUG': '0',
                 'DOMAIN_NAME': 'example.test', 'HOSTED_ZONE_ID': 'Z123', 'THREADS_APP_ID': 'example-app',
-                'GOOGLE_OAUTH_CLIENT_ID': 'example-google-client'}
+                'GOOGLE_OAUTH_CLIENT_ID': 'example-google-client', 'CONTACT_EMAIL': 'help@example.test'}
     credentials = {'APP_SECRET': 'app-private-value', 'AUTH_JWT_SECRET': 'jwt-private-value',
                    'THREADS_APP_SECRET': 'threads-private-value', 'THREADS_TOKEN_ENCRYPTION_KEY': 'key-private-value',
                    'TELEGRAM_PUBLISHER_BOT_TOKEN': '', 'OPENAI_API_KEY': 'script-private-value'}
@@ -92,6 +93,53 @@ def test_scripts_receive_raw_values_only_in_process_environment(stores):
     assert environment['AWS_PROFILE'] == 'example-profile'
     assert 'DYNAMODB_ENDPOINT' not in environment
     assert environment['PATH'] == '/usr/bin'
+
+
+def test_only_mail_deployment_resolves_private_destination(stores):
+    inherited = {'CONTACT_FORWARD_TO': 'stale@gmail.com'}
+    for snapshot in (config.deployment_environment, config.script_environment):
+        environment = snapshot(stores.bootstrap, inherited, stores.reader)
+        assert environment['CONTACT_EMAIL'] == 'help@example.test'
+        assert 'CONTACT_FORWARD_TO' not in environment
+    assert 'CONTACT_FORWARD_TO' not in str(stores.calls)
+
+    settings = {**stores.bootstrap, **stores.settings, 'PROD_SECRET_STORE': 'ssm'}
+    name = '/example/prod/CONTACT_FORWARD_TO'
+    reader = Mock(return_value={'Parameters': [{'Name': name, 'Type': 'SecureString', 'Value': 'private@gmail.com'}]})
+    assert config.contact_mail_settings(settings, reader) == ('help@example.test', 'private@gmail.com')
+    reader.assert_called_once_with(settings, 'ssm', 'get-parameters', payload={'Names': [name], 'WithDecryption': True})
+    reader.return_value = {'InvalidParameters': [name]}
+    with pytest.raises(config.ConfigurationError, match='CONTACT_FORWARD_TO'):
+        config.contact_mail_settings(settings, reader)
+    reader.return_value = {'Parameters': [{'Name': name, 'Type': 'String', 'Value': 'private@gmail.com'}]}
+    with pytest.raises(config.ConfigurationError, match='encrypted'):
+        config.contact_mail_settings(settings, reader)
+
+
+@pytest.mark.parametrize('address', ['', 'help@other.test', 'Help@example.test', 'help..desk@example.test'])
+def test_mail_rejects_invalid_public_mailbox_before_fetching_destination(stores, address):
+    settings = {**stores.bootstrap, **stores.settings, 'PROD_SECRET_STORE': 'ssm', 'CONTACT_EMAIL': address}
+    reader = Mock()
+    with pytest.raises(config.ConfigurationError, match='CONTACT_EMAIL'):
+        config.contact_mail_settings(settings, reader)
+    reader.assert_not_called()
+
+
+@pytest.mark.parametrize('stage', ['local', 'test', 'prod'])
+def test_contact_uses_only_injected_public_address(monkeypatch, tmp_path, stage):
+    monkeypatch.syspath_prepend(str(ROOT / 'shared'))
+    import app_config
+
+    monkeypatch.setattr(app_config, '__file__', str(tmp_path / 'app_config.py'))
+    (tmp_path / 'data.default.json').write_text('{}')
+    (tmp_path / 'data.json').write_text('{"contact_email":"local@example.test"}')
+    monkeypatch.setenv('APP_STAGE', stage)
+    monkeypatch.setenv('CONTACT_EMAIL', '')
+    assert app_config._get_live_config()['contact_email'] == ''
+    monkeypatch.delenv('CONTACT_EMAIL')
+    assert app_config._get_live_config()['contact_email'] == ''
+    monkeypatch.setenv('CONTACT_EMAIL', 'help@example.test')
+    assert app_config._get_live_config()['contact_email'] == 'help@example.test'
 
 
 @pytest.mark.parametrize('value', ['$(shell touch /tmp/unsafe)', '`touch /tmp/unsafe`',
@@ -362,6 +410,7 @@ def test_deploy_sends_current_values_only_through_memory_descriptor(tmp_path, st
     assert payload['Secret'] == stores.credentials['APP_SECRET']
     assert payload['AuthJwtSecret'] == stores.credentials['AUTH_JWT_SECRET']
     assert payload['GoogleOauthClientId'] == stores.settings['GOOGLE_OAUTH_CLIENT_ID']
+    assert payload['ContactEmail'] == stores.settings['CONTACT_EMAIL']
     assert payload['WebLambdaMemoryMB'] == ('1024' if cloud else '512')
     assert payload['WebFuncS3Key'] == 'web-function-20261105010203.zip'
     assert payload['ApiFuncS3Key'] == 'api-function-20261105010203.zip'
@@ -377,6 +426,24 @@ def test_deploy_sends_current_values_only_through_memory_descriptor(tmp_path, st
     assert not (set(payload) & {'OPENAI_API_KEY', 'PEXELS_API_KEY'})
     from test_apple_signin import template
     assert set(payload) == set(template()['Parameters'])
+
+
+def test_only_web_function_receives_public_contact():
+    from test_apple_signin import template
+    site = template()
+    assert 'CONTACT_FORWARD_TO' not in str(site)
+    environments = {name: resource['Properties'].get('Environment', {}).get('Variables', {})
+                    for name, resource in site['Resources'].items() if resource['Type'] == 'AWS::Lambda::Function'}
+    assert environments.pop('WebFunction')['CONTACT_EMAIL'] == {'Ref': 'ContactEmail'}
+    assert all('CONTACT_EMAIL' not in env for env in environments.values())
+
+
+def test_deployment_requires_public_mailbox(tmp_path, stores):
+    del stores.settings['CONTACT_EMAIL']
+    path = tmp_path / '.env.prod'
+    path.write_text(''.join(f'{key}={value}\n' for key, value in stores.bootstrap.items()))
+    with pytest.raises(config.ConfigurationError, match='CONTACT_EMAIL'):
+        config.deploy(path, '', '', reader=stores.reader)
 
 
 def test_deployment_error_does_not_echo_provider_secrets(tmp_path, stores, monkeypatch, capsys):

@@ -140,6 +140,9 @@ Parameters:
     Type: String
     Default: ''
     NoEcho: true
+  ContactEmail:
+    Type: String
+    AllowedPattern: '[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*@[a-z0-9.-]+'
   SiteTelegramChannelUrl:
     Type: String
     Default: ''
@@ -903,6 +906,7 @@ Resources:
           APP_ENV: !Ref Env
           APP_DEBUG: !Ref Debug
           APP_SECRET: !Ref Secret
+          CONTACT_EMAIL: !Ref ContactEmail
           SITE_TELEGRAM_CHANNEL_URL: !Ref SiteTelegramChannelUrl
           SITE_THREADS_PROFILE_URL: !Ref SiteThreadsProfileUrl
           SITE_PINTEREST_PROFILE_URL: !Ref SitePinterestProfileUrl

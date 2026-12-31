@@ -153,6 +153,7 @@ def get_contacts(client):
     assert schema["@type"] == "ContactPage"
     assert schema["breadcrumb"]["itemListElement"][-1]["name"] == "Contacts"
     assert doc('meta[name="description"]').attr("content").startswith("Contact SysDesPro")
+    assert doc('a[href="mailto:contact@example.com"]').text() == 'contact@example.com'
     return doc
 
 

@@ -28,6 +28,7 @@ SECRET_KEYS = frozenset({
     'BING_WEBMASTER_API_KEY', 'YANDEX_WEBMASTER_OAUTH_TOKEN', 'PEXELS_API_KEY', 'OPENAI_API_KEY',
 })
 CONFIG_KEYS = frozenset({
+    'CONTACT_EMAIL',
     'WEB_LAMBDA_MEMORY_MB',
     'INSTAGRAM_APP_ID',
     'INSTAGRAM_CONFIG_ID',
@@ -207,6 +208,28 @@ def cloud_values(bootstrap, reader=aws_json):
     return config, credentials
 
 
+def contact_email(settings):
+    address = settings.get('CONTACT_EMAIL', '')
+    domain = settings['DOMAIN_NAME']
+    if not re.fullmatch(r'[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*@' + re.escape(domain), address):
+        raise ConfigurationError('CONTACT_EMAIL must be a lowercase mailbox on DOMAIN_NAME')
+    return address
+
+
+def contact_mail_settings(bootstrap, reader=aws_json):
+    """Only the isolated mail deployment needs the private forwarding address."""
+    from secure_parameters import read_credentials
+
+    mailbox = contact_email(bootstrap)
+    if bootstrap.get('PROD_SECRET_STORE') != 'ssm' or not bootstrap.get('PROD_CONFIG_PREFIX'):
+        raise ConfigurationError('Contact forwarding requires encrypted Parameter Store settings')
+    values = read_credentials(bootstrap, {'CONTACT_FORWARD_TO'}, reader, ConfigurationError)
+    destination = values.get('CONTACT_FORWARD_TO', '')
+    if not re.fullmatch(r'[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*@gmail\.com', destination):
+        raise ConfigurationError('CONTACT_FORWARD_TO must be a Gmail address')
+    return mailbox, destination
+
+
 def validate_settings(config, credentials):
     if not credentials.get('APP_SECRET') or not credentials.get('AUTH_JWT_SECRET'):
         raise ConfigurationError('APP_SECRET and AUTH_JWT_SECRET must be present and nonempty')
@@ -242,6 +265,7 @@ def validate_make_values(values):
 
 
 def deployment_environment(bootstrap, inherited, reader=aws_json):
+    inherited = {k: v for k, v in inherited.items() if k != 'CONTACT_FORWARD_TO'}
     if not bootstrap.get('PROD_CONFIG_PREFIX'):
         return dict(inherited)  # Transitional legacy mode, until the reviewed migration is applied.
     if set(bootstrap) - LOCAL_KEYS:
@@ -255,6 +279,7 @@ def deployment_environment(bootstrap, inherited, reader=aws_json):
 
 
 def script_environment(bootstrap, inherited, reader=aws_json):
+    inherited = {k: v for k, v in inherited.items() if k != 'CONTACT_FORWARD_TO'}
     if not bootstrap.get('PROD_CONFIG_PREFIX'):
         environment = {**inherited, **bootstrap, 'AWS_PROFILE': bootstrap['AWS_PROJECT'],
                        'AWS_DEFAULT_REGION': bootstrap['AWS_REGION']}
@@ -380,6 +405,7 @@ def ensure_record(bootstrap, service, name, value, reader):
 
 
 CF_PARAMETERS = {
+    'ContactEmail': 'CONTACT_EMAIL',
     'WebLambdaMemoryMB': 'WEB_LAMBDA_MEMORY_MB',
     'Owner': 'AWS_OWNER',
     'Stage': 'APP_STAGE',
@@ -453,6 +479,7 @@ def deploy(path, certificate_arn, web_certificate_arn, reader=aws_json):
     else:
         values = {**DEFAULTS, **bootstrap}
     values.update({key: values.get(key) or default for key, default in DEFAULTS.items()})
+    contact_email(values)
     parameters = {key: values.get(variable, '') for key, variable in CF_PARAMETERS.items()}
     parameters.update(CertificateArn=certificate_arn, WebCertificateArn=web_certificate_arn)
     for function, prefix in (('Web', 'WEB'), ('Api', 'API'), ('Img', 'IMG')):

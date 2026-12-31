@@ -91,6 +91,7 @@ def test_web_certificate_is_exported_and_required_before_main_deploy(tmp_path):
     # Execute the Makefile against fake commands and synthetic configuration only.
     # A pre-upgrade certificate stack must fail before deploying the main stack.
     (tmp_path / '.env.prod').write_text('AWS_STACK=example\nAWS_PROJECT=example\nAWS_REGION=us-west-2\n'
+        'DOMAIN_NAME=example.test\nCONTACT_EMAIL=contact@example.test\n'
         'WEB_LAMBDA_CODE_TIMESTAMP=20261105000000\nAPI_LAMBDA_CODE_TIMESTAMP=20261105000000\n'
         'IMG_LAMBDA_CODE_TIMESTAMP=20261105000000\n')
     (tmp_path / '.env.test').write_text('')

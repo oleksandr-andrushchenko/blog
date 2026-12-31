@@ -118,6 +118,7 @@ def _get_live_config() -> dict[str, Any]:
         },
         **json.load(open(Path(__file__).with_name("data.default.json"))),
         **json.load(open(Path(__file__).with_name("data.json"))),
+        "contact_email": os.getenv("CONTACT_EMAIL", ""),
     }
 
 

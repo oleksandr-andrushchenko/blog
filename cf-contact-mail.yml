@@ -1,0 +1,221 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Forward the contact mailbox without changing the website stack
+
+Parameters:
+  DomainName:
+    Type: String
+  HostedZoneId:
+    Type: String
+  RuleSet:
+    Type: String
+  PreviousRule:
+    Type: String
+    Default: ''
+  ContactEmail:
+    Type: String
+    AllowedPattern: '[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*@[a-z0-9.-]+'
+  Destination:
+    Type: String
+    NoEcho: true
+    AllowedPattern: '[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*@gmail\.com'
+
+Conditions:
+  AppendRule: !Not [!Equals [!Ref PreviousRule, '']]
+
+Resources:
+  Incoming:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireMail
+            Status: Enabled
+            ExpirationInDays: 1
+
+  DeliveryPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Incoming
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ses.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub '${Incoming.Arn}/contact/*'
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:receipt-rule-set/${RuleSet}:receipt-rule/${AWS::StackName}'
+
+  ForwarderLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}'
+      RetentionInDays: 7
+
+  ForwarderRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ForwardContactMail
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt ForwarderLogs.Arn
+              - Effect: Allow
+                Action: [s3:GetObject, s3:DeleteObject]
+                Resource: !Sub '${Incoming.Arn}/contact/*'
+              - Effect: Allow
+                Action: [ses:SendEmail, ses:SendRawEmail]
+                Resource: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${DomainName}'
+                Condition:
+                  StringEquals:
+                    ses:FromAddress: !Ref ContactEmail
+                  ForAllValues:StringEquals:
+                    ses:Recipients: [!Ref Destination]
+                  'Null':
+                    ses:Recipients: 'false'
+
+  Forwarder:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Ref AWS::StackName
+      Description: !Sub 'Forward incoming mail for ${ContactEmail}'
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt ForwarderRole.Arn
+      MemorySize: 768
+      Timeout: 90
+      Environment:
+        Variables:
+          MAILBOX: !Ref ContactEmail
+          DESTINATION: !Ref Destination
+          BUCKET: !Ref Incoming
+      Code:
+        ZipFile: |
+          import os
+          from email import policy
+          from email.message import EmailMessage
+          from email.parser import BytesHeaderParser
+          from email.utils import parseaddr
+
+          import boto3
+          from botocore.exceptions import BotoCoreError, ClientError
+
+          s3 = boto3.client('s3')
+          ses = boto3.client('sesv2')
+          mailbox = os.environ['MAILBOX']
+          destination = os.environ['DESTINATION']
+          bucket = os.environ['BUCKET']
+
+
+          def handler(event, context):
+              for record in event['Records']:
+                  if record.get('eventSource') != 'aws:ses':
+                      continue
+                  data = record['ses']
+                  receipt = data['receipt']
+                  if mailbox not in [address.lower() for address in receipt['recipients']]:
+                      continue
+                  if (receipt['virusVerdict']['status'] != 'PASS'
+                          or receipt['spamVerdict']['status'] not in ('PASS', 'GRAY')):
+                      print('Filtered by SES scan')
+                      continue
+                  forward(data['mail']['messageId'])
+
+
+          def forward(message_id):
+              key = 'contact/' + message_id
+              raw = s3.get_object(Bucket=bucket, Key=key)['Body'].read()
+              headers, delimiter, body = raw.partition(b'\r\n\r\n')
+              if not delimiter:
+                  headers, delimiter, body = raw.partition(b'\n\n')
+              if not delimiter:
+                  raise ValueError('Missing MIME header separator')
+              original = BytesHeaderParser(policy=policy.default).parsebytes(headers)
+              if 'X-SysDesPro-Forwarded' in original:
+                  print('Skipped forwarding loop')
+                  return
+
+              # Only carry over MIME headers. SES signs the outbound message for our domain.
+              out = EmailMessage(policy=policy.SMTP)
+              out['From'] = 'SysDesPro contact <' + mailbox + '>'
+              out['To'] = destination
+              out['X-SysDesPro-Forwarded'] = '1'
+              sender = parseaddr(str(original.get('From', '')))[1]
+              if sender.count('@') == 1 and not any(c.isspace() for c in sender):
+                  out['Reply-To'] = sender
+              subject = ' '.join(str(original.get('Subject', '')).splitlines())
+              out['Subject'] = '[SysDesPro] ' + subject
+              for name in ('MIME-Version', 'Content-Type', 'Content-Transfer-Encoding',
+                           'Content-Disposition', 'Content-ID', 'Content-Language'):
+                  if name in original:
+                      out[name] = original[name]
+              content = out.as_bytes().partition(b'\r\n\r\n')[0] + b'\r\n\r\n' + body
+              result = ses.send_email(FromEmailAddress=mailbox, Destination={'ToAddresses': [destination]},
+                                      Content={'Raw': {'Data': content}})
+              print('Forwarded', message_id, result['MessageId'])
+              try:
+                  s3.delete_object(Bucket=bucket, Key=key)
+              except (BotoCoreError, ClientError):
+                  # A cleanup retry must never send another copy. Lifecycle handles this case.
+                  print('Deferred cleanup to bucket lifecycle')
+
+  InvokeForwarder:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Forwarder
+      Action: lambda:InvokeFunction
+      Principal: ses.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:receipt-rule-set/${RuleSet}:receipt-rule/${AWS::StackName}'
+
+  ContactRule:
+    Type: AWS::SES::ReceiptRule
+    DependsOn: [DeliveryPolicy, InvokeForwarder]
+    Properties:
+      RuleSetName: !Ref RuleSet
+      After: !If [AppendRule, !Ref PreviousRule, !Ref AWS::NoValue]
+      Rule:
+        Name: !Ref AWS::StackName
+        Enabled: true
+        ScanEnabled: true
+        Recipients: [!Ref ContactEmail]
+        Actions:
+          - S3Action:
+              BucketName: !Ref Incoming
+              ObjectKeyPrefix: contact/
+          - LambdaAction:
+              FunctionArn: !GetAtt Forwarder.Arn
+              InvocationType: Event
+
+  ContactMX:
+    Type: AWS::Route53::RecordSet
+    DependsOn: ContactRule
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Sub '${DomainName}.'
+      Type: MX
+      TTL: '300'
+      ResourceRecords:
+        - !Sub '10 inbound-smtp.${AWS::Region}.amazonaws.com.'
