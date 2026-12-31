@@ -286,7 +286,12 @@ def complete_connection(provider, actor, *, state, binding, auth_cookie, code, d
         revision_guard(writes[-1]['Put'], revision)
     deletion['ExpressionAttributeValues'].update({':now': utc_now(), ':claimed': True})
     add_active_guards(writes, actor.id)
-    write(writes)
+    try:
+        write(writes)
+    except HTTPException:
+        if provider == 'x' and not denied:
+            logger.warning('X OAuth connection save failed')
+        raise
     return not denied
 
 

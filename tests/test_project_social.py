@@ -84,6 +84,25 @@ def test_oauth_claim_rejects_a_different_authenticated_session(manager, monkeypa
     exchange.assert_not_called()
 
 
+@pytest.mark.parametrize('media', ['media', 'media.write'])
+def test_x_requests_current_media_scope_and_accepts_legacy_grants(media):
+    provider = service.providers
+    assert set(provider._scopes('x').split()) == {'tweet.read', 'tweet.write', 'users.read', 'media', 'offline.access'}
+    provider._check_scopes('x', f'tweet.read tweet.write users.read {media} offline.access')
+
+
+@pytest.mark.parametrize('missing', ['media', 'tweet.read', 'tweet.write', 'users.read', 'offline.access'])
+def test_x_requires_each_publishing_scope(missing, monkeypatch):
+    provider = service.providers
+    log = Mock()
+    monkeypatch.setattr(provider, 'logger', log)
+    granted = [scope for scope in provider._scopes('x').split() if scope != missing]
+    with pytest.raises(HTTPException) as denied:
+        provider._check_scopes('x', granted + ['unrecognized'])
+    assert denied.value.status_code == 409
+    assert log.warning.call_args.kwargs['extra']['context'] == {'missing_scopes': [missing]}
+
+
 def test_project_page_selection_guards_the_prior_revision_and_pending_session(manager, monkeypatch):
     pending = {'session_hash': 'new-session', 'app_id': 'app', 'site_revision': 'old-session'}
     monkeypatch.setattr(service, 'read', lambda key: pending)

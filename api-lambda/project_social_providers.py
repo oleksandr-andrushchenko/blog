@@ -37,7 +37,7 @@ PROVIDERS = {
     'tiktok': ('tiktok_client_key', 'tiktok_client_secret', 'https://www.tiktok.com/v2/auth/authorize/',
                'user.info.basic,video.upload'),
     'x': ('x_client_id', 'x_client_secret', 'https://x.com/i/oauth2/authorize',
-          'tweet.read tweet.write users.read media.write offline.access'),
+          'tweet.read tweet.write users.read media offline.access'),
 }
 IG_API = 'https://graph.facebook.com/v27.0'
 TIKTOK_PRIVACY = ('PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY')
@@ -243,8 +243,14 @@ def _numeric_post_id(value):
 def _check_scopes(provider, granted):
     if isinstance(granted, str):
         granted = re.split(r'[ ,]+', granted)
+    if provider == 'x' and isinstance(granted, list):
+        # X renamed media.write to media. Older grants can still use the alias.
+        granted = ['media' if scope == 'media.write' else scope for scope in granted]
     expected = set(re.split(r'[ ,]+', _scopes(provider)))
     if not isinstance(granted, list) or not expected.issubset(granted):
+        if provider == 'x':
+            missing = sorted(expected.difference(granted)) if isinstance(granted, list) else None
+            logger.warning('X OAuth permission check failed', extra={'context': {'missing_scopes': missing}})
         raise HTTPException(409, 'Connect again and grant the requested publishing permissions')
 
 

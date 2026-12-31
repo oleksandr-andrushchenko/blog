@@ -17,7 +17,7 @@ An authorized operator can share any published article from its **Publish to pro
 | Pinterest | Use the existing Pinterest app and publishing scopes. Pick a public board owned by the connected account in Utils. |
 | LinkedIn | Use the same publishing app as personal connections. Choose a member profile or enable Company Pages with `linkedin_page_publisher_enabled` and administrator access. See [LinkedIn setup](../README.md#linkedin-publishing). |
 | Instagram | Configure `INSTAGRAM_APP_ID`, `INSTAGRAM_CONFIG_ID`, `INSTAGRAM_APP_SECRET`, and `INSTAGRAM_TOKEN_ENCRYPTION_KEY`. Use Facebook Login for Business and select one Professional Instagram account with content publishing access. |
-| X | Configure `X_CLIENT_ID`, `X_CLIENT_SECRET`, and `X_TOKEN_ENCRYPTION_KEY`. Enable OAuth 2.0 with `tweet.read tweet.write users.read media.write offline.access`. |
+| X | Configure `X_CLIENT_ID`, `X_CLIENT_SECRET`, and `X_TOKEN_ENCRYPTION_KEY`. Enable OAuth 2.0 with `tweet.read tweet.write users.read media offline.access`. X also accepts [the legacy alias `media.write`](https://docs.x.com/fundamentals/authentication/oauth-2-0/authorization-code). |
 
 Register the exact callback `/integrations/project/<provider>/callback` on the HTTPS API origin for each project OAuth provider except Facebook. Both Facebook modes use `/integrations/facebook-page/callback`. Personal Instagram, TikTok and X use the corresponding project callback with account-bound state. Use the lowercase provider name from its Utils card ID, such as `x` or `instagram`. Existing personal callback URLs continue to serve personal connections. Both application origins need HTTPS. For local OAuth development, use HTTPS origins configured in both Lambdas.
 
