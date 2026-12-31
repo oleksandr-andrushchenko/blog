@@ -127,6 +127,41 @@ document.addEventListener('DOMContentLoaded', async () => {
         const editing = Boolean(slot.job_id)
         const dialog = document.getElementById('schedule-review')
         const form = dialog.querySelector('form')
+        const details = form.querySelector('[data-schedule-creative]')
+        const assets = details.querySelector('[data-schedule-assets]')
+        const creative = slot.creative
+        details.open = false
+        details.hidden = !creative?.images
+        assets.replaceChildren()
+        form.querySelector('[data-schedule-query]').textContent = creative ? '?sdp=' + creative.campaign : ''
+        if (creative?.images) {
+            const {quiz, images, alt_text} = creative
+            details.querySelector('summary').textContent = quiz ? 'Quiz and answer diagram' :
+                images.length > 1 ? images.length + ' carousel slides' : 'Post diagram'
+            if (quiz) {
+                const question = document.createElement('p')
+                question.className = 'mt-2 mb-1'
+                question.textContent = quiz.question
+                const answers = document.createElement('ol')
+                for (const [index, option] of quiz.options.entries()) {
+                    const item = document.createElement('li')
+                    item.textContent = option + (index === quiz.correct_index ? ' (correct)' : '')
+                    answers.append(item)
+                }
+                assets.append(question, answers, quiz.explanation)
+            }
+            const slides = document.createElement('div')
+            slides.className = 'd-flex gap-2 overflow-auto mt-2'
+            for (const [index, src] of images.entries()) {
+                const image = document.createElement('img')
+                image.src = src
+                image.alt = alt_text[index]
+                image.className = 'rounded w-75 flex-shrink-0'
+                image.loading = 'lazy'
+                slides.append(image)
+            }
+            assets.append(slides)
+        }
         const {caption, reviewed} = form.elements
         const warning = form.querySelector('[data-schedule-warning]')
         const count = form.querySelector('#schedule-count')

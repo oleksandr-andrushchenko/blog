@@ -75,3 +75,42 @@ Scheduled Pins stay bound to the board selected at booking. If the board changes
 Production uses one-time EventBridge Scheduler triggers targeting the API background worker. Deploy the infrastructure, worker, API, web and static changes together after authorization. The worker rechecks the operator, connection and article before posting. Changing the destination requires a new reservation.
 
 Local bookings stay in DynamoDB. Inspect jobs with `docker compose exec -T api-lambda python - threads < scripts/run_scheduled_publish.py`. Substitute the provider key as needed. To dispatch one due job after authorization, add its quoted job ID and `--apply` after the provider. This can publish to a real account.
+
+## Reviewed social lessons
+
+Prepare an [offline media pack](social-creatives.md) and inspect each image, quiz and PDF against the published article.
+One Facebook or Threads slot uses one diagram. Instagram uses six ordered JPEGs in one carousel. Telegram sends one
+anonymous quiz, with a short explanation, answer diagram and guide link inside the quiz. The original article cover
+and personal publishing behavior stay unchanged. **Edit caption** shows the approved media and preserves it on save.
+Review the quiz answer and any date warning before saving. Standard slots keep the normal article treatment.
+
+Use the [pilot schedule and measurement guide](social-metrics.md) to select the arm and assign one random public
+campaign code per post. LinkedIn documents and X images are scheduled directly on the verified project accounts.
+Attach the four-page PDF or the diagram with alt text in that account's composer. Include the tagged canonical link
+in the caption. Check the saved attachment, link, time and identity in the native schedule.
+
+For an app-managed queue, first check eligibility, share history, the account and the exact slot. Prepare a JSON
+array of assignments in an ignored directory. Each row uses the provider, article ID, canonical URL, scheduled UTC
+milliseconds, campaign and the job ID and caption version from the scheduler preview. A new reservation requires
+an explicit null job ID and the previewed next slot. Preview and apply new slots in order, one at a time.
+
+```json
+[{"provider":"threads","article_id":"sample","url":"https://example.org/@author/cache-expiry","scheduled_at":1800000000000,"campaign":"threads-diagram-012345abcdef","job_id":"PENDING#example","caption_version":"example"}]
+```
+
+Use the maintenance image built from the current `scripts/requirements.txt`. Verify the active API and worker
+support the selected formats before applying. For standard posts the manifest entry only needs the title, URL
+and reviewed captions. Use `provider-standard-<12 random lowercase hex digits>` for its campaign.
+
+```sh
+docker compose -f docker-compose.scripts.production.yml run --rm --no-deps -T scripts-production \
+  python scripts/assign_social_creatives.py .tmp/lesson-build/manifest.json .tmp/assignments.json --user-id USER_ID
+```
+
+Inspect each dry-run record. Check time-sensitive text before adding `"date_reviewed": true` where needed and
+repeat the preview. Copy the matching output's `review_sha256` into each reviewed assignment. The digest binds the
+operator, slot, article, version, caption, campaign and media. After authorization repeat the command with
+`--apply`. The script creates missing JPEGs under content-addressed keys in the site bucket, verifies the public
+bytes and calls the application scheduler. It skips identical assignments. Check the saved article pointers and
+enabled triggers. A changed job or failed public image check needs a fresh review. Never cancel a live booking
+to swap its attachments.

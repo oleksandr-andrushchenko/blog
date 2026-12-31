@@ -18,6 +18,7 @@ from article_sharing import article_media, authorize_article_owner, remember_art
 from publishing_credentials import RenewableCredential
 from query_dtos import ArticleStatus, UserStatus
 from social_captions import validate_caption
+from social_creative import campaign_url, validate_creative
 from social_post_urls import confirmed_social_post_url
 from shared_utils import (
     DynamoDBTransactionError, Permission, add_dynamodb_delete_transact, add_dynamodb_put_transact,
@@ -448,7 +449,7 @@ def _remember(provider, article, actor, request, link, result, personal):
 
 
 def publish(provider, article, actor, request, event_id, *, personal=False, payload=None,
-            expected_session=None, expected_board=None, caption=None):
+            expected_session=None, expected_board=None, caption=None, creative=None):
     authorize(actor, provider, personal=personal)
     if provider == 'youtube':
         raise HTTPException(404, 'YouTube does not support article publishing')
@@ -486,6 +487,8 @@ def publish(provider, article, actor, request, event_id, *, personal=False, payl
         raise HTTPException(409, 'The scheduled destination changed')
     if previous and previous['session_hash'] != connection['session_hash']:
         raise HTTPException(409, 'The connection changed. Check the destination before starting again')
+    if previous and previous['progress'].get('creative') and (personal or not expected_session):
+        raise HTTPException(409, 'Only the scheduler can continue this publishing request')
     if provider == 'pinterest' and (not connection.get('board_id') or
             previous and previous.get('board_id') != connection['board_id']):
         raise HTTPException(409, 'Choose a public project board in Utils and start a new publishing request')
@@ -513,10 +516,21 @@ def publish(provider, article, actor, request, event_id, *, personal=False, payl
         'title': article.title, 'description': html_to_text(article.preview or '')[:500],
         'link': link, 'media': article_media(article, request),
     }
-    if not previous and caption is not None:
+    if not previous and (caption is not None or creative is not None):
         if personal or not expected_session:
             raise HTTPException(422, 'Custom captions require a scheduled project post')
-        state['caption'] = validate_caption(provider, article, caption)
+        if creative is None:
+            state['caption'] = validate_caption(provider, article, caption)
+        else:
+            creative = validate_creative(provider, creative)
+            state['creative'] = creative
+            state['link'] = campaign_url(link, creative['campaign'])
+            state['caption'] = validate_caption(provider, article, caption, campaign=creative['campaign'])
+            if creative['format'] == 'diagram':
+                image = creative['images'][0]
+                state['media'] = [{'format': 'image', 'url': image,
+                                   'filename': 'social-lessons/' + image.rsplit('/', 1)[-1],
+                                   'alt_text': creative['alt_text'][0]}]
     if provider == 'tiktok' and not previous:
         payload = payload or {}
         cover = providers.tiktok_cover(state['media'])
@@ -553,6 +567,19 @@ def publish(provider, article, actor, request, event_id, *, personal=False, payl
     try:
         result = providers.advance(provider, state, token, connection, article, request,
                                    before_telegram_post=check_destination)
+        # The worker can prepare six unpublished JPEGs in one invocation. Claim each
+        # successive container and recheck authorization before sending its request.
+        while result.get('next_container'):
+            step = len(state['children'])
+            writes = []
+            add_dynamodb_update_transact(writes, key, {'step': step}, add_updated_at=False)
+            operation = writes[-1]['Update']
+            operation['ConditionExpression'] = '#new_step = :previous AND running = :active'
+            operation['ExpressionAttributeValues'].update({':previous': step - 1, ':active': True})
+            _guard_publish(writes, provider, connection, article, actor)
+            write(writes)
+            result = providers.advance(provider, state, token, connection, article, request,
+                                       before_telegram_post=check_destination)
     except HTTPException as error:
         if error.status_code < 500:
             _save_receipt(key, {'result': {'status': 'failed', 'code': error.status_code, 'message': error.detail},
@@ -572,6 +599,8 @@ def publish(provider, article, actor, request, event_id, *, personal=False, payl
     if confirmed:
         result['event_marker'] = f"{connection['account_id']}:{result['post_id']}"
         result['shared_at'] = utc_now()
+        if 'creative' in state:
+            result.update(campaign=state['creative']['campaign'], creative_format=state['creative']['format'])
     try:
         _save_receipt(key, {'result': result, 'progress': None})
     except Exception:

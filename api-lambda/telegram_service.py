@@ -5,6 +5,7 @@ import hmac
 import json
 import re
 import secrets
+from html import escape
 from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -16,6 +17,7 @@ from api_route_metadata import API_URL_ROUTES
 from app_config import get_config
 from article_sharing import authorize_article_owner, article_media, remember_article_share
 from query_dtos import ArticleStatus, UserStatus
+from social_creative import campaign_url
 from social_post_urls import confirmed_social_post_url
 from shared_utils import (
     DynamoDBTransactionError, add_dynamodb_delete_transact, add_dynamodb_put_transact,
@@ -452,25 +454,44 @@ def _article_post_template(article, url, channel_url, project):
     return template, context
 
 
-def article_caption_limit(article):
+def article_caption_limit(article, *, quiz=False):
     # Reserve both links even for a private channel. The visible labels consume the same space for any URL.
     template, context = _article_post_template(article, '', 'https://t.me/', project=True)
-    limit = 1024 if getattr(article, 'image_filename', None) else 4096
+    limit = 1024 if quiz or getattr(article, 'image_filename', None) else 4096
     return limit - _telegram_text_units(template.render(context, description='')) - 2
 
 
-def send_article_post(article, request, connection, *, before_post=None, caption=None):
+def _send_article_quiz(channel_id, creative, description, link):
+    quiz = creative['quiz']
+    explanation = escape(quiz['explanation']) + f'\n<a href="{escape(link)}">Read guide</a>'
+    if _telegram_text_units(explanation) > 200 or explanation.count('\n') > 2:
+        raise HTTPException(422, 'Shorten the quiz explanation to fit Telegram')
+    return telegram_call(
+        'sendPoll', chat_id=channel_id, type='quiz', is_anonymous=True, question=quiz['question'],
+        options=[{'text': choice} for choice in quiz['options']], correct_option_ids=[quiz['correct_index']],
+        description=description, description_parse_mode='HTML', explanation=explanation,
+        explanation_parse_mode='HTML', explanation_media={'type': 'photo', 'media': creative['images'][0]},
+        timeout=15,
+    )
+
+
+def send_article_post(article, request, connection, *, before_post=None, caption=None, creative=None):
     _require_configuration()
+    if creative is not None and ('account_id' not in connection or before_post is None):
+        raise HTTPException(422, 'Custom media requires a scheduled project post')
     if connection.get('bot_id') != _bot_id():
         raise HTTPException(409, 'Reconnect the Telegram channel before sharing')
     _verify_posting(connection["channel_id"], connection["telegram_user_id"], connection["bot_id"], timeout=5)
-    media = article_media(article, request)
+    quiz = creative is not None and creative['format'] == 'quiz'
+    media = [] if quiz else article_media(article, request)
     url = get_article_url(request, article, absolute=True)
+    if creative is not None:
+        url = campaign_url(url, creative['campaign'])
     channel_url = f"https://t.me/{connection['channel_username']}" if connection.get("channel_username") else None
     template, context = _article_post_template(article, url, channel_url, project='account_id' in connection)
     description = caption if caption is not None else html_to_text(article.preview)
     text = template.render(context, description=description)
-    limit = 1024 if media else 4096
+    limit = 1024 if quiz or media else 4096
     if _telegram_text_units(text) > limit:
         if caption is not None:
             raise HTTPException(422, 'Shorten the scheduled caption to fit Telegram')
@@ -484,7 +505,9 @@ def send_article_post(article, request, connection, *, before_post=None, caption
     if before_post is not None:
         before_post()
     try:
-        if media:
+        if quiz:
+            message = _send_article_quiz(connection['channel_id'], creative, text, url)
+        elif media:
             message = _send_article_media(connection['channel_id'], media, text)
         else:
             message = telegram_call("sendMessage", chat_id=connection["channel_id"], text=text, parse_mode="HTML",
@@ -496,9 +519,17 @@ def send_article_post(article, request, connection, *, before_post=None, caption
     message_id = message.get('message_id') if isinstance(message, dict) else None
     if isinstance(message_id, bool) or not isinstance(message_id, int) or message_id <= 0:
         return {'shared': False, 'status': 'unconfirmed', 'channel_title': connection['channel_title']}
-    return {'shared': True, 'message_id': message_id, 'channel_title': connection['channel_title'],
+    result = {'shared': True, 'message_id': message_id, 'channel_title': connection['channel_title'],
               'post_url': confirmed_social_post_url('telegram', _message_url(message, connection)),
               'shared_at': utc_now()}
+    if quiz:
+        poll = message.get('poll')
+        poll_id = poll.get('id') if isinstance(poll, dict) else None
+        if not isinstance(poll_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', poll_id):
+            return {'shared': False, 'status': 'unconfirmed', 'channel_title': connection['channel_title']}
+        result['poll_id'] = poll_id
+    return result
+
 
 def _message_url(message, connection):
     chat = message.get('chat') or {}

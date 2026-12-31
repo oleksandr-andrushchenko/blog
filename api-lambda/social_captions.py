@@ -3,6 +3,7 @@ import re
 from datetime import datetime, timezone
 
 from shared_utils import get_article_url, html_to_text
+from social_creative import campaign_url
 from validation import validate_catalog_text
 from web import HTTPException
 
@@ -10,13 +11,15 @@ _LINK = re.compile(r'\b(?:[a-z][a-z0-9+.-]*://|www\.)\S*', re.I)
 _INLINE_LIMITS = {'threads': 500, 'instagram': 2200, 'linkedin': 3000}
 
 
-def _limit(provider, article):
+def _limit(provider, article, campaign=None):
     if provider == 'telegram':
         from telegram_service import article_caption_limit
 
+        if campaign and campaign.startswith('telegram-quiz-'):
+            return article_caption_limit(article, quiz=True)
         return article_caption_limit(article)
     if provider in _INLINE_LIMITS:
-        link = get_article_url(None, article, absolute=True)
+        link = campaign_url(get_article_url(None, article, absolute=True), campaign)
         return _INLINE_LIMITS[provider] - 2 - len(link.encode('utf-16-le')) // 2
     if provider == 'x':
         return 255  # 280 less a 23-character shortened link and two newlines.
@@ -33,7 +36,7 @@ def _units(provider, text):
     return len(text.encode('utf-16-le')) // 2
 
 
-def validate_caption(provider, article, caption):
+def validate_caption(provider, article, caption, *, campaign=None):
     try:
         body = validate_catalog_text(caption).replace('\r\n', '\n').replace('\r', '\n').strip()
     except ValueError:
@@ -42,7 +45,7 @@ def validate_caption(provider, article, caption):
         raise HTTPException(422, 'Enter a caption without links. The article link is added automatically.')
     if re.search(r'</?[a-z][^>]*>|[\u202a-\u202e\u2066-\u2069]', body, re.I):
         raise HTTPException(422, 'Use plain text without markup or direction overrides')
-    limit = _limit(provider, article)
+    limit = _limit(provider, article, campaign)
     if _units(provider, body) > limit:
         raise HTTPException(422, 'Shorten the caption to fit this destination')
     return body
@@ -78,9 +81,9 @@ def _question(title, sentences):
     return 'What would make you choose a different approach?'
 
 
-def caption_preview(provider, article, scheduled_at):
+def caption_preview(provider, article, scheduled_at, *, campaign=None):
     """Suggest copy from the published title and preview only. Reviewed copy is never clipped."""
-    limit = _limit(provider, article)
+    limit = _limit(provider, article, campaign)
     if limit <= 0:
         raise HTTPException(422, 'Article details leave no room for a caption on this destination')
     title = _LINK.sub('', article.title).strip()

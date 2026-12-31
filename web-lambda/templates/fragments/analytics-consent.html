@@ -84,6 +84,21 @@
     const measurementId = {{ analytics_id | tojson }}
     let analyticsStarted = false
     function gtag() { window.dataLayer.push(arguments) }
+    {% if article_canonical_url is defined %}
+    function socialCampaign() {
+      // Only the public per-post code may leave the page. Keep the URL query-free.
+      const codes = new URLSearchParams(location.search).getAll("sdp")
+      if (codes.length !== 1) return {}
+      const match = /^(facebook-page|instagram|threads|telegram|linkedin|x)-(standard|diagram|carousel|document|quiz)-[0-9a-f]{12}$/.exec(codes[0])
+      if (!match) return {}
+      return {
+        campaign_source: match[1],
+        campaign_medium: "social",
+        campaign_name: "design_pilot",
+        campaign_content: match[0]
+      }
+    }
+    {% endif %}
     function setAnalytics(state) {
       if (analyticsState === state) return
       analyticsState = state
@@ -99,6 +114,9 @@
         gtag("config", measurementId, {
           allow_google_signals: false,
           allow_ad_personalization_signals: false,
+          {% if article_canonical_url is defined %}
+          ...socialCampaign(),
+          {% endif %}
           page_location: location.origin + location.pathname,
           page_referrer: document.referrer ? document.referrer.split(/[?#]/)[0] : ""
         })

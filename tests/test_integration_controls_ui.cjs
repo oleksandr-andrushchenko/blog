@@ -129,6 +129,20 @@ test('schedule previews the caption and date before a confirmed booking', async 
   assert.equal(dialog.open, false)
 })
 
+test('a booked diagram is visible but remains server-owned during edits', async () => {
+  const creative = {format: 'diagram', campaign: 'x-diagram-012345abcdef',
+    images: ['https://cdn.example/diagram.jpg'], alt_text: ['Two concurrent writes']}
+  const job = {job_id: 'job', state: 'scheduled', editable: true, caption_version: 'v',
+    scheduled_at: 1800000000000, creative}
+  const {get, submit, requests} = await captionReview({job})
+  assert.equal(get('[data-schedule-creative]').hidden, false)
+  assert.equal(get('summary').textContent, 'Post diagram')
+  assert.equal(get('[data-schedule-query]').textContent, '?sdp=' + creative.campaign)
+  await submit()
+  assert.equal(requests[2].method, 'PATCH')
+  assert.equal('creative' in requests[2].body, false)
+})
+
 test('editing preserves the booking and checks the version before replacing its caption', async () => {
   const job = {job_id: 'job', state: 'scheduled', editable: true, caption_version: 'version', scheduled_at: 1800000000000}
   const {dialog, submit, requests, get, status, scheduled_at} = await captionReview({job})

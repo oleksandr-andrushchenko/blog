@@ -14,6 +14,7 @@ import project_social_service
 from app_config import config, get_publisher_enabled, is_prod
 from query_dtos import ArticleStatus, UserStatus
 from social_captions import caption_preview, freshness_warning, validate_caption
+from social_creative import validate_creative
 from social_post_urls import confirmed_social_post_url
 from shared_utils import (
     DynamoDBTransactionError, NotAuthorizedError, ArticleNotFoundError,
@@ -216,10 +217,15 @@ def preview(provider, actor, article):
             if job['session_hash'] != session:
                 result['editable'] = False
             if result['editable']:
-                result.update(caption_preview(provider, article, result['scheduled_at']))
+                creative = validate_creative(provider, pointer.get('creative'))
+                result.update(caption_preview(provider, article, result['scheduled_at'],
+                                              campaign=creative['campaign'] if creative else None))
+                if creative:
+                    result['creative'] = creative
                 if 'caption' in pointer:
                     result['caption'] = pointer['caption']
-                    result['freshness_warning'] = freshness_warning(article, result['scheduled_at'], pointer['caption'])
+                    result['freshness_warning'] = _review_warning(article, result['scheduled_at'],
+                                                                  pointer['caption'], creative)
                 result['caption_version'] = pointer.get('caption_version', 'unreviewed')
             return result
     slot = _next_slot(account)
@@ -236,15 +242,23 @@ def _guard_destination(writes, provider, session, board):
         guard['ExpressionAttributeValues'][':board'] = board
 
 
-def _review_caption(provider, article, slot, caption, date_reviewed):
-    caption = validate_caption(provider, article, caption)
-    warning = freshness_warning(article, slot, caption)
+def _review_warning(article, slot, caption, creative):
+    if creative:
+        quiz = creative.get('quiz', {})
+        caption = ' '.join([caption, *creative.get('alt_text', []), quiz.get('question', ''),
+                            *quiz.get('options', []), quiz.get('explanation', '')])
+    return freshness_warning(article, slot, caption)
+
+
+def _review_caption(provider, article, slot, caption, date_reviewed, creative):
+    caption = validate_caption(provider, article, caption, campaign=creative['campaign'] if creative else None)
+    warning = _review_warning(article, slot, caption, creative)
     if warning and date_reviewed is not True:
         raise HTTPException(422, {'freshness_warning': warning})
     return caption
 
 
-def book(provider, actor, article, expected_slot, caption=None, *, date_reviewed=False):
+def book(provider, actor, article, expected_slot, caption=None, *, date_reviewed=False, creative=None):
     account, session = _schedule_context(provider, actor, article)
     partition = _account(provider)[0]
     pointer = (partition, 'ARTICLE#' + article.id)
@@ -254,9 +268,12 @@ def book(provider, actor, article, expected_slot, caption=None, *, date_reviewed
     slot = _next_slot(account)
     if slot != expected_slot:
         raise HTTPException(409, 'The next available slot changed. Preview it again')
+    creative = validate_creative(provider, creative)
+    if creative and caption is None:
+        raise HTTPException(422, 'Review the caption alongside the creative')
     if caption is None:
         caption = caption_preview(provider, article, slot)['caption']
-    caption = _review_caption(provider, article, slot, caption, date_reviewed)
+    caption = _review_caption(provider, article, slot, caption, date_reviewed, creative)
     writes = []
     _replace(writes, _account(provider), account, {'next_slot': slot + int(account['hours']) * HOUR,
                                                   'pending': int(account.get('pending', 0)) + 1})
@@ -272,6 +289,7 @@ def book(provider, actor, article, expected_slot, caption=None, *, date_reviewed
     version = uuid4().hex
     add_dynamodb_put_transact(writes, pointer, {
         'job_id': job_id, 'caption': caption, 'caption_version': version,
+        **({'creative': creative} if creative else {}),
     }, new_pk_only=True)
     _write(writes)
     armed = _arm_or_mark(provider, job_id, job)
@@ -283,7 +301,8 @@ def book(provider, actor, article, expected_slot, caption=None, *, date_reviewed
             'editable': armed, 'caption_version': version}
 
 
-def edit_caption(provider, actor, article, job_id, expected_slot, expected_version, caption, *, date_reviewed=False):
+def edit_caption(provider, actor, article, job_id, expected_slot, expected_version, caption, *,
+                 date_reviewed=False, creative=None):
     account, session = _schedule_context(provider, actor, article)
     if not isinstance(job_id, str) or not JOB_ID.fullmatch(job_id):
         raise HTTPException(404, 'Scheduled post not found')
@@ -296,7 +315,12 @@ def edit_caption(provider, actor, article, job_id, expected_slot, expected_versi
         raise HTTPException(409, 'This scheduled post changed or has already started')
     if not isinstance(expected_version, str) or not expected_version:
         raise HTTPException(422, 'Preview the scheduled caption before saving')
-    caption = _review_caption(provider, article, expected_slot, caption, date_reviewed)
+    pointer_key = (partition, 'ARTICLE#' + article.id)
+    # A caption-only edit keeps the reviewed media and must fit its actual tracked link.
+    if creative is None:
+        creative = _read(pointer_key).get('creative')
+    creative = validate_creative(provider, creative)
+    caption = _review_caption(provider, article, expected_slot, caption, date_reviewed, creative)
     # The trigger identifies the job by revision. Edit only its article pointer, and
     # guard the job so a worker that has claimed it can never see a subsequent edit.
     writes = []
@@ -306,8 +330,9 @@ def edit_caption(provider, actor, article, job_id, expected_slot, expected_versi
     project_social_service.add_active_guards(writes, actor.id, job['actor_id'])
     _guard(writes, (f'POST#{article.id}', 'META'), {'status': ArticleStatus.PUBLISHED}, field='status')
     version = uuid4().hex
-    add_dynamodb_update_transact(writes, (partition, 'ARTICLE#' + article.id), {
+    add_dynamodb_update_transact(writes, pointer_key, {
         'caption': caption, 'caption_version': version,
+        **({'creative': creative} if creative else {}),
     }, add_updated_at=False)
     update = writes[-1]['Update']
     update['ExpressionAttributeValues'][':job'] = job_id
@@ -420,8 +445,19 @@ def update_settings(actor, payload):
     return update
 
 
-def _finish_job(provider, job, outcome, *, post_url=None):
+def _finish_job(provider, job, outcome, *, post_url=None, creative=None, result=None):
     writes = []
+    link = confirmed_social_post_url('facebook' if provider == 'facebook-page' else provider, post_url)
+    if outcome == 'published' and creative and result and result.get('post_id'):
+        # Save one immutable measurement key with the confirmed delivery and reservation cleanup.
+        published = int(result.get('shared_at') or utc_now())
+        post_id = str(result['post_id'])
+        add_dynamodb_put_transact(writes, (f'SOCIAL_METRICS#{provider}', f'POST#{published:013d}#{post_id}'), {
+            'provider': provider, 'status': 'published', 'article_id': job['article_id'], 'post_id': post_id,
+            'scheduled_at': job['scheduled_at'], 'shared_at': published, 'format': creative['format'],
+            'campaign_content': creative['campaign'], **({'post_url': link} if link else {}),
+            **({'poll_id': str(result['poll_id'])} if result.get('poll_id') else {}),
+        }, new_pk_only=True)
     if outcome in ('unconfirmed', 'needs_rebooking'):
         # Keep the article reservation until an operator checks the destination.
         _replace(writes, (job['pk'], job['sk']), job, {'state': outcome})
@@ -432,7 +468,7 @@ def _finish_job(provider, job, outcome, *, post_url=None):
     _write(writes)
     context = {'provider': provider, 'article_id': job['article_id'], 'job_id': job['sk'],
                'scheduled_at': int(job['scheduled_at']), 'outcome': outcome}
-    if link := confirmed_social_post_url('facebook' if provider == 'facebook-page' else provider, post_url):
+    if link:
         context['post_url'] = link
     log = logger.debug if outcome == 'published' else logger.info
     if outcome in ('failed', 'unconfirmed'):
@@ -527,13 +563,15 @@ def run_event(event):
         if pointer.get('job_id') != job_id:
             raise HTTPException(409, 'The scheduled reservation changed')
         caption = pointer.get('caption')
+        creative = validate_creative(provider, pointer.get('creative'))
+        options = {'creative': creative} if creative else {}
         if provider == 'facebook-page':
             result = facebook_service.share_article(article, actor, None, job['reference'],
-                                                    expected_session=job['session_hash'], caption=caption)
+                                                    expected_session=job['session_hash'], caption=caption, **options)
         else:
             result = project_social_service.publish(provider, article, actor, None, job['reference'],
                                                     expected_session=job['session_hash'], expected_board=job.get('board_id'),
-                                                    caption=caption)
+                                                    caption=caption, **options)
     except (HTTPException, NotAuthorizedError, ArticleNotFoundError) as error:
         outcome = 'unconfirmed' if getattr(error, 'status_code', 0) >= 500 else 'failed'
         if provider == 'pinterest' and getattr(error, 'status_code', 0) == 409:
@@ -564,4 +602,5 @@ def run_event(event):
             _arm_or_mark(provider, job_id, continued)
         return
     outcome = 'published' if result.get('shared') is True else 'unconfirmed'
-    _finish_job(provider, running, outcome, post_url=result.get('post_url') if outcome == 'published' else None)
+    _finish_job(provider, running, outcome, post_url=result.get('post_url') if outcome == 'published' else None,
+                creative=creative, result=result)

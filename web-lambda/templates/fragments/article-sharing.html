@@ -72,6 +72,10 @@
                         I checked that this caption is accurate for the publication date.
                     </span>
                 </label>
+                <details class="small mb-3" data-schedule-creative hidden>
+                    <summary class="fw-semibold"></summary>
+                    <div data-schedule-assets></div>
+                </details>
                 <label for="schedule-caption" class="form-label" data-caption-label>Caption</label>
                 <textarea class="form-control" id="schedule-caption" name="caption" rows="7"
                           aria-describedby="schedule-hint schedule-count"></textarea>
@@ -79,7 +83,7 @@
                     <span id="schedule-hint"></span>
                     <span class="text-nowrap" id="schedule-count"></span>
                 </div>
-                <div class="small text-break mt-2">{{ article_canonical_url }}</div>
+                <div class="small text-break mt-2">{{ article_canonical_url }}<span data-schedule-query></span></div>
                 <p class="small text-danger mt-2 mb-0" role="alert" data-schedule-error></p>
                 <div class="d-flex flex-wrap justify-content-end gap-2 mt-3">
                     <button type="button" class="btn btn-light btn-sm" data-schedule-close>Close</button>

@@ -538,7 +538,7 @@ def _public_cover(media):
 
 
 def _cover_bytes(filename, max_bytes):
-    if not re.fullmatch(r'[A-Za-z0-9_-]+\.[A-Za-z0-9]+', filename):
+    if not re.fullmatch(r'[A-Za-z0-9_-]+\.[A-Za-z0-9]+|social-lessons/[a-f0-9]{64}\.jpg', filename):
         raise HTTPException(422, 'Upload the cover to SysDesPro before using this publisher')
     try:
         if bucket := get_static_s3_bucket():
@@ -627,7 +627,8 @@ def _advance_x(state, token, article):
     if state['media'] and 'upload' not in state:
         filename = _public_cover(state['media'])['filename']
         if not urlsplit(filename).scheme:
-            image = _cover_jpeg(filename)
+            image = (_cover_bytes(filename, 5 * 1024 * 1024) if 'alt_text' in state['media'][0]
+                     else _cover_jpeg(filename))
             if len(image) > 5 * 1024 * 1024:
                 raise HTTPException(422, 'The resized article cover exceeds the X image limit')
             uploaded = authenticated_call(provider_call, X_API + '/media/upload', method='POST', token=token, payload={
@@ -646,6 +647,14 @@ def _advance_x(state, token, article):
             raise HTTPException(422, 'X could not process the article cover')
         state['upload_ready'] = True
         return {'retry_after': 0}
+    if state.get('upload') and not state.get('alt_saved') and state['media'] and 'alt_text' in state['media'][0]:
+        metadata = authenticated_call(provider_call, X_API + '/media/metadata', method='POST', token=token,
+                                      payload={'id': state['upload'],
+                                               'metadata': {'alt_text': {'text': state['media'][0]['alt_text']}}})
+        if metadata.get('errors') or (metadata.get('data') or {}).get('id') != state['upload']:
+            raise Unconfirmed(502, 'X did not confirm the image description')
+        state['alt_saved'] = True
+        return {'retry_after': 0}
     payload = {'text': (_caption(state, article) if 'caption' in state
                         else _x_text(_caption(state, article, link=False), state['link']))}
     if state.get('upload'):
@@ -655,12 +664,31 @@ def _advance_x(state, token, article):
     return {'post_id': post_id, 'post_url': 'https://x.com/i/status/' + post_id}
 
 
-def _advance_instagram(state, token, account, article):
+def _advance_instagram(state, token, account, article, *, before_publish=None):
     if 'container' not in state:
-        response = _instagram_call(f'/{account}/media', token, method='POST', form={
-            'image_url': _instagram_cover(state['media']), 'caption': _caption(state, article),
-        })
-        state['container'] = _account_id(response.get('id'))
+        creative = state.get('creative') or {}
+        if creative.get('format') == 'carousel':
+            children = state.setdefault('children', [])
+            index = len(children)
+            if index < len(creative['images']):
+                response = _instagram_call(f'/{account}/media', token, method='POST', form={
+                    'image_url': creative['images'][index], 'alt_text': creative['alt_text'][index],
+                    'is_carousel_item': 'true',
+                })
+                identifier = _numeric_post_id(response.get('id'))
+                if identifier in children:
+                    raise Unconfirmed(502, 'Instagram did not confirm a distinct slide')
+                children.append(identifier)
+                return {'next_container': True}
+            form = {'media_type': 'CAROUSEL', 'children': ','.join(children)}
+        else:
+            form = {'image_url': _instagram_cover(state['media'])}
+        form['caption'] = _caption(state, article)
+        response = _instagram_call(f'/{account}/media', token, method='POST', form=form)
+        state['container'] = (_numeric_post_id(response.get('id')) if 'children' in state
+                              else _account_id(response.get('id')))
+        if state['container'] in state.get('children', ()):
+            raise Unconfirmed(502, 'Instagram did not confirm the carousel')
         return {'retry_after': 3}
     status = _instagram_call(f"/{state['container']}", token, query={'fields': 'status_code'}).get('status_code')
     if status == 'IN_PROGRESS':
@@ -671,6 +699,8 @@ def _advance_instagram(state, token, account, article):
         raise HTTPException(422, 'Instagram could not process the article cover')
     if status != 'FINISHED':
         raise Unconfirmed(502, 'Instagram did not confirm the cover status')
+    if before_publish and 'creative' in state:
+        before_publish()
     post = _instagram_call(f'/{account}/media_publish', token, method='POST',
                            form={'creation_id': state['container']})
     post_id = _numeric_post_id(post.get('id'))
@@ -684,7 +714,7 @@ def _advance_instagram(state, token, account, article):
     return result
 
 
-def _advance_threads(state, token, article):
+def _advance_threads(state, token, article, *, before_publish=None):
     call = threads_sharing_service.threads_call
     if 'container' in state:
         status = authenticated_call(call, '/v1.0/' + state['container'], token=token, fields='status').get('status')
@@ -694,13 +724,18 @@ def _advance_threads(state, token, article):
             raise Unconfirmed(502, 'Check Threads before sharing again')
         if status != 'FINISHED':
             raise HTTPException(422, 'Threads could not process the article cover')
+        if before_publish and 'creative' in state:
+            before_publish()
         result = authenticated_call(call, '/v1.0/me/threads_publish', method='POST', token=token,
                                     timeout=15, creation_id=state['container'])
     else:
         text = _caption(state, article, link=False)[:max(0, 498 - len(state['link']))].strip()
         params = {'text': text + '\n\n' + state['link']}
         if state['media']:
-            params.update(media_type='IMAGE', image_url=_public_cover(state['media'])['url'])
+            image = _public_cover(state['media'])
+            params.update(media_type='IMAGE', image_url=image['url'])
+            if 'alt_text' in image:
+                params['alt_text'] = image['alt_text']
         else:
             params.update(media_type='TEXT', auto_publish_text='true', link_attachment=state['link'])
         result = authenticated_call(call, '/v1.0/me/threads', method='POST', token=token, **params)
@@ -806,18 +841,24 @@ def advance(provider, state, token, connection, article, request, *, before_tele
     if provider == 'telegram':
         from telegram_service import send_article_post
 
+        options = {'creative': state['creative']} if 'creative' in state else {}
         result = send_article_post(article, request, connection, before_post=before_telegram_post,
-                                   caption=state.get('caption'))
+                                   caption=state.get('caption'), **options)
         if result.get('shared'):
-            return {'post_id': str(result['message_id']), 'post_url': result.get('post_url')}
+            post = {'post_id': str(result['message_id']), 'post_url': result.get('post_url')}
+            if 'poll_id' in result:
+                post['poll_id'] = result['poll_id']
+            return post
         return {}
     if provider == 'threads':
-        return _advance_threads(state, token, article)
+        return _advance_threads(state, token, article, before_publish=before_telegram_post)
     if provider == 'pinterest':
+        image = _public_cover(state['media'])
         result = authenticated_call(pinterest_service.pinterest_call, '/pins', method='POST', token=token, payload={
             'board_id': connection['board_id'], 'title': state['title'][:100],
             'description': state.get('caption') or state['description'][:800], 'link': state['link'],
-            'media_source': {'source_type': 'image_url', 'url': _public_cover(state['media'])['url']},
+            'media_source': {'source_type': 'image_url', 'url': image['url']},
+            **({'alt_text': image['alt_text']} if 'alt_text' in image else {}),
         })
         post_id = _numeric_post_id(result.get('id'))
         return {'post_id': post_id, 'post_url': f'https://www.pinterest.com/pin/{post_id}/'}
@@ -832,7 +873,7 @@ def advance(provider, state, token, connection, article, request, *, before_tele
         post_id = result['id']
         return {'post_id': post_id, 'post_url': f'https://www.linkedin.com/feed/update/{post_id}/'}
     if provider == 'instagram':
-        return _advance_instagram(state, token, account, article)
+        return _advance_instagram(state, token, account, article, before_publish=before_telegram_post)
     if provider == 'x':
         return _advance_x(state, token, article)
     raise HTTPException(404, 'Unknown article publisher')

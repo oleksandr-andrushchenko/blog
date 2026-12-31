@@ -770,5 +770,10 @@
   out of the web Lambda. Preserve connection and job revision guards and require explicit TikTok review.
   Hold scheduled Pins with missing or changed boards for cancellation and rebooking. Keep uncertain
   attempts under review and never rearm either state when scheduling settings change.
+- Scheduled project posts may use reviewed, content-addressed lessons from
+  [the social publishing workflow](docs/project-social-integrations.md). Keep them on the reservation,
+  independent of the article cover and personal shares. Preserve the media on caption edits, and record
+  campaign measurements only for confirmed publications. LinkedIn documents and X bookings use the
+  native schedulers. Never create a second queue for the same account.
 - Generated drafts carry reviewed `topic_details` for new topics until publication. Keep metadata creation
   atomic with the topic counters. See [article creation rules](docs/article-creation-rules.md).

@@ -17,6 +17,7 @@ sys.path[:0] = [str(ROOT / folder) for folder in ('shared', 'api-lambda')]
 
 import facebook_service as service
 import shared_utils
+import social_creative
 from engagement_service import validate_share_click
 from notifications import _access_log_url
 from web import HTTPException
@@ -210,6 +211,30 @@ def test_share_uses_preview_and_optional_cover_counts_once(actor, article, provi
     assert saved['shares_counts'] == {'facebook_publish': 1}
     assert saved['facebook_shared_at'] > 0
     assert 'updated_at' not in saved
+
+
+def test_scheduled_diagram_and_campaign_are_confirmed_once(actor, article, provider, monkeypatch):
+    connect(actor)
+    _, connection = service._connection()
+    monkeypatch.setattr(social_creative, 'get_static_url',
+                        lambda _, filename, **kwargs: 'https://static.example.test/' + filename)
+    image = 'https://static.example.test/social-lessons/' + 'a' * 64 + '.jpg'
+    creative = {'format': 'diagram', 'campaign': 'facebook-page-diagram-0123456789ab',
+                'images': [image], 'alt_text': ['Two queues share a worker']}
+    article.image_filename = 'https://static.example.test/cover.jpg'
+    event = str(uuid.uuid4())
+    result = service.share_article(article, actor, None, event, expected_session=connection['session_hash'],
+                                   caption='Which queue fills first?', creative=creative)
+    assert service.share_article(article, actor, None, event, expected_session=connection['session_hash']) == result
+    assert result['campaign'] == creative['campaign'] and result['creative_format'] == 'diagram'
+    assert result['shared_at'] > 0 and result['post_id'] == POST_ID
+    assert article.image_filename == 'https://static.example.test/cover.jpg'
+    uploads = [call.kwargs['form'] for call in provider.call_args_list if call.args[0].endswith('/photos')]
+    assert uploads == [{'published': 'false', 'url': image, 'alt_text_custom': creative['alt_text'][0]}]
+    feeds = [call.kwargs['form'] for call in provider.call_args_list if call.args[0].endswith('/feed')]
+    assert len(feeds) == 1 and json.loads(feeds[0]['attached_media[0]']) == {'media_fbid': '789'}
+    link = 'https://example.test/articles/example?sdp=' + creative['campaign']
+    assert feeds[0]['message'] == 'Which queue fills first?\n\n' + link
 
 
 @pytest.mark.parametrize('outcome', ['uncertain', 'wrong-page', 'disconnect-during-upload'])

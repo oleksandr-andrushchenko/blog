@@ -8,6 +8,7 @@ starlette
 Jinja2>=3.1.3
 httpx
 python-jose
+cryptography
 python-multipart
 filetype
 nh3

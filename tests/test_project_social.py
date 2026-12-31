@@ -21,6 +21,10 @@ for directory in ('shared', 'api-lambda'):
     sys.path.insert(0, str(ROOT / directory))
 
 import project_social_service as service
+import shared_utils
+import social_captions
+import social_creative
+import telegram_service
 from publishing_credentials import CredentialRejected, RenewableCredential, authenticated_call
 from shared_utils import NotAuthorizedError
 from web import HTTPException
@@ -62,6 +66,162 @@ def test_project_manager_can_publish_another_authors_article(manager, monkeypatc
     article_guard = next(guard for guard in guards if guard['Key']['pk'] == 'POST#article')
     assert article_guard['ExpressionAttributeValues'] == {':published': 'published', ':owner': 'author'}
     assert remember.call_args.kwargs['actor'] == manager
+
+
+@pytest.fixture
+def booking(manager, monkeypatch):
+    article = SimpleNamespace(id='article', status='published', owner_id='author', title='A & B',
+                              category=None, preview='', image_filename=None)
+    connection = {'owner_id': manager.id, 'session_hash': 'session', 'account_id': '123'}
+    for module in (service, social_captions, telegram_service):
+        monkeypatch.setattr(module, 'get_article_url', lambda *args, **kwargs: 'https://example.test/guide')
+    monkeypatch.setattr(social_creative, 'get_static_url',
+                        lambda _, filename, **kwargs: 'https://static.example.test/' + filename)
+    monkeypatch.setattr(service, '_require_connection', lambda *_: connection)
+    monkeypatch.setattr(service, '_access_token', Mock(return_value='access'))
+    monkeypatch.setattr(service, 'read', Mock(return_value=None))
+    monkeypatch.setattr(service, 'write', Mock())
+    monkeypatch.setattr(service, '_save_receipt', Mock())
+    monkeypatch.setattr(service, 'remember_article_share', Mock(side_effect=lambda a, p, result, **kw: result))
+    return article, manager, None, str(uuid4())
+
+
+def _creative(provider):
+    kind = social_creative.FORMATS[provider]
+    count = 6 if kind == 'carousel' else 1
+    return {'format': kind, 'campaign': f'{provider}-{kind}-0123456789ab',
+            'images': [f'https://static.example.test/social-lessons/{i:064x}.jpg' for i in range(count)],
+            'alt_text': [f'Diagram {i}' for i in range(count)]}
+
+
+def test_instagram_guards_each_slide_then_publishes_one_ordered_carousel(booking, monkeypatch):
+    call = Mock(side_effect=[{'id': str(i)} for i in range(1, 8)] + [
+        {'status_code': 'FINISHED'}, {'id': '98'}, {'permalink': 'https://www.instagram.com/p/ABC123/'},
+    ])
+    monkeypatch.setattr(service.providers, '_instagram_call', call)
+    creative = _creative('instagram')
+    result = service.publish('instagram', *booking, expected_session='session', caption='Read this', creative=creative)
+    assert result['status'] == 'processing'
+    assert service.write.call_count == call.call_count == 7
+    for index, request in enumerate(call.call_args_list[:6]):
+        assert request.kwargs['form'] == {'image_url': creative['images'][index], 'is_carousel_item': 'true',
+                                          'alt_text': creative['alt_text'][index]}
+        guard = service.write.call_args_list[index + 1].args[0]
+        assert guard[0]['Update']['ExpressionAttributeValues'][':previous'] == index
+        assert guard[1]['ConditionCheck']['ExpressionAttributeValues'][':session'] == 'session'
+    assert call.call_args.kwargs['form'] == {
+        'media_type': 'CAROUSEL', 'children': '1,2,3,4,5,6',
+        'caption': 'Read this\n\nhttps://example.test/guide?sdp=' + creative['campaign'],
+    }
+    service.read.return_value = {'article_id': booking[0].id, 'session_hash': 'session', 'step': 6,
+                                 'progress': service._save_receipt.call_args.args[1]['progress'],
+                                 'expires_at': service.utc_now() + 60000, 'next_at': 0}
+    with pytest.raises(HTTPException):
+        service.publish('instagram', *booking)
+    result = service.publish('instagram', *booking, expected_session='session')
+    assert [request.args[0] for request in call.call_args_list[7:]] == ['/7', '/123/media_publish', '/98']
+    assert call.call_args_list[8].kwargs['form'] == {'creation_id': '7'}
+    assert result['post_id'] == '98' and result['creative_format'] == 'carousel'
+    assert result['campaign'] == creative['campaign'] and result['shared_at'] > 0
+    assert service.remember_article_share.call_args.kwargs['article_url'] == 'https://example.test/guide'
+
+
+def test_carousel_stops_when_the_destination_changes_during_preparation(booking, monkeypatch):
+    call = Mock(return_value={'id': '1'})
+    monkeypatch.setattr(service.providers, '_instagram_call', call)
+    service.write.side_effect = [None, HTTPException(409, 'Connection changed')]
+    with pytest.raises(HTTPException) as error:
+        service.publish('instagram', *booking, expected_session='session', caption='Read',
+                        creative=_creative('instagram'))
+    assert error.value.status_code == 409
+    assert call.call_count == 1 and service._save_receipt.call_args.args[1]['result']['status'] == 'failed'
+
+
+def test_diagram_requires_a_scheduled_destination_and_replaces_only_the_threads_attachment(booking, monkeypatch):
+    call = Mock(return_value={'id': '123'})
+    monkeypatch.setattr(service.providers.threads_sharing_service, 'threads_call', call)
+    creative = _creative('threads')
+    booking[0].image_filename = 'https://example.test/cover.jpg'
+    with pytest.raises(HTTPException) as error:
+        service.publish('threads', *booking, caption='A clue', creative=creative)
+    assert error.value.status_code == 422
+    call.assert_not_called()
+    service.publish('threads', *booking, expected_session='session', caption='A clue', creative=creative)
+    assert call.call_args.kwargs['image_url'] == creative['images'][0]
+    assert call.call_args.kwargs['alt_text'] == creative['alt_text'][0]
+    assert call.call_args.kwargs['text'] == 'A clue\n\nhttps://example.test/guide?sdp=' + creative['campaign']
+    assert booking[0].image_filename == 'https://example.test/cover.jpg'
+
+
+def test_pinterest_posts_reviewed_diagram_to_the_reserved_board(booking, monkeypatch):
+    call = Mock(return_value={'id': '123'})
+    monkeypatch.setattr(service.providers.pinterest_service, 'pinterest_call', call)
+    service._require_connection('pinterest')['board_id'] = '42'
+    creative = _creative('pinterest')
+    result = service.publish('pinterest', *booking, expected_session='session', expected_board='42',
+                             caption='A clue', creative=creative)
+    assert result['post_id'] == '123'
+    payload = call.call_args.kwargs['payload']
+    assert payload['board_id'] == '42' and payload['alt_text'] == creative['alt_text'][0]
+    assert payload['media_source']['url'] == creative['images'][0]
+    assert payload['link'] == 'https://example.test/guide?sdp=' + creative['campaign']
+
+
+def test_x_attaches_alt_text_before_posting_the_diagram(booking, monkeypatch):
+    call = Mock(side_effect=[{'data': {'id': '12'}}, {'data': {'id': '12'}}, {'data': {'id': '41'}}])
+    monkeypatch.setattr(service.providers, 'provider_call', call)
+    cover = Mock(return_value=b'jpeg')
+    monkeypatch.setattr(service.providers, '_cover_bytes', cover)
+    creative = _creative('x')
+    for step in range(2):
+        result = service.publish('x', *booking, expected_session='session', caption='A clue', creative=creative)
+        assert result['status'] == 'processing'
+        service.read.return_value = {'article_id': booking[0].id, 'session_hash': 'session', 'step': step,
+                                     'progress': service._save_receipt.call_args.args[1]['progress'],
+                                     'expires_at': service.utc_now() + 60000, 'next_at': 0}
+    assert service.publish('x', *booking, expected_session='session')['post_id'] == '41'
+    cover.assert_called_once_with('social-lessons/' + '0' * 64 + '.jpg', 5 * 1024 * 1024)
+    assert call.call_args_list[1].args[0].endswith('/media/metadata')
+    assert call.call_args_list[1].kwargs['payload'] == {'id': '12', 'metadata': {'alt_text': {'text': 'Diagram 0'}}}
+    assert call.call_args.kwargs['payload'] == {
+        'text': 'A clue\n\nhttps://example.test/guide?sdp=' + creative['campaign'], 'media': {'media_ids': ['12']},
+    }
+
+
+@pytest.mark.parametrize('poll', [{'id': '555'}, None])
+def test_telegram_sends_one_anonymous_quiz_and_requires_a_poll_receipt(booking, monkeypatch, poll):
+    monkeypatch.setattr(shared_utils, 'get_function_templates_dir', lambda: str(ROOT / 'api-lambda/templates'))
+    environment = shared_utils.get_jinja2_env()
+    monkeypatch.setattr(telegram_service, 'jinja2_env', lambda: environment)
+    monkeypatch.setattr(telegram_service, '_require_configuration', Mock())
+    monkeypatch.setattr(telegram_service, '_bot_id', lambda: 7)
+    monkeypatch.setattr(telegram_service, '_verify_posting', Mock())
+    post = Mock(return_value={'message_id': 27, 'poll': poll})
+    monkeypatch.setattr(telegram_service, 'telegram_call', post)
+    service._require_connection('telegram').update(channel_id=-100123, channel_title='Example', bot_id=7,
+                                                    telegram_user_id=11, channel_username='demo_channel')
+    creative = _creative('telegram')
+    creative['quiz'] = {'question': 'Which queue is full?', 'options': ['Input', 'Output'], 'correct_index': 1,
+                        'explanation': 'Reads & writes share the output.'}
+    limit = telegram_service.article_caption_limit(booking[0], quiz=True)
+    result = service.publish('telegram', *booking, expected_session='session', caption='A' * limit, creative=creative)
+    assert service.write.call_count == 2 and post.call_count == 1 and post.call_args.args == ('sendPoll',)
+    params = post.call_args.kwargs
+    assert params['type'] == 'quiz' and params['is_anonymous'] and params['correct_option_ids'] == [1]
+    assert params['options'] == [{'text': 'Input'}, {'text': 'Output'}]
+    assert telegram_service._telegram_text_units(params['description']) == 1024
+    assert 'Reads &amp; writes' in params['explanation'] and 'Reads' not in params['description']
+    assert params['explanation_media'] == {'type': 'photo', 'media': creative['images'][0]} and 'media' not in params
+    assert 'https://example.test/guide?sdp=' + creative['campaign'] in params['explanation']
+    if poll:
+        assert result['poll_id'] == '555' and result['post_id'] == '27' and result['creative_format'] == 'quiz'
+    else:
+        assert result['status'] == 'unconfirmed'
+        service.remember_article_share.assert_not_called()
+    service.read.return_value = {'article_id': booking[0].id,
+                                 'result': service._save_receipt.call_args.args[1]['result']}
+    assert service.publish('telegram', *booking, expected_session='session') == result
+    assert post.call_count == 1
 
 
 def test_oauth_claim_rejects_a_different_authenticated_session(manager, monkeypatch):

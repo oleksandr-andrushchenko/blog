@@ -9,7 +9,7 @@ function inlineScript(name) {
   return html.split('<script>')[1].split('</script>')[0]
 }
 
-function consentPage(saved, {gpc = false, blocked = false, advertising} = {}) {
+function consentPage(saved, {gpc = false, blocked = false, advertising, search = ''} = {}) {
   // Exercise both providers. The rendering tests cover the template branches independently.
   const source = inlineScript('analytics-consent').replace(/{%.*?%}/g, '')
     .replace('{{ analytics_id | tojson }}', '"G-EXAMPLE"').replace('{{ clarity_id | tojson }}', '"example"')
@@ -34,9 +34,40 @@ function consentPage(saved, {gpc = false, blocked = false, advertising} = {}) {
     getItem() { throw new Error('Storage unavailable') },
     setItem() { throw new Error('Storage unavailable') }
   } : {getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value)}
-  runInNewContext(source, {window, document, localStorage, Event, location: {origin: 'https://example.com', pathname: '/'}})
+  runInNewContext(source, {window, document, localStorage, Event, URLSearchParams,
+    location: {origin: 'https://example.com', pathname: '/', search}})
   return {scripts, window, idle, elements, listeners, storage}
 }
+
+test('social attribution passes only the public post code and respects visit consent', () => {
+  const code = 'facebook-page-diagram-1a2b3c4d5e6f'
+  const search = '?token=secret&sdp=' + code + '&utm_source=private'
+  const {window} = consentPage(undefined, {search})
+  const config = window.dataLayer.find(entry => entry[0] === 'config')[2]
+  assert.equal(config.page_location, 'https://example.com/')
+  assert.equal(config.campaign_source, 'facebook-page')
+  assert.equal(config.campaign_medium, 'social')
+  assert.equal(config.campaign_name, 'design_pilot')
+  assert.equal(config.campaign_content, code)
+  assert.doesNotMatch(JSON.stringify(window.dataLayer), /secret|private|\?sdp/)
+  assert.equal(window.dataLayer.some(entry => entry[0] === 'consent'), false)
+  for (const {window} of [consentPage('deny', {search}), consentPage('allow:ga:clarity', {gpc: true, search}),
+                          consentPage('allow:ga:clarity:recordings', {search})]) {
+    assert.equal(window.dataLayer.some(entry => entry[0] === 'config'), false)
+  }
+})
+
+test('unknown, ambiguous and malformed campaign data leave the analytics URL clean', () => {
+  for (const search of ['?utm_source=private', '?sdp=instagram-carousel-alice%40example.org',
+    '?sdp=x-standard-0123456789ab&sdp=x-standard-0123456789ab', '?sdp=pinterest-diagram-0123456789ab',
+    '?sdp=threads-custom-0123456789ab', '?sdp=x-standard-0123456789ab%0A']) {
+    const {window} = consentPage(undefined, {search})
+    const config = window.dataLayer.find(entry => entry[0] === 'config')[2]
+    assert.equal(config.page_location, 'https://example.com/')
+    assert.equal(config.campaign_content, undefined)
+    assert.equal(config.campaign_source, undefined)
+  }
+})
 
 test('automatic loading sends no affirmative grant and rejecting ads leaves analytics alone', () => {
   const {scripts, idle, elements, window, storage} = consentPage()

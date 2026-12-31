@@ -13,6 +13,7 @@ ROOT = Path(os.environ.get('PROJECT_ROOT', Path(__file__).resolve().parents[1]))
 for directory in ('shared', 'api-lambda'):
     sys.path.insert(0, str(ROOT / directory))
 
+import social_creative
 import social_scheduler as scheduler
 import telegram_service
 from notifications import ContextFormatter, TelegramFormatter
@@ -38,7 +39,8 @@ def publishing(monkeypatch):
     monkeypatch.setattr(scheduler.project_social_service, 'publish', Mock(return_value={
         'shared': True, 'post_url': 'https://www.threads.com/@example/post/sample',
     }))
-    monkeypatch.setattr(telegram_service, 'article_caption_limit', lambda _: 850)
+    monkeypatch.setattr(telegram_service, 'article_caption_limit', lambda _, quiz=False: 800 if quiz else 850)
+    monkeypatch.setattr(social_creative, 'get_static_url', lambda _, path, absolute: 'https://cdn.example/' + path)
     actor = SimpleNamespace(id='scheduler-admin', status=UserStatus.ACTIVE, permissions=[Permission.ROOT])
     article = SimpleNamespace(id='sample', status=ArticleStatus.PUBLISHED, source=None, title='Sample article',
                               user_slug=None, category=None, preview='A message can arrive twice.')
@@ -52,7 +54,7 @@ def publishing(monkeypatch):
     partitions = ['POST#sample', 'POST#another', *(f'POST#queued-{i}' for i in range(13)),
                   'SOCIAL_SCHEDULE#threads', 'SOCIAL_SCHEDULE#telegram', 'SOCIAL_SCHEDULE#pinterest',
                   'SITE_PUBLISHER#threads', 'SITE_PUBLISHER#telegram', 'SITE_PUBLISHER#pinterest',
-                  'USER#scheduler-admin']
+                  'SOCIAL_METRICS#threads', 'SOCIAL_METRICS#telegram', 'USER#scheduler-admin']
     for partition in partitions:
         items = dynamodb_table.query(KeyConditionExpression=Key('pk').eq(partition), ConsistentRead=True)['Items']
         before.extend(items)
@@ -135,6 +137,88 @@ def test_caption_edit_keeps_trigger_slot_and_reference_and_rejects_stale_review(
         'threads', article, actor, None, job['reference'], expected_session='test-threads',
         expected_board=None, caption=current['caption'])
     assert not scheduler._read(pointer)
+
+
+def diagram():
+    return {'format': 'diagram', 'campaign': 'threads-diagram-012345abcdef',
+            'images': ['https://cdn.example/social-lessons/' + 'a' * 64 + '.jpg'],
+            'alt_text': ['The client retries after a timeout.']}
+
+
+@pytest.mark.parametrize('confirmed', [True, False])
+def test_creative_edit_preserves_slot_and_only_measures_confirmed_deliveries(publishing, confirmed):
+    actor, article, clock = publishing
+    enable(actor)
+    post = reserve('threads', actor, article)
+    key = ('SOCIAL_SCHEDULE#threads', post['job_id'])
+    original = scheduler._read(key)
+    draft = scheduler.preview('threads', actor, article)
+    args = ('threads', actor, article, key[1], post['scheduled_at'])
+    scheduler.edit_caption(*args, draft['caption_version'], 'How many writes?', creative=diagram())
+    current = scheduler.preview('threads', actor, article)
+    assert current['creative'] == diagram()
+    assert current['caption_limit'] == draft['caption_limit'] - len('?sdp=' + diagram()['campaign'])
+    with pytest.raises(HTTPException) as stale:
+        scheduler.edit_caption(*args, draft['caption_version'], 'Stale edit', creative=diagram())
+    assert stale.value.status_code == 409
+    with pytest.raises(HTTPException) as long:
+        scheduler.edit_caption(*args, current['caption_version'], 'A' * draft['caption_limit'])
+    assert long.value.status_code == 422
+    scheduler.edit_caption(*args, current['caption_version'], 'What if the client retries?')
+    assert scheduler.preview('threads', actor, article)['creative'] == diagram()
+    assert scheduler._read(key) == original
+    scheduler._arm.assert_called_once()
+    scheduler._disarm.assert_not_called()
+    clock[0] = post['scheduled_at']
+    publish = scheduler.project_social_service.publish
+    publish.return_value = {'shared': confirmed, 'post_id': '789', 'shared_at': clock[0] + 100}
+    event = {'provider': 'threads', 'job_id': key[1], 'revision': original['revision']}
+    scheduler.run_event(event)
+    scheduler.run_event(event)
+    publish.assert_called_once()
+    assert publish.call_args.kwargs['creative'] == diagram()
+    row = scheduler._read(('SOCIAL_METRICS#threads', f'POST#{clock[0] + 100}#789'))
+    if confirmed:
+        assert row['campaign_content'] == diagram()['campaign']
+        assert row['shared_at'] == clock[0] + 100 and row['scheduled_at'] == clock[0]
+        assert row['post_id'] == '789' and row['status'] == 'published'
+        assert not scheduler._read(key)
+    else:
+        assert not row and scheduler._read(key)['state'] == 'unconfirmed'
+
+
+def test_quiz_round_trip_preserves_the_answer_and_poll_identifier(publishing):
+    actor, article, clock = publishing
+    enable(actor)
+    quiz = {**diagram(), 'format': 'quiz', 'campaign': 'telegram-quiz-012345abcdef',
+            'quiz': {'question': 'Can a retry repeat a write?', 'options': ['No', 'Yes'],
+                     'correct_index': 1, 'explanation': 'Without deduplication a retry may repeat the write.'}}
+    slot = scheduler.preview('telegram', actor, article)['scheduled_at']
+    post = scheduler.book('telegram', actor, article, slot, 'What happens next?', creative=quiz)
+    current = scheduler.preview('telegram', actor, article)
+    assert current['caption_limit'] == 800 and current['creative'] == quiz
+    assert type(current['creative']['quiz']['correct_index']) is int
+    job = scheduler._read(('SOCIAL_SCHEDULE#telegram', post['job_id']))
+    clock[0] = slot
+    scheduler.project_social_service.publish.return_value = {'shared': True, 'post_id': '45', 'poll_id': '12'}
+    scheduler.run_event({'provider': 'telegram', 'job_id': post['job_id'], 'revision': job['revision']})
+    assert scheduler._read(('SOCIAL_METRICS#telegram', f'POST#{slot}#45'))['poll_id'] == '12'
+
+
+def test_reviewed_media_is_destination_bound_and_content_addressed(publishing):
+    actor, article, _ = publishing
+    enable(actor)
+    slot = scheduler.preview('threads', actor, article)['scheduled_at']
+    for changes in ({'campaign': 'x-diagram-012345abcdef'}, {'images': ['https://other.example/image.jpg']},
+                    {'images': [diagram()['images'][0] + '?secret=1']}, {'alt_text': ['<b>Invalid</b>']},
+                    {'images': diagram()['images'] * 2}, {'unexpected': 'field'}):
+        with pytest.raises(HTTPException) as error:
+            scheduler.book('threads', actor, article, slot, 'Try again?', creative={**diagram(), **changes})
+        assert error.value.status_code == 422
+    scheduler._arm.assert_not_called()
+    standard = {'format': 'standard', 'campaign': 'threads-standard-012345abcdef'}
+    scheduler.book('threads', actor, article, slot, 'Try again?', creative=standard)
+    assert scheduler.preview('threads', actor, article)['creative'] == standard
 
 
 def test_caption_edit_loses_to_concurrent_worker_claim(publishing, monkeypatch):
