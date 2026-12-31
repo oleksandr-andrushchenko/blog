@@ -8,7 +8,7 @@
     <section class="card card-body bg-body-tertiary gap-2" id="project-social-accounts" aria-labelledby="project-social-accounts-heading">
         <div>
             <h2 class="h5 mb-0" id="project-social-accounts-heading">Social accounts</h2>
-            <p class="small text-secondary mb-0">Connect the accounts admins can use from an article page</p>
+            <p class="small text-secondary mb-0">Manage the project's social accounts and publishing schedules</p>
         </div>
 {% endif %}
         {% for provider, label, icon, enabled in destinations %}
@@ -27,6 +27,12 @@
                     {% if provider == 'telegram' %}
                         <a class="btn btn-light btn-sm d-none mt-2" data-project-open target="_blank"
                            rel="nofollow noopener noreferrer">Open in Telegram</a>
+                    {% elif provider == 'youtube' %}
+                        <p class="small text-secondary mt-2 mb-0">
+                            Choose the project channel when signing in with Google.
+                            <a class="d-none" data-youtube-channel target="_blank" rel="nofollow noopener noreferrer"></a>
+                        </p>
+                        {% include "fragments/youtube-upload.html" %}
                     {% elif provider == 'linkedin' %}
                         {% with prefix="project-linkedin" %}{% include "fragments/linkedin-destination.html" %}{% endwith %}
                     {% elif provider == 'pinterest' %}
@@ -101,11 +107,26 @@
       async function load() {
         connection = await request(url)
         if (panel.id.endsWith("-integration")) panel.classList.toggle("d-none", !connection.configured)
-        panel.toggleAttribute("data-publishing-connected", Boolean(connection.configured && connection.connected && connection.ready !== false))
+        panel.toggleAttribute("data-publishing-connected",
+          Boolean(provider !== "youtube" && connection.configured && connection.connected && connection.ready !== false))
         status.textContent = connection.connected ? "Connected to " + connection.account :
           connection.pending ? "Finish selecting the project channel in Telegram." :
           connection.reconnect_required ? "Reconnect required" :
-          connection.configured ? "No account connected" : "Publishing is not configured"
+          connection.configured ? "No account connected" :
+          provider === "youtube" ? "YouTube access is not configured" : "Publishing is not configured"
+        if (provider === "youtube") {
+          const channel = panel.querySelector("[data-youtube-channel]")
+          const linked = connection.connected && /^UC[\w-]{22}$/.test(connection.channel_id)
+          channel.classList.toggle("d-none", !linked)
+          if (linked) {
+            channel.href = "https://www.youtube.com/channel/" + connection.channel_id
+            channel.textContent = connection.handle || "View channel"
+          } else {
+            channel.removeAttribute("href")
+            channel.textContent = ""
+          }
+          panel.dispatchEvent(new CustomEvent("youtube-connection", {detail: connection}))
+        }
         if (callbackMessage) {
           status.textContent += " " + callbackMessage
           callbackMessage = ""

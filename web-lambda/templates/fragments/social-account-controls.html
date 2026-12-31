@@ -1,3 +1,4 @@
+{% set schedulable = not personal and provider not in ('tiktok', 'youtube') %}
 <div class="d-flex flex-wrap align-items-center gap-2">
     <div class="btn-group btn-group-sm" role="group" aria-label="{{ label }} connection">
         <button type="button" class="btn btn-light" id="{{ provider }}-connect" data-project-connect disabled>
@@ -8,7 +9,7 @@
             <i class="bi bi-x-circle{% if personal %} me-1{% endif %}" aria-hidden="true"></i>{% if personal %}Disconnect{% endif %}
         </button>
     </div>
-    {% if not personal and provider != 'tiktok' %}
+    {% if schedulable %}
         <form class="input-group input-group-sm w-auto" novalidate data-scheduler-settings data-provider="{{ provider }}"
               aria-label="{{ label }} scheduled publishing">
             <input class="form-control" type="number" name="hours" value="3" placeholder="3"
@@ -24,6 +25,6 @@
         </form>
     {% endif %}
 </div>
-{% if not personal and provider != 'tiktok' %}
+{% if schedulable %}
     <p class="small mb-0" data-scheduler-status role="status"></p>
 {% endif %}

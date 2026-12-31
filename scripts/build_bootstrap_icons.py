@@ -27,6 +27,7 @@ def used_icons(available):
     ))
     text = '\n'.join(file.read_text() for file in sources)
     icons = {"clock-fill", "star-fill"}  # Dynamic article sort controls
+    icons.add("youtube")  # Website social links can come from ignored site settings.
     icons.update(re.findall(r'\bbi-([a-z0-9-]+)', text))
     icons.update(name + '-fill' for name in re.findall(r'\bbi-([a-z0-9-]+)\{\{', text))
     icons.update(available.intersection(re.findall(r"""["']([a-z0-9-]+)["']""", text)))

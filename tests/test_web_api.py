@@ -1062,6 +1062,7 @@ def test_user_edit_update_and_fragment_endpoints_success_and_failure(root_user_c
     assert 'Could not check available' not in edit_success.text
     assert form('#integrations #telegram-connect').text() == 'Connect Telegram'
     assert form('#integrations #linkedin-connect').text() == 'Connect LinkedIn'
+    assert not form('#integrations [data-provider="youtube"], #youtube-integration, #youtube-connect')
     assert len(form('#integrations input[name]')) == 6
     assert all(control.attr('type') == 'checkbox' for control in form('#integrations input[name]').items())
     assert not form('#medium-integration')
@@ -1330,6 +1331,7 @@ def test_article_read_edit_update_status_endpoints_success_and_failure(guest_cli
     published_admin_doc = pq(get(root_client, f"/articles/{article_id}").text)
     assert not published_admin_doc('.article-sharing')
     assert not published_admin_doc('#medium-share')
+    assert not published_admin_doc('[data-provider="youtube"], [data-schedule-provider="youtube"]')
 
     published_doc = pq(get(guest_client, f"/articles/{article_id}").text)
     assert published_doc('meta[name="robots"]').attr("content") == "index, follow"
@@ -1850,6 +1852,15 @@ def test_admin_page_sitemap_and_cache_endpoints_success_and_failure(guest_client
         'Social accounts', 'Generate sitemap', 'Clear static asset cache', 'Page redirects',
     ]
     accounts = grid('#project-social-accounts')
+    youtube = accounts('#project-youtube[data-project-connection][data-provider="youtube"]')
+    assert youtube.attr('data-url') == os.environ['API_TEST_BASE_URL'] + '/integrations/project/youtube'
+    assert youtube('#youtube-upload-form[novalidate] [name="video"][data-form-ignore]')
+    assert youtube('#youtube-upload-form [name="privacy"] option[selected]').attr('value') == 'private'
+    assert youtube('#youtube-upload-form [name="audience"] option:first-child').attr('value') == ''
+    assert youtube('#youtube-connect[data-project-connect][disabled]')
+    assert youtube('#youtube-disconnect[data-project-disconnect][disabled]')
+    assert youtube('a[data-youtube-channel]').has_class('d-none')
+    assert not youtube('[data-scheduler-settings], [data-scheduler-status]')
     assert len(accounts('[data-scheduler-settings]')) == 7
     assert not accounts('#project-tiktok [data-scheduler-settings]')
     for form in accounts('[data-scheduler-settings]').items():

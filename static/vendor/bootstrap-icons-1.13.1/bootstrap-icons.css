@@ -7,7 +7,7 @@
 @font-face {
   font-display: swap;
   font-family: "bootstrap-icons";
-  src: url("./bootstrap-icons.woff2?_=e0b6aefdab8c109e") format("woff2");
+  src: url("./bootstrap-icons.woff2?_=32ee1248ca4072bd") format("woff2");
 }
 
 .bi::before,
@@ -163,3 +163,4 @@
 .bi-x::before{content:"\f62a"}
 .bi-x-circle::before{content:"\f623"}
 .bi-x-lg::before{content:"\f659"}
+.bi-youtube::before{content:"\f62b"}

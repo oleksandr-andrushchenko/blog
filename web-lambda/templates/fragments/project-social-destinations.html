@@ -16,4 +16,8 @@
             {% set _ = project.append(item) %}
         {% endif %}
     {% endfor %}
+    {% if check_auth(cur_user, Permission.MANAGE_PROJECT_SOCIAL) %}
+        {# YouTube uploads are separate from article sharing. #}
+        {% set _ = project.append(('youtube', 'YouTube', 'youtube', false)) %}
+    {% endif %}
 {% endif %}

@@ -758,7 +758,12 @@
   once for supported providers. Keep LinkedIn refresh proactive.
 - Instagram cover conversion stages only the article cover under `project-publishing/` in the private originals
   bucket. Keep the scoped lifecycle rule and short-lived read URL. See [Project social accounts](docs/project-social-integrations.md).
-- Keep scheduling limited to project destinations other than TikTok. The API background worker needs the
+- YouTube uploads belong only in Utils. Use the project OAuth callback with read and upload scopes.
+  Keep YouTube credentials in the API and background worker. Enforce the configured channel ID on connect,
+  read and upload. Stage reviewed MP4s privately under `project-publishing/youtube/`. Claim each attempt
+  once and check status after ambiguous submissions. Keep YouTube out of article sharing, personal
+  integrations and scheduling. See [Project social accounts](docs/project-social-integrations.md).
+- Keep scheduling limited to project publishers other than TikTok. The API background worker needs the
   scheduler role and the same provider configuration as the API for scheduled destinations. Keep credentials
   out of the web Lambda. Preserve connection and job revision guards and require explicit TikTok review.
   Hold scheduled Pins with missing or changed boards for cancellation and rebooking. Keep uncertain

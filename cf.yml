@@ -114,6 +114,21 @@ Parameters:
     Type: String
     Default: ''
     NoEcho: true
+  YouTubeClientId:
+    Type: String
+    Default: ''
+  YouTubeClientSecret:
+    Type: String
+    Default: ''
+    NoEcho: true
+  YouTubeTokenEncryptionKey:
+    Type: String
+    Default: ''
+    NoEcho: true
+  YouTubeChannelId:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^UC[A-Za-z0-9_-]{22}$'
   PinterestAppId:
     Type: String
     Default: ''
@@ -730,6 +745,13 @@ Resources:
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [ POST ]
+            AllowedOrigins:
+              - !Sub "https://${DomainName}"
+            AllowedHeaders: [ Content-Type ]
+            MaxAge: 3600
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         IgnorePublicAcls: true
@@ -947,6 +969,10 @@ Resources:
           X_CLIENT_ID: !Ref XClientId
           X_CLIENT_SECRET: !Ref XClientSecret
           X_TOKEN_ENCRYPTION_KEY: !Ref XTokenEncryptionKey
+          YOUTUBE_CLIENT_ID: !Ref YouTubeClientId
+          YOUTUBE_CLIENT_SECRET: !Ref YouTubeClientSecret
+          YOUTUBE_TOKEN_ENCRYPTION_KEY: !Ref YouTubeTokenEncryptionKey
+          YOUTUBE_CHANNEL_ID: !Ref YouTubeChannelId
           FACEBOOK_PAGE_APP_ID: !Ref FacebookPageAppId
           FACEBOOK_PAGE_APP_SECRET: !Ref FacebookPageAppSecret
           FACEBOOK_PAGE_TOKEN_ENCRYPTION_KEY: !Ref FacebookPageTokenEncryptionKey
@@ -1021,6 +1047,10 @@ Resources:
           X_CLIENT_ID: !Ref XClientId
           X_CLIENT_SECRET: !Ref XClientSecret
           X_TOKEN_ENCRYPTION_KEY: !Ref XTokenEncryptionKey
+          YOUTUBE_CLIENT_ID: !Ref YouTubeClientId
+          YOUTUBE_CLIENT_SECRET: !Ref YouTubeClientSecret
+          YOUTUBE_TOKEN_ENCRYPTION_KEY: !Ref YouTubeTokenEncryptionKey
+          YOUTUBE_CHANNEL_ID: !Ref YouTubeChannelId
           FACEBOOK_PAGE_APP_ID: !Ref FacebookPageAppId
           FACEBOOK_PAGE_APP_SECRET: !Ref FacebookPageAppSecret
           FACEBOOK_PAGE_TOKEN_ENCRYPTION_KEY: !Ref FacebookPageTokenEncryptionKey

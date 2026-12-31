@@ -1,5 +1,7 @@
 """Project connections remain revision-bound and separate from personal publishing."""
 
+import base64
+import hashlib
 import json
 import os
 import sys
@@ -8,9 +10,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
+from cryptography.fernet import Fernet
 
 ROOT = Path(os.environ.get('PROJECT_ROOT', Path(__file__).resolve().parents[1]))
 for directory in ('shared', 'api-lambda'):
@@ -82,6 +86,100 @@ def test_oauth_claim_rejects_a_different_authenticated_session(manager, monkeypa
                                     auth_cookie='different-cookie', code='one-time', denied=False)
     assert denied.value.status_code == 409
     exchange.assert_not_called()
+
+
+@pytest.fixture
+def youtube_settings(monkeypatch):
+    settings = {
+        'youtube_client_id': 'client', 'youtube_client_secret': 'secret',
+        'youtube_token_encryption_key': Fernet.generate_key().decode(),
+        'youtube_channel_id': 'UC' + 'a' * 22,
+        'api_base_url': 'https://api.example.com', 'web_base_url': 'https://example.com',
+    }
+    monkeypatch.setattr(service.providers, 'get_config', lambda: settings)
+    monkeypatch.setattr(service, 'get_config', lambda: settings)
+    return settings
+
+
+def test_youtube_project_connection_allows_uploads_only_to_bound_channel(manager, monkeypatch, youtube_settings):
+    records = {}
+
+    def persist(writes):
+        for entry in writes:
+            if put := entry.get('Put'):
+                item = put['Item']
+                records[(item['pk'], item['sk'])] = item
+            elif delete := entry.get('Delete'):
+                records.pop((delete['Key']['pk'], delete['Key']['sk']))
+
+    monkeypatch.setattr(service, 'read', records.get)
+    monkeypatch.setattr(service, 'write', persist)
+    records[('USER#manager', 'META')] = {'status': 'active'}
+    result, binding = service.begin_connection('youtube', manager, 'cookie')
+    url = urlsplit(result['connect_url'])
+    query = parse_qs(url.query)
+    assert url.hostname == 'accounts.google.com'
+    assert set(query['scope'][0].split()) == {
+        'https://www.googleapis.com/auth/youtube.readonly', 'https://www.googleapis.com/auth/youtube.upload',
+    }
+    assert query['access_type'] == ['offline']
+    assert query['redirect_uri'] == ['https://api.example.com/integrations/project/youtube/callback']
+    verifier = records[('USER#manager', 'PROJECT_OAUTH#youtube')]['verifier']
+    assert query['code_challenge_method'] == ['S256']
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
+    assert query['code_challenge'] == [challenge]
+    channel_id = youtube_settings['youtube_channel_id']
+    google = Mock(side_effect=[
+        {'scope': query['scope'][0], 'access_token': 'access', 'refresh_token': 'refresh', 'expires_in': 3600},
+        {'items': [{'id': channel_id, 'snippet': {'title': 'Test Channel', 'customUrl': '@TestChannel'}}]},
+    ])
+    monkeypatch.setattr(service.providers, 'provider_call', google)
+    assert service.complete_connection('youtube', manager, state=query['state'][0], binding=binding,
+                                       auth_cookie='cookie', code='one-time', denied=False)
+    assert google.call_args_list[0].kwargs['form']['code_verifier'] == verifier
+    assert google.call_args_list[1].kwargs['query']['mine'] == 'true'
+    status = service.connection_status('youtube', manager)
+    assert status == {'connected': True, 'configured': True, 'reconnect_required': False,
+                      'account': 'Test Channel', 'handle': '@TestChannel', 'channel_id': channel_id, 'upload_enabled': True,
+                      'channel_url': 'https://www.youtube.com/channel/' + channel_id}
+    assert 'refresh_token' not in records[service.connection_key('youtube')]
+    youtube_settings['youtube_channel_id'] = 'UC' + 'b' * 22
+    assert service.connection_status('youtube', manager)['reconnect_required']
+    with pytest.raises(HTTPException):
+        service.connection_status('youtube', manager, personal=True)
+    with pytest.raises(HTTPException):
+        service.publish('youtube', SimpleNamespace(status='published'), manager, None, str(uuid4()))
+    assert service.disconnect('youtube', manager) == {'configured': True, 'connected': False}
+
+
+@pytest.mark.parametrize('channels', [
+    {'items': []},
+    {'items': [{'id': 'UC' + 'b' * 22, 'snippet': {'title': 'Wrong channel'}}]},
+    {'items': [{'id': 'UC' + 'a' * 22, 'snippet': {'title': 'Test'}}], 'nextPageToken': 'more'},
+])
+def test_youtube_rejects_wrong_or_ambiguous_channels(monkeypatch, youtube_settings, channels):
+    google = Mock(side_effect=[
+        {'scope': service.providers._scopes('youtube'), 'access_token': 'access',
+         'refresh_token': 'refresh', 'expires_in': 3600}, channels,
+    ])
+    monkeypatch.setattr(service.providers, 'provider_call', google)
+    with pytest.raises(HTTPException) as rejected:
+        service.providers.exchange_code('youtube', 'code', 'https://api.example.com/callback', 'verifier')
+    assert rejected.value.status_code == 409
+
+
+def test_youtube_requires_both_scopes_and_retains_refresh_grant(monkeypatch, youtube_settings):
+    providers = service.providers
+    response = {'access_token': 'access', 'refresh_token': 'refresh', 'expires_in': 3600}
+    for scope in providers._scopes('youtube').split():
+        with pytest.raises(HTTPException) as rejected:
+            providers._youtube_tokens({**response, 'scope': scope})
+        assert rejected.value.status_code == 409
+    tokens = providers._youtube_tokens({**response, 'scope': providers._scopes('youtube')})
+    assert providers.should_refresh('youtube', tokens, tokens['expires_at'] - 899_000)
+    monkeypatch.setattr(providers, 'provider_call', Mock(return_value={'access_token': 'new', 'expires_in': 3600}))
+    renewed = providers.refresh('youtube', tokens, youtube_settings['youtube_channel_id'])
+    assert renewed['upload_enabled'] and renewed['refresh_token'] == 'refresh' and renewed['access_token'] == 'new'
 
 
 @pytest.mark.parametrize('media', ['media', 'media.write'])

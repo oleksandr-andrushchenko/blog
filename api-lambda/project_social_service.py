@@ -145,6 +145,10 @@ def _unseal(provider, connection):
             raise ValueError()
         if provider == 'tiktok' and tokens.get('direct_post') != (get_config().get('tiktok_direct_post') is True):
             raise ValueError()
+        if provider == 'youtube':
+            expected = get_config().get('youtube_channel_id')
+            if expected and connection['account_id'] != expected:
+                raise ValueError()
         return tokens
     except (InvalidToken, ValueError, KeyError, TypeError):
         raise HTTPException(409, 'Reconnect the account') from None
@@ -196,6 +200,10 @@ def connection_status(provider, actor, auth_cookie=None, *, personal=False):
         result['account'] = connection['label']
         if provider == 'pinterest':
             result.update(board_id=connection.get('board_id'), ready=bool(connection.get('board_id')))
+        if provider == 'youtube':
+            result.update(channel_id=connection['account_id'], handle=tokens.get('handle', ''),
+                          upload_enabled=tokens.get('upload_enabled') is True,
+                          channel_url='https://www.youtube.com/channel/' + connection['account_id'])
     return result
 
 
@@ -211,7 +219,7 @@ def begin_connection(provider, actor, auth_cookie, page=False, *, personal=False
     state, binding = (secrets.token_urlsafe(32) for _ in range(2))
     if personal:
         state = 'user.' + state
-    verifier = secrets.token_urlsafe(32) if provider == 'x' else None
+    verifier = secrets.token_urlsafe(32) if provider in ('x', 'youtube') else None
     now = utc_now()
     key = connection_key(provider, actor.id if personal else None)
     revision = (read(key) or {}).get('session_hash')
@@ -441,6 +449,8 @@ def _remember(provider, article, actor, request, link, result, personal):
 def publish(provider, article, actor, request, event_id, *, personal=False, payload=None,
             expected_session=None, expected_board=None):
     authorize(actor, provider, personal=personal)
+    if provider == 'youtube':
+        raise HTTPException(404, 'YouTube does not support article publishing')
     if personal:
         authorize_article_owner(article, actor)
     if article.status != ArticleStatus.PUBLISHED:

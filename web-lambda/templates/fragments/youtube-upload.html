@@ -1,0 +1,221 @@
+<p id="youtube-reconnect" class="small mt-2 mb-0" hidden>Reconnect to upgrade read-only access and allow video uploads.</p>
+<div id="youtube-uploads" class="mt-2" hidden>
+    <details id="youtube-upload-options" class="mt-2" hidden>
+        <summary class="btn btn-dark btn-sm">Upload a video</summary>
+        <form id="youtube-upload-form" class="mt-2" novalidate autocomplete="off"
+              data-stage="{{ url('project-youtube-stage', absolute=True) }}"
+              action="{{ url('project-youtube-upload', absolute=True) }}" method="post">
+            <fieldset>
+                <div class="mb-2">
+                    <label for="youtube-video" class="form-label">MP4 video (up to 512 MiB)</label>
+                    <input id="youtube-video" type="file" name="video" class="form-control form-control-sm"
+                           accept=".mp4,video/mp4" data-form-ignore>
+                </div>
+                <div class="mb-2">
+                    <label for="youtube-title" class="form-label">Video title</label>
+                    <input id="youtube-title" name="title" class="form-control form-control-sm">
+                </div>
+                <div class="mb-2">
+                    <label for="youtube-description" class="form-label">Description</label>
+                    <textarea id="youtube-description" name="description" rows="4" class="form-control form-control-sm"></textarea>
+                </div>
+                <div class="mb-2">
+                    <label for="youtube-privacy" class="form-label">Visibility</label>
+                    <select id="youtube-privacy" name="privacy" class="form-select form-select-sm">
+                        <option value="private" selected>Private</option>
+                        <option value="unlisted">Unlisted</option>
+                        <option value="public">Public</option>
+                    </select>
+                </div>
+                <div class="mb-2">
+                    <label for="youtube-audience" class="form-label">Is this video made for kids?</label>
+                    <select id="youtube-audience" name="audience" class="form-select form-select-sm">
+                        <option value="">Choose an audience</option>
+                        <option value="no">No, it’s not made for kids</option>
+                        <option value="yes">Yes, it’s made for kids</option>
+                    </select>
+                </div>
+                <p class="small text-secondary mb-2">Review the video details and visibility before uploading to
+                    <strong id="youtube-destination"></strong>.</p>
+                <button class="btn btn-dark btn-sm" type="submit">Upload to YouTube</button>
+            </fieldset>
+        </form>
+    </details>
+    <p id="youtube-upload-status" class="small mt-2 mb-1 text-break" role="status"></p>
+    <a id="youtube-upload-link" class="small" target="_blank" rel="nofollow noopener noreferrer" hidden>View on YouTube</a>
+    <button class="btn btn-light btn-sm" type="button" id="youtube-check" hidden>Check upload status</button>
+    <button class="btn btn-light btn-sm" type="button" id="youtube-new" hidden>I checked YouTube Studio</button>
+</div>
+<script>
+  document.addEventListener("DOMContentLoaded", () => {
+    const panel = document.getElementById("project-youtube")
+    const uploads = document.getElementById("youtube-uploads")
+    const options = document.getElementById("youtube-upload-options")
+    const form = document.getElementById("youtube-upload-form")
+    const fields = form.querySelector("fieldset")
+    const status = document.getElementById("youtube-upload-status")
+    const link = document.getElementById("youtube-upload-link")
+    const check = document.getElementById("youtube-check")
+    const startNew = document.getElementById("youtube-new")
+    let channelId, uploadId, stagedFile, timer
+    let submitted = false
+
+    function show(job) {
+      clearTimeout(timer)
+      uploadId = job.upload_id
+      const active = ["queued", "uploading"].includes(job.status)
+      const uncertain = job.status === "unknown"
+      if (job.status !== "staged") stagedFile = null
+      if (active || uncertain || job.status === "complete") {
+        options.open = false
+        form.reset()
+      }
+      const percent = job.size ? Math.floor(100 * (job.bytes_sent || 0) / job.size) : 0
+      const messages = {
+        queued: "Queued for YouTube. You can close this page.",
+        uploading: `Uploading to YouTube… ${percent}%`,
+        complete: "Uploaded. YouTube may still be processing the video.",
+        failed: job.error || "Upload failed. You can try again.",
+        unknown: "Check YouTube Studio before starting another upload.",
+        staged: "No upload confirmed yet. Check again or resubmit the same video."
+      }
+      status.textContent = (job.title ? job.title + " — " : "") + (messages[job.status] || "")
+      options.hidden = active || uncertain
+      check.hidden = !uncertain && job.status !== "staged"
+      startNew.hidden = !uncertain
+      link.hidden = true
+      if (job.status === "complete" && /^[\w-]{11}$/.test(job.video_id)) {
+        link.href = "https://www.youtube.com/watch?v=" + job.video_id
+        link.textContent = "View on YouTube"
+        link.hidden = false
+      } else if (uncertain) {
+        link.href = "https://studio.youtube.com/channel/" + channelId + "/videos"
+        link.textContent = "Open YouTube Studio"
+        link.hidden = false
+      }
+      if (active) timer = setTimeout(refresh, 4000)
+    }
+
+    async function refresh() {
+      check.hidden = true
+      options.hidden = true
+      startNew.hidden = true
+      const url = new URL(form.action)
+      if (uploadId) url.searchParams.set("upload_id", uploadId)
+      try {
+        const response = await fetch(url, {credentials: "include", cache: "no-store", signal: AbortSignal.timeout(20000)})
+        if (!response.ok) throw new Error()
+        const job = await response.json()
+        if (uploads.hidden) return
+        if (uploadId && job.upload_id !== uploadId) throw new Error()
+        show(job)
+      } catch {
+        status.textContent = "Couldn’t confirm the upload status. Check again before uploading."
+        check.hidden = false
+      }
+    }
+
+    panel.addEventListener("youtube-connection", ({detail}) => {
+      clearTimeout(timer)
+      document.getElementById("youtube-reconnect").hidden =
+        !detail.reconnect_required && (!detail.connected || detail.upload_enabled === true)
+      uploads.hidden = !(detail.connected && detail.upload_enabled === true && /^UC[\w-]{22}$/.test(detail.channel_id))
+      if (uploads.hidden) return
+      channelId = detail.channel_id
+      document.getElementById("youtube-destination").textContent = detail.handle || detail.account
+      refresh()
+    })
+    window.addEventListener("pagehide", () => clearTimeout(timer))
+    window.addEventListener("pageshow", event => {
+      if (event.persisted && !uploads.hidden) refresh()
+    })
+    check.addEventListener("click", refresh)
+    startNew.addEventListener("click", () => {
+      show({})
+      options.open = true
+    })
+
+    function stageVideo(stage, file) {
+      if (!/^https:\/\/(?:[a-z0-9.-]+\.)?s3[.-][a-z0-9-]+\.amazonaws\.com\//.test(stage.url)) {
+        throw new Error("Invalid private upload location.")
+      }
+      const body = new FormData()
+      for (const [key, value] of Object.entries(stage.fields)) body.append(key, value)
+      body.append("file", file)
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest()
+        const fail = () => reject(new Error("Couldn’t transfer the MP4. No video was sent to YouTube."))
+        xhr.upload.onprogress = event => {
+          if (event.lengthComputable) {
+            status.textContent = `Transferring MP4… ${Math.floor(100 * event.loaded / event.total)}%. Keep this page open.`
+          }
+        }
+        xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : fail()
+        xhr.onerror = xhr.ontimeout = xhr.onabort = fail
+        xhr.open("POST", stage.url)
+        xhr.timeout = 15 * 60 * 1000
+        xhr.send(body)
+      })
+    }
+
+    const validVideo = () => {
+      const file = form.elements.video.files[0]
+      return Boolean(file && /\.mp4$/i.test(file.name) && file.size >= 16 && file.size <= 512 * 1024 * 1024)
+    }
+    const validTitle = value => Boolean(value?.trim()) && [...value.trim()].length <= 100 && !/[<>]/.test(value)
+    const validDescription = value => !/[<>]/.test(value) && new TextEncoder().encode(value || "").length <= 5000
+    handleFormSubmit("#youtube-upload-form", form.action, {
+      successMessage: "",
+      loadingText: "Uploading…",
+      rules: {
+        video: [{validator: validVideo, errorMessage: "Choose an MP4 up to 512 MiB."}],
+        title: [{validator: validTitle, errorMessage: "Use 1–100 characters without angle brackets."}],
+        description: [{validator: validDescription, errorMessage: "Use up to 5,000 UTF-8 bytes without angle brackets."}],
+        privacy: [{rule: "required"}],
+        audience: [{rule: "required", errorMessage: "Choose an audience."}]
+      },
+      prepareData: async ({title, description, privacy, audience}) => {
+        if (uploads.hidden || options.hidden || !options.open || !validVideo() || !validTitle(title) ||
+            !validDescription(description) || !["private", "unlisted", "public"].includes(privacy) ||
+            !["yes", "no"].includes(audience)) throw new Error("Check the video and all upload options.")
+        const file = form.elements.video.files[0]
+        fields.disabled = true
+        check.hidden = link.hidden = true
+        if (file !== stagedFile || !uploadId) {
+          status.textContent = "Preparing the MP4. Keep this page open."
+          const response = await fetch(form.dataset.stage, {
+            method: "POST", credentials: "include", signal: AbortSignal.timeout(20000),
+            headers: {"Content-Type": "application/json"}, body: JSON.stringify({size: file.size, channel_id: channelId})
+          })
+          const stage = await response.json()
+          if (!response.ok) throw new Error(typeof stage.details === "string" ? stage.details : "Couldn’t prepare this upload.")
+          await stageVideo(stage, file)
+          stagedFile = file
+          uploadId = stage.upload_id
+        }
+        if (uploads.hidden) throw new Error("Check the YouTube connection before uploading.")
+        status.textContent = "Confirming the upload…"
+        submitted = true
+        return {upload_id: uploadId, title, description: description || "", privacy, made_for_kids: audience === "yes"}
+      },
+      onSuccess: async job => {
+        if (job.upload_id !== uploadId || !job.status) return refresh()
+        show(job)
+      },
+      onError: async error => {
+        if (submitted && (!error.status || error.status === 408 || error.status >= 500)) {
+          status.textContent = "Checking whether the upload started…"
+          await refresh()
+          return ""
+        }
+        if (submitted && [404, 409, 422].includes(error.status)) stagedFile = null
+        status.textContent = ""
+        return error.message
+      },
+      onFinally: () => {
+        submitted = false
+        fields.disabled = false
+      }
+    })
+  })
+</script>

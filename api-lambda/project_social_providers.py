@@ -38,6 +38,8 @@ PROVIDERS = {
                'user.info.basic,video.upload'),
     'x': ('x_client_id', 'x_client_secret', 'https://x.com/i/oauth2/authorize',
           'tweet.read tweet.write users.read media offline.access'),
+    'youtube': ('youtube_client_id', 'youtube_client_secret', 'https://accounts.google.com/o/oauth2/v2/auth',
+                'https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.upload'),
 }
 IG_API = 'https://graph.facebook.com/v27.0'
 TIKTOK_PRIVACY = ('PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'FOLLOWER_OF_CREATOR', 'SELF_ONLY')
@@ -96,7 +98,9 @@ def authorize_url(provider, redirect, state, verifier, page=False):
         query['scope'] = linkedin_service.PAGE_SCOPES if page else _scopes(provider)
     if provider == 'tiktok':
         query['client_key'] = query.pop('client_id')
-    if provider == 'x':
+    if provider == 'youtube':
+        query.update(access_type='offline', prompt='consent select_account')
+    if provider in ('x', 'youtube'):
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
         query.update(code_challenge=challenge, code_challenge_method='S256')
     return url + '?' + urlencode(query)
@@ -354,11 +358,72 @@ def _threads_token(response):
     return saved
 
 
+def _youtube_tokens(response, previous=None):
+    scope = response.get('scope')
+    required = set(_scopes('youtube').split())
+    if previous is None or 'scope' in response:
+        if not isinstance(scope, str) or set(scope.split()) != required:
+            raise HTTPException(409, 'Connect again and allow channel access and video uploads')
+    elif previous.get('upload_enabled') is not True:
+        raise HTTPException(409, 'Reconnect YouTube and allow video uploads')
+    tokens = {**(previous or {}), **_tokens(response, refresh_required=previous is None), 'upload_enabled': True}
+    if any(not value.isascii() or not value.isprintable() or ' ' in value
+           for value in (tokens['access_token'], tokens['refresh_token'])):
+        raise Unconfirmed(502, 'Google returned an invalid credential')
+    if 'refresh_token_expires_in' in response:
+        lifetime = response['refresh_token_expires_in']
+        if type(lifetime) is not int or lifetime <= 0:
+            raise Unconfirmed(502, 'Google did not confirm refresh token expiry')
+        tokens['refresh_expires_at'] = utc_now() + lifetime * 1000
+
+    return tokens
+
+
+def youtube_channel(token):
+    result = provider_call('https://www.googleapis.com/youtube/v3/channels', token=token,
+                           query={'part': 'snippet', 'mine': 'true',
+                                  'fields': 'nextPageToken,pageInfo(totalResults),items(id,snippet(title,customUrl))'})
+    items = result.get('items')
+    page = result.get('pageInfo', {})
+    if (not isinstance(items, list) or len(items) != 1 or result.get('nextPageToken')
+            or not isinstance(page, dict) or page.get('totalResults', 1) != 1):
+        raise HTTPException(409, 'Select one YouTube channel and connect again')
+    item = items[0]
+    if not isinstance(item, dict) or not isinstance(item.get('snippet'), dict):
+        raise Unconfirmed(502, 'YouTube did not confirm the channel')
+    channel_id = _required_text(item.get('id'), 'YouTube channel ID')
+    if not re.fullmatch(r'UC[A-Za-z0-9_-]{22}', channel_id):
+        raise Unconfirmed(502, 'YouTube returned an invalid channel ID')
+    expected = get_config().get('youtube_channel_id')
+    if expected and channel_id != expected:
+        raise HTTPException(409, 'Choose the configured project YouTube channel and connect again')
+    snippet = item['snippet']
+    title = _required_text(snippet.get('title'), 'YouTube channel name').strip()
+    if not title or not title.isprintable():
+        raise Unconfirmed(502, 'YouTube returned an invalid channel name')
+    custom_url = snippet.get('customUrl', '')
+    handle = custom_url if isinstance(custom_url, str) and re.fullmatch(r'@[\w.·-]{1,100}', custom_url) else ''
+    return channel_id, title[:128], handle
+
+
+def _youtube_connection(grant, verifier, client, secret):
+    if not verifier:
+        raise HTTPException(409, 'Start a new YouTube connection')
+    response = provider_call('https://oauth2.googleapis.com/token', method='POST',
+                             form={**grant, 'client_id': client, 'client_secret': secret, 'code_verifier': verifier})
+    tokens = _youtube_tokens(response)
+    channel_id, title, handle = youtube_channel(tokens['access_token'])
+    tokens['handle'] = handle
+    return tokens, channel_id, title
+
+
 def exchange_code(provider, code, redirect, verifier):
     client, secret = _credentials(provider)
     grant = {'grant_type': 'authorization_code', 'code': code, 'redirect_uri': redirect}
     if provider == 'instagram':
         return _instagram_connection(code, redirect, client, secret)
+    if provider == 'youtube':
+        return _youtube_connection(grant, verifier, client, secret)
     if provider == 'threads':
         call = threads_sharing_service.threads_call
         short = call('/oauth/access_token', method='POST', **grant, client_id=client, client_secret=secret)
@@ -407,7 +472,8 @@ def should_refresh(provider, tokens, now, *, rejected=False):
                     and now - tokens.get('refreshed_at', now) >= DAY_MS)
     if provider == 'instagram':
         return bool(expiry and now < expiry and (rejected or expiry <= now + 3 * DAY_MS))
-    return bool((rejected or expiry and expiry <= now + 60_000) and tokens.get('refresh_token')
+    margin = 900_000 if provider == 'youtube' else 60_000
+    return bool((rejected or expiry and expiry <= now + margin) and tokens.get('refresh_token')
                 and tokens.get('refresh_expires_at', now + 1) > now)
 
 
@@ -419,6 +485,11 @@ def refresh(provider, previous, account_id):
             '/refresh_access_token', access_token=previous['access_token'], grant_type='th_refresh_token',
         ))
     grant = {'grant_type': 'refresh_token', 'refresh_token': previous['refresh_token']}
+    if provider == 'youtube':
+        client, secret = _credentials(provider)
+        response = provider_call('https://oauth2.googleapis.com/token', method='POST',
+                                 form={**grant, 'client_id': client, 'client_secret': secret})
+        return _youtube_tokens(response, previous)
     if provider == 'pinterest':
         return _pinterest_tokens(pinterest_service.pinterest_call('/oauth/token', method='POST', form=grant))
     if provider == 'linkedin':
@@ -441,7 +512,9 @@ def refresh(provider, previous, account_id):
             raise HTTPException(409, 'Reconnect the TikTok account')
         _check_scopes(provider, result.get('scope'))
         return {**_tokens(result), 'direct_post': previous.get('direct_post', False)}
-    return _tokens(_x_token(grant))
+    if provider == 'x':
+        return _tokens(_x_token(grant))
+    raise HTTPException(404, 'Unknown article publisher')
 
 
 def pinterest_boards(token, connection):
@@ -756,4 +829,6 @@ def advance(provider, state, token, connection, article, request, *, before_tele
         return {'post_id': post_id, 'post_url': f'https://www.linkedin.com/feed/update/{post_id}/'}
     if provider == 'instagram':
         return _advance_instagram(state, token, account, article)
-    return _advance_x(state, token, article)
+    if provider == 'x':
+        return _advance_x(state, token, article)
+    raise HTTPException(404, 'Unknown article publisher')

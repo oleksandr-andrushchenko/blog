@@ -1011,6 +1011,30 @@ async def disconnect_project_social(provider: str, cur_user: CurUserDep, request
     return await to_thread(disconnect, provider, cur_user, personal=request.scope['route_name'] == 'personal-social-connection')
 
 
+@route("post", "project-youtube-stage")
+async def stage_project_youtube(cur_user: CurUserDep, request: Request):
+    from youtube_service import stage
+
+    _integration_mutation(request)
+    return json_response(await to_thread(stage, cur_user, await read_json_body(request)), status_code=201)
+
+
+@route("post", "project-youtube-upload")
+async def upload_project_youtube(cur_user: CurUserDep, request: Request):
+    from youtube_service import submit
+
+    _integration_mutation(request)
+    result = await to_thread(submit, cur_user, await read_json_body(request))
+    return json_response(result, status_code=202 if result['status'] in {'queued', 'uploading'} else 200)
+
+
+@route("get", "project-youtube-upload")
+async def project_youtube_upload_status(cur_user: CurUserDep, request: Request):
+    from youtube_service import status
+
+    return json_response(await to_thread(status, cur_user, request.query_params.get('upload_id')))
+
+
 @route("get", "project-pinterest-boards")
 async def project_pinterest_boards(cur_user: CurUserDep):
     from project_social_service import pinterest_boards

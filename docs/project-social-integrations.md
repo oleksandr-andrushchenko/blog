@@ -1,6 +1,6 @@
 # Personal and project social accounts
 
-Active operators with both `utils` and `manage-project-social` can connect or replace the project's Telegram, Threads, Pinterest, LinkedIn, Instagram, TikTok, and X accounts in **Utils**. The existing Facebook Page card keeps its `manage-facebook-page` permission. Root includes both permissions. **Social accounts** remains visible to authorized operators when no provider is configured. Public site follow links and personal connections have their own settings and records.
+Active operators with both `utils` and `manage-project-social` can connect or replace the project's Telegram, Threads, Pinterest, LinkedIn, Instagram, TikTok, X and YouTube accounts in **Utils**. The existing Facebook Page card keeps its `manage-facebook-page` permission. Root includes both permissions. **Social accounts** remains visible to authorized operators when no provider is configured. Public site follow links and personal connections have their own settings and records.
 
 Authors connect personal destinations under **Edit profile → Integrations**. Only owners can use their connections for their own published articles.
 
@@ -24,6 +24,31 @@ Register the exact callback `/integrations/project/<provider>/callback` on the H
 The Instagram, TikTok and X app secrets and persistent Fernet keys belong in production SecureString parameters. App and configuration IDs are String parameters. Deployment injects credentials into the API Lambda, supplies the background worker with credentials for scheduled providers and sends capability flags to the web Lambda. Deploy the API, web, and CloudFormation changes together after authorization.
 
 Instagram can use a public JPEG cover. App-hosted covers are sized for Instagram and staged as JPEGs in the private originals bucket under `project-publishing/`. The presigned URL is valid for an hour and the bucket lifecycle removes the temporary object. X uploads app-hosted covers and can publish a link post when the cover uses an external URL.
+
+## YouTube channel access
+
+Enable YouTube Data API v3 in Google Cloud. With the website's existing Web application OAuth client,
+add `https://api.YOUR_DOMAIN/integrations/project/youtube/callback` alongside the Cognito redirect URI.
+Keep sign-in scopes unchanged. When rotating the shared client, update both sets of parameters together.
+Store `YOUTUBE_CLIENT_ID` and the optional `YOUTUBE_CHANNEL_ID` as String parameters. Store
+`YOUTUBE_CLIENT_SECRET` and a stable Fernet `YOUTUBE_TOKEN_ENCRYPTION_KEY` as SecureString parameters.
+These YouTube settings belong to the API and background Lambdas. Use the channel's permanent ID starting with `UC` to
+prevent an operator from connecting a different channel, even one with the same display name.
+
+In **Utils → Social accounts → YouTube**, choose **Connect**, sign in as an owner and select the
+project channel in Google's account chooser. Confirm the displayed channel link after returning to Utils.
+Reconnect older grants to allow `youtube.readonly` and `youtube.upload` with offline access.
+The API checks the signed-in channel with `channels.list(mine=true)` and stores the grant encrypted.
+Disconnect removes the project's saved authorization. Google also lets the owner revoke app access in
+their account settings. Existing videos remain on YouTube.
+
+Choose **Upload a video**, select a prepared MP4 up to 512 MiB, review the title, description,
+visibility (private by default) and audience, then select **Upload to YouTube**. Keep the page open until
+the transfer to private storage finishes and the upload is queued. The worker checks the operator and
+channel, streams the same staged file in 8 MiB chunks and records the resulting video link. The originals
+bucket accepts signed form posts from the site origin. Staged files expire under its one-day lifecycle rule.
+Reload Utils to recover the latest upload status within 24 hours. If the result is uncertain, check
+YouTube Studio before starting another upload. YouTube uploads are independent of scheduled article shares.
 
 ## Publish behavior
 

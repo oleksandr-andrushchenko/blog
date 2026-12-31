@@ -15,6 +15,8 @@ API_URL_ROUTES = {
     "project-social-connection": "/integrations/project/{provider}",
     "project-social-callback": "/integrations/project/{provider}/callback",
     "project-pinterest-boards": "/integrations/project/pinterest/boards",
+    "project-youtube-stage": "/integrations/project/youtube/stage",
+    "project-youtube-upload": "/integrations/project/youtube/upload",
     "share-article-project-social": "/articles/{article_id}/share/project/{provider}",
     "facebook-page-connection": "/integrations/facebook-page",
     "facebook-page-callback": "/integrations/facebook-page/callback",
