@@ -218,13 +218,12 @@
 - Local fixtures use six tracked UUID-named files under `static` (four WebP images and two MP4 clips),
   listed in `tests/test_dummy_fixtures.py`. Keep fixture references within this set and preserve dimensions
   in image filenames so the existing article cover extractor recognizes them. Static builds exclude UUID assets.
-- The default social image is `branding_1200x630.png`; keep `site_img_filename`
-  aligned in local site configuration and `tests/site-config.json`. Its blue Hex Network
-  mark, with one root and three leaf nodes, is also used by the tracked favicon and manifest assets.
-  The navbar uses the configurable `site_logo_filename` (default `logo-header.svg`).
-  Export the same social cover from the original artwork at 1731×909 and 3840×2016.
-  Keep the 1024×1024 social avatar and the 192×192, 512×512, and 1024×1024 manifest icons in
-  `static` with the existing favicon and Apple touch icon files.
+- Keep each site's logo, covers, avatars, favicons, Apple icon, manifest and manifest icons
+  in ignored `static` files. Never force-add these assets or put a site's colors or cache
+  version in shared templates. Configure them in ignored `shared/data.json` as described in
+  README.md. Test configuration uses independent example filenames.
+  Include the intended site's ignored assets in isolated static builds and verify the upload
+  list. Save a separate copy of the artwork before changing checkouts.
 
 - Store layouts and page templates in the owning Lambda's templates root; store reusable partial HTML templates in
   `fragments`.

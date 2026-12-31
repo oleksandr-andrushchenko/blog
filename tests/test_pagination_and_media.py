@@ -321,10 +321,19 @@ def test_category_covers_have_safe_standalone_and_listing_loading(render):
     assert standalone[0]["loading"] == "lazy"
 
 
+def test_default_layout_needs_no_site_artwork(render):
+    defaults = json.loads((project_root / "shared/data.default.json").read_text())
+    doc = PyQuery(render("layout.html", site_name="Example Site", **defaults))
+    assert doc("header .navbar-brand").text() == "Example Site"
+    assert not doc("header .navbar-brand img")
+    assert not doc('link[rel*="icon"], link[rel="manifest"]')
+    assert not doc('meta[property="og:image"], meta[name="twitter:image"]')
+
+
 @pytest.mark.parametrize(("cover", "category_cover", "expected"), [
     ("article_640x320.webp", "category_640x640.webp", "article_640x320.webp"),
     (None, "category_640x640.webp", "category_640x640.webp"),
-    (None, None, "site_1200x630.png"),
+    (None, None, "site_1200x630.png?_=test1"),
 ])
 def test_article_social_cover_follows_the_fallback_order(render, cover, category_cover, expected):
     article = SimpleNamespace(id="example", user_slug=None, title="An Article", topics=[], image_filename=cover,
@@ -333,7 +342,8 @@ def test_article_social_cover_follows_the_fallback_order(render, cover, category
     author = SimpleNamespace(id="author", username=None, name="An Author", website=None)
     category = SimpleNamespace(name="Systems", image_filename=category_cover)
     doc = PyQuery(render("article.html", page_metadata=get_article_page_metadata(article), metadata_only=True, article=article, author=author,
-                         category=category, comments=[], site_img_filename="site_1200x630.png"))
+                         category=category, comments=[], site_img_filename="site_1200x630.png",
+                         site_branding={"version": "test1"}))
     assert doc('meta[property="og:image"]').attr("content").endswith("/" + expected)
     assert doc('meta[name="twitter:image"]').attr("content").endswith("/" + expected)
     if cover is None and category_cover:

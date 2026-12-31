@@ -16,6 +16,8 @@
 {% set index_url = url("index") %}
 {% set current_route = request.scope.get("route_name") %}
 {% set layout_assets = layout_assets | default({}) %}
+{% set branding = site_branding | default({}, true) %}
+{% set branding_version = branding.get("version") %}
 {% set articles_active = current_route in ["articles", "article", "edit-article", "articles-by-slugs", "article-by-slugs"] %}
 {% set categories_active = current_route in ["categories", "category", "new-category", "edit-category"] %}
 {% set topics_active = current_route in ["topics", "topics-a-z", "topic", "new-topic", "edit-topic"] %}
@@ -97,7 +99,8 @@
 
     {% set social_url = og_url or meta_canonical_url or url("index", absolute=True) %}
     {% set image_filename = og_img_filename or meta_img_filename or site_img_filename %}
-    {% set social_image_url = static_url(image_filename, absolute=True) if image_filename else None %}
+    {% set social_image_url = static_url(image_filename, absolute=True,
+        _=branding_version if image_filename == site_img_filename else None) if image_filename else None %}
     {% set social_image_alt = og_img_alt or meta_img_alt or ((site_img_title or site_name) if image_filename == site_img_filename else (meta_title or site_title)) %}
     <meta property="og:title" content="{{ og_title or meta_title or site_title }}"/>
     <meta property="og:description" content="{{ html_to_text(og_desc or meta_desc) }}"/>
@@ -148,23 +151,27 @@
 
     {% if show_favicon %}
         <!-- Favicon -->
-        <link rel="icon" type="image/png" href="{{ static_url("favicon-96x96.png") }}" sizes="96x96"/>
-        <link rel="icon" type="image/svg+xml" href="{{ static_url("favicon.svg") }}"/>
-        <link rel="shortcut icon" href="{{ static_url("favicon.ico") }}"/>
-        <link rel="apple-touch-icon" sizes="180x180" href="{{ static_url("apple-touch-icon.png") }}"/>
+        <link rel="icon" type="image/png" href="{{ static_url("favicon-96x96.png", _=branding_version) }}" sizes="96x96"/>
+        <link rel="icon" type="image/svg+xml" href="{{ static_url("favicon.svg", _=branding_version) }}"/>
+        <link rel="shortcut icon" href="{{ static_url("favicon.ico", _=branding_version) }}"/>
+        <link rel="apple-touch-icon" sizes="180x180" href="{{ static_url("apple-touch-icon.png", _=branding_version) }}"/>
         <meta name="apple-mobile-web-app-title" content="{{ site_name }}"/>
-        <link rel="manifest" href="{{ static_url("site.webmanifest") }}"/>
+        <link rel="manifest" href="{{ static_url("site.webmanifest", _=branding_version) }}"/>
     {% endif %}
 </head>
 
 <body class="d-flex flex-column min-vh-100"{% if clarity_id %} data-clarity-mask="true"{% endif %}>
 
 <header class="position-relative" style="z-index: 1030;">
-    <nav class="navbar navbar-expand-lg bg-dark" data-bs-theme="dark">
+    <nav class="navbar navbar-expand-lg {{ 'bg-white border-bottom' if branding.light_navbar else 'bg-dark' }}"
+         data-bs-theme="{{ 'light' if branding.light_navbar else 'dark' }}"
+         style="{% if branding.brand_color %}--bs-navbar-brand-color: {{ branding.brand_color }};{% endif %}
+                {% if branding.brand_hover_color %}--bs-navbar-brand-hover-color: {{ branding.brand_hover_color }};{% endif %}
+                {% if branding.nav_color %}--bs-navbar-color: {{ branding.nav_color }};{% endif %}">
         <div class="container">
-            <a class="navbar-brand d-inline-flex align-items-center gap-2" style="outline:none" href="{{ index_url }}">
+            <a class="navbar-brand d-inline-flex align-items-center gap-2 fw-bold" style="letter-spacing: -.022em" href="{{ index_url }}">
                 {% if site_logo_filename %}
-                    <img src="{{ static_url(site_logo_filename) }}" alt="" width="28" height="28">
+                    <img src="{{ static_url(site_logo_filename, _=branding_version) }}" alt="" width="28" height="28">
                 {% endif %}
                 {{ site_name }}
             </a>

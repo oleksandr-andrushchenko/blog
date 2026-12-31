@@ -26,7 +26,7 @@
 {% set article_og_topics = article.topics %}
 {% block meta_schema %}
     {% set article_body = html_to_text(article.content) %}
-    {% set article_image_url = static_url(article.image_filename, absolute=True) if article.image_filename else None %}
+    {% set article_image_url = social_image_url if article.image_filename else None %}
     {% set comment_schemas = namespace(values=[]) %}
     {% for article_comment in comments %}
         {% set comment_user = article_comment.get_user() %}
@@ -79,7 +79,7 @@
             "url": url("index", absolute=True),
             "logo": {
                 "@type": "ImageObject",
-                "url": static_url(site_img_filename, absolute=True)
+                "url": static_url(site_img_filename, absolute=True, _=branding_version)
             } if site_img_filename else None,
             "sameAs": contact_socials | map(attribute="url") | list
         },

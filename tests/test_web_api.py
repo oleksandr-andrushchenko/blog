@@ -172,7 +172,7 @@ def get_article_href(article: dict, user: dict | None = None) -> str:
 def check_header(doc, user_alias: str | None):
     header_el = doc("header")
     brand = header_el('a.navbar-brand')
-    assert brand('img[src$="/logo-header.svg"][alt=""][width="28"][height="28"]')
+    assert brand('img[src$="/test-logo.svg?_=test1"][alt=""][width="28"][height="28"]')
     assert not brand('i.bi')
     assert header_el('a[href$="/"]')
     assert header_el('a[href$="/articles"]')
@@ -1269,13 +1269,14 @@ def test_article_read_edit_update_status_endpoints_success_and_failure(guest_cli
     dynamodb_table.update_item(
         Key={"pk": f"POST#{article_id}", "sk": "META"},
         UpdateExpression="SET image_filename = :filename",
-        ExpressionAttributeValues={":filename": "branding_1200x630.png"},
+        ExpressionAttributeValues={":filename": "test-cover_1200x630.png"},
     )
     image_doc = pq(get(root_client, f"/articles/{article_id}").text)
     image_schema = json.loads(image_doc('script[type="application/ld+json"]').text())
-    assert image_schema["image"][0].endswith("/branding_1200x630.png")
-    assert image_schema["thumbnailUrl"].endswith("/branding_1200x630.png")
-    assert image_doc('meta[property="og:image"]').attr("content").endswith("/branding_1200x630.png")
+    branding_url = image_doc('meta[property="og:image"]').attr("content")
+    assert branding_url.endswith("/test-cover_1200x630.png?_=test1")
+    assert image_schema["image"][0] == image_schema["thumbnailUrl"] == branding_url
+    assert image_schema["publisher"]["logo"]["url"] == branding_url
     dynamodb_table.update_item(
         Key={"pk": f"POST#{article_id}", "sk": "META"},
         UpdateExpression="REMOVE image_filename",

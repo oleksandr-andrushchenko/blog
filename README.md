@@ -372,6 +372,42 @@ Before enabling the slot, set up Google's advertising consent message separately
 Auto ads and Auto optimize. The page requests one horizontal ad only after the visitor
 enables advertising and the configured slot approaches the viewport.
 
+## Site branding
+
+Each installation supplies its own artwork. Keep the files in `static/` outside Git
+and back them up with the site's private configuration. Before pulling a change that
+untracks existing artwork, copy it outside the checkout and restore it afterwards.
+For a new site, start with `shared/data.default.json` copied to `shared/data.json`
+if the latter is absent. Set the site's name and metadata in that local file.
+The defaults render a text-only brand and omit custom icons and cover images.
+
+For example, add these optional fields to the local configuration.
+
+```json
+{
+  "site_logo_filename": "logo.svg",
+  "site_img_filename": "cover_1200x630.png",
+  "site_img_title": "Example site cover",
+  "site_branding": {
+    "version": "v1",
+    "light_navbar": true,
+    "brand_color": "#23272b",
+    "brand_hover_color": "#195b9b",
+    "nav_color": "#343a40"
+  },
+  "show_favicon": true
+}
+```
+
+Paths are relative to `static/`. Keep the dimensions in the cover filename for link
+previews. Enable `show_favicon` when the site supplies `favicon-96x96.png`, `favicon.svg`,
+`favicon.ico`, `apple-touch-icon.png`, `site.webmanifest` and the icons it references.
+When replacing artwork at the same paths, change `site_branding.version` and update the
+manifest icon URLs to match (for example `icon-192.png?_=v2`). Other article images
+retain their own URLs. The static build includes ignored artwork, so provide it in
+the build checkout before deploying. The worktree setup script copies local static
+files. A plain Git clone or archive needs a separate copy.
+
 ## Fonts
 
 Configure optional Google Fonts in ignored `shared/data.json`:
