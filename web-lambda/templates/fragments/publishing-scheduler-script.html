@@ -14,7 +14,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         const response = await fetch(url, options)
         const data = await response.json()
-        if (!response.ok) throw new Error(typeof data.details === 'string' ? data.details : 'Could not update publishing')
+        if (!response.ok) {
+            const message = typeof data.details === 'string' ? data.details : data.details?.caption
+            const error = new Error(message || 'Could not update publishing')
+            error.warning = data.details?.freshness_warning
+            throw error
+        }
         return data
     }
 
@@ -115,6 +120,112 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     const labels = {scheduled: 'Scheduled', paused: 'Paused', running: 'Publishing', setup_failed: 'Retry needed',
                     overdue: 'Overdue', unconfirmed: 'Needs review', needs_rebooking: 'Reschedule'}
+    let loadingPreview = false
+    const reviewCaption = (button, slot, onSaved) => {
+        const provider = button.dataset.scheduleProvider
+        const name = button.closest('[data-article-sharing]').querySelector('.article-share-action').dataset.platformName
+        const editing = Boolean(slot.job_id)
+        const dialog = document.getElementById('schedule-review')
+        const form = dialog.querySelector('form')
+        const {caption, reviewed} = form.elements
+        const warning = form.querySelector('[data-schedule-warning]')
+        const count = form.querySelector('#schedule-count')
+        const error = form.querySelector('[data-schedule-error]')
+        const close = form.querySelector('[data-schedule-close]')
+        const submit = form.querySelector('[type="submit"]')
+        form.querySelector('#schedule-heading').textContent = (editing ? 'Edit caption for ' : 'Schedule on ') + name
+        form.querySelector('#schedule-time').textContent =
+            (editing ? 'Keep the scheduled time of ' : 'Next available time is ') + date.format(slot.scheduled_at)
+        form.querySelector('[data-caption-label]').textContent =
+            slot.caption_version === 'unreviewed' ? 'Suggested caption (save to use it)' : 'Caption'
+        form.querySelector('#schedule-hint').textContent = provider === 'telegram' ?
+            'The category, title, article link and channel footer are added automatically.' :
+            provider === 'pinterest' ? 'The title and article link are added automatically.' :
+            'The article link is added automatically.'
+        const showWarning = text => {
+            warning.hidden = !text
+            warning.querySelector('span').textContent = text || ''
+            reviewed.checked = false
+        }
+        showWarning(slot.freshness_warning)
+        caption.value = slot.caption
+        submit.textContent = editing ? 'Save caption' : 'Confirm schedule'
+        error.textContent = ''
+
+        const length = value => provider === 'x' ? Array.from(value).reduce(
+            (total, char) => total + (char.codePointAt(0) <= 0x10ff ? 1 : 2), 0) : value.length
+        const updateCount = () => {
+            const size = length(caption.value.trim())
+            count.textContent = size + ' / ' + slot.caption_limit
+            count.classList.toggle('text-danger', size > slot.caption_limit)
+            reviewed.checked = false
+            error.textContent = ''
+        }
+        const rules = [
+            {validator: value => Boolean(value.trim()), errorMessage: 'Enter a caption.'},
+            {validator: value => length(value.trim()) <= slot.caption_limit, errorMessage: 'Shorten the caption.'},
+            {validator: value => !/\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.)/i.test(value),
+             errorMessage: 'Remove links from the caption. The article link is added automatically.'}
+        ]
+        const validator = window.JustValidate ? new window.JustValidate(form, {
+            errorFieldCssClass: 'is-invalid', errorLabelCssClass: 'invalid-feedback'
+        }) : null
+        validator?.addField('#schedule-caption', rules)
+        const listeners = new AbortController()
+        const options = {signal: listeners.signal}
+        const save = async () => {
+            if (submit.disabled || !dialog.open) return
+            const body = {scheduled_at: slot.scheduled_at, caption: caption.value.trim()}
+            const invalid = rules.find(rule => !rule.validator(body.caption))
+            if (invalid) {
+                error.textContent = invalid.errorMessage
+                caption.focus()
+                return
+            }
+            if (!warning.hidden && !reviewed.checked) {
+                error.textContent = 'Check the publication date and confirm the caption is accurate.'
+                reviewed.focus()
+                return
+            }
+            if (!warning.hidden) body.date_reviewed = true
+            if (editing) Object.assign(body, {job_id: slot.job_id, caption_version: slot.caption_version})
+            error.textContent = ''
+            close.disabled = caption.readOnly = reviewed.disabled = true
+            $(submit).setButtonLoading(editing ? 'Saving…' : 'Scheduling…')
+            try {
+                const saved = await request(button.dataset.schedulePublication, editing ? 'PATCH' : 'POST', body)
+                dialog.close()
+                onSaved(saved)
+            } catch (failure) {
+                if (failure.warning) {
+                    showWarning(failure.warning)
+                    reviewed.focus()
+                } else {
+                    error.textContent = failure.message
+                }
+            } finally {
+                close.disabled = caption.readOnly = reviewed.disabled = false
+                $(submit).clearButtonLoading()
+            }
+        }
+        caption.addEventListener('input', updateCount, options)
+        form.addEventListener('submit', event => {
+            event.preventDefault()
+            if (!validator) return save()
+        }, options)
+        validator?.onSuccess(save)
+        close.addEventListener('click', () => dialog.close(), options)
+        dialog.addEventListener('cancel', event => {
+            if (close.disabled) event.preventDefault()
+        }, options)
+        dialog.addEventListener('close', () => {
+            listeners.abort()
+            validator?.destroy()
+        }, options)
+        updateCount()
+        dialog.showModal()
+        caption.focus()
+    }
     for (const button of article.querySelectorAll('[data-schedule-publication]')) {
         const provider = button.dataset.scheduleProvider
         const account = accounts[provider]
@@ -140,6 +251,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 control.textContent = text
                 control.addEventListener('click', async () => {
                     if (control.disabled || (confirmation && !window.confirm(confirmation))) return
+                    if (action === 'edit') return preview(control)
                     $(control).setButtonLoading(action === 'retry' ? 'Rescheduling…' :
                         job.state === 'unconfirmed' ? 'Dismissing…' : 'Canceling…')
                     for (const item of status.querySelectorAll('button')) item.disabled = true
@@ -153,31 +265,45 @@ document.addEventListener('DOMContentLoaded', async () => {
                 })
                 status.append(control)
             }
+            if (account.can_schedule && job.editable) addAction('edit', 'Edit caption')
             if (account.can_schedule && ['setup_failed', 'overdue'].includes(job.state)) {
                 addAction('retry', 'Retry schedule')
             }
             addAction('cancel', job.state === 'unconfirmed' ? 'Dismiss' : 'Cancel schedule',
                       job.state === 'unconfirmed' ? 'Dismiss this job after checking the destination?' : undefined)
         }
-        paint()
-        button.addEventListener('click', async () => {
-            if (button.disabled) return
-            $(button).setButtonLoading('Scheduling…')
+        const preview = async control => {
+            if (control.disabled || loadingPreview) return
+            loadingPreview = true
+            $(control).setButtonLoading('Loading preview…')
+            for (const item of status.querySelectorAll('button')) item.disabled = true
             try {
                 const slot = await request(button.dataset.schedulePublication)
-                if (slot.job_id) {
-                    job = slot
-                } else {
-                    job = await request(button.dataset.schedulePublication, 'POST', {scheduled_at: slot.scheduled_at})
+                if (slot.job_id !== job?.job_id || (slot.job_id && !slot.editable)) {
+                    job = slot.job_id ? slot : null
+                    paint()
+                    status.prepend('The schedule changed. ')
+                    return
                 }
+                if (typeof slot.caption !== 'string') throw new Error('Caption preview unavailable. Reload to try again.')
+                reviewCaption(button, slot, saved => {
+                    job = saved
+                    paint()
+                    if (slot.job_id) status.prepend('Caption saved. ')
+                })
             } catch (error) {
-                message(error.message)
+                paint()
+                status.prepend(error.message + ' ')
                 return
             } finally {
-                $(button).clearButtonLoading()
+                loadingPreview = false
+                $(control).clearButtonLoading()
+                if (control === button) button.disabled = Boolean(job)
+                for (const item of status.querySelectorAll('button')) item.disabled = false
             }
-            paint()
-        })
+        }
+        paint()
+        button.addEventListener('click', () => preview(button))
     }
 })
 </script>

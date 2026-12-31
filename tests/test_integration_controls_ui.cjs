@@ -23,9 +23,12 @@ function element() {
   }
 }
 
-test('a changed Pinterest board keeps the schedule visible with only a cancellation action', async () => {
+function schedulerScript() {
   const template = readFileSync(join(__dirname, '../web-lambda/templates/fragments/publishing-scheduler-script.html'), 'utf8')
-  const script = template.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/{{.*?}}/g, '"/PROVIDER"')
+  return template.match(/<script>([\s\S]*?)<\/script>/)[1].replace(/{{.*?}}/g, '"/PROVIDER"')
+}
+
+test('a changed Pinterest board keeps the schedule visible with only a cancellation action', async () => {
   const actions = []
   const status = {append: button => actions.push(button.textContent)}
   const label = {}
@@ -33,7 +36,7 @@ test('a changed Pinterest board keeps the schedule visible with only a cancellat
     closest: () => ({querySelector: () => status})}
   const article = {dataset: {articleScheduling: '/schedule'}, querySelectorAll: () => [button]}
   let init
-  runInNewContext(script, {
+  runInNewContext(schedulerScript(), {
     AbortSignal,
     document: {
       addEventListener: (_event, callback) => {init = callback},
@@ -49,6 +52,114 @@ test('a changed Pinterest board keeps the schedule visible with only a cancellat
   assert.equal(label.textContent, 'Reschedule')
   assert.match(status.textContent, /Pinterest board.*cancel.*book again/)
   assert.deepEqual(actions, ['Cancel schedule'])
+})
+
+async function captionReview({job, warning, preview = job, saveError} = {}) {
+  const scheduled_at = 1800000000000
+  const controls = new Map()
+  function get(selector) {
+    if (!controls.has(selector)) controls.set(selector, {...element(), disabled: false, querySelector: get, focus() {}})
+    return controls.get(selector)
+  }
+  const dialog = get('dialog')
+  dialog.showModal = () => {dialog.open = true}
+  dialog.close = () => {
+    dialog.open = false
+    dialog.handlers.close()
+  }
+  const form = get('form')
+  form.elements = {caption: get('caption'), reviewed: get('reviewed')}
+  const submit = () => form.handlers.submit({preventDefault() {}})
+  const status = get('[data-scheduling-status]')
+  const actions = []
+  status.append = control => actions.push(control)
+  status.prepend = text => {status.textContent = text + status.textContent}
+  status.querySelectorAll = () => actions
+  get('.article-share-action').dataset = {platformName: 'X'}
+  const button = get('button')
+  button.dataset = {scheduleProvider: 'x', schedulePublication: '/article/schedule/x'}
+  button.closest = () => get('row')
+  const article = {dataset: {articleScheduling: '/schedule'}, querySelectorAll: () => [button]}
+  const requests = []
+  let init
+  runInNewContext(schedulerScript(), {
+    AbortSignal, AbortController, window: {},
+    document: {
+      addEventListener: (_event, callback) => {init = callback},
+      querySelectorAll: () => [], querySelector: () => article, getElementById: () => dialog,
+      createElement: () => ({...element(), disabled: false}),
+    },
+    $: control => ({
+      setButtonLoading() {control.disabled = true},
+      clearButtonLoading() {control.disabled = false},
+    }),
+    fetch: async (url, options) => {
+      const {method, body} = options
+      requests.push({url, method, body: body && JSON.parse(body)})
+      if (url === '/schedule') return {ok: true, json: async () => ({accounts: {x: {can_schedule: true, job}}})}
+      if (method === 'GET') return {ok: true, json: async () => ({
+        ...preview, scheduled_at, caption: 'Which write wins?', caption_limit: 26, freshness_warning: warning,
+      })}
+      if (saveError) return {ok: false, json: async () => ({details: saveError})}
+      return {ok: true, json: async () => ({state: 'scheduled', job_id: 'job', scheduled_at, editable: true})}
+    },
+  })
+  await init()
+  const control = job ? actions.find(item => item.textContent === 'Edit caption') : button
+  await control.handlers.click()
+  return {dialog, submit, requests, get, status, scheduled_at}
+}
+
+test('schedule previews the caption and date before a confirmed booking', async () => {
+  const {dialog, submit, requests, get, scheduled_at} = await captionReview({warning: 'Check 2026 references'})
+  assert.equal(dialog.open, true)
+  assert.equal(get('caption').value, 'Which write wins?')
+  assert.equal(get('span').textContent, 'Check 2026 references')
+  assert.deepEqual(requests.map(r => r.method), ['GET', 'GET'])
+  get('reviewed').checked = true
+  get('caption').value = 'Two writes. One slot.'
+  get('caption').handlers.input()
+  await submit()
+  assert.equal(requests.length, 2)
+  assert.equal(get('reviewed').checked, false)
+  get('reviewed').checked = true
+  await submit()
+  assert.deepEqual(requests[2], {url: '/article/schedule/x', method: 'POST',
+    body: {scheduled_at, caption: 'Two writes. One slot.', date_reviewed: true}})
+  assert.equal(dialog.open, false)
+})
+
+test('editing preserves the booking and checks the version before replacing its caption', async () => {
+  const job = {job_id: 'job', state: 'scheduled', editable: true, caption_version: 'version', scheduled_at: 1800000000000}
+  const {dialog, submit, requests, get, status, scheduled_at} = await captionReview({job})
+  get('caption').value = 'https://example.test'
+  await submit()
+  get('caption').value = '界'.repeat(14)
+  get('caption').handlers.input()
+  assert.equal(get('#schedule-count').textContent, '28 / 26')
+  await submit()
+  assert.equal(requests.length, 2)
+  get('caption').value = 'Keep the existing slot.'
+  await submit()
+  assert.deepEqual(requests[2], {url: '/article/schedule/x', method: 'PATCH',
+    body: {scheduled_at, caption: 'Keep the existing slot.', job_id: 'job', caption_version: 'version'}})
+  assert.match(status.textContent, /Caption saved/)
+  assert.equal(dialog.open, false)
+})
+
+test('a stale preview never books a second job, and a server date warning retains the draft', async () => {
+  const job = {job_id: 'job', state: 'scheduled', editable: true, scheduled_at: 1800000000000}
+  const stale = await captionReview({job, preview: null})
+  assert.equal(stale.requests.length, 2)
+  assert.equal(stale.dialog.open, undefined)
+  assert.match(stale.status.textContent, /schedule changed/)
+  const {dialog, submit, get} = await captionReview({saveError: {freshness_warning: 'Review this date'}})
+  get('caption').value = 'Year in review 2026'
+  await submit()
+  assert.equal(dialog.open, true)
+  assert.equal(get('caption').value, 'Year in review 2026')
+  assert.equal(get('span').textContent, 'Review this date')
+  assert.equal(get('reviewed').checked, false)
 })
 
 for (const provider of ['telegram', 'threads', 'linkedin', 'pinterest']) {

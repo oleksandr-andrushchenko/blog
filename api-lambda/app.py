@@ -913,14 +913,25 @@ async def publishing_slot(provider: str, article: ArticleDep, cur_user: CurUserD
 
 
 @route("post", "schedule-article-publication")
+@route("patch", "schedule-article-publication")
 async def schedule_article_publication(provider: str, article: ArticleDep, cur_user: CurUserDep, request: Request):
-    from social_scheduler import book
+    from social_scheduler import book, edit_caption
 
     _integration_mutation(request)
     payload = await read_json_body(request)
     if not isinstance(payload, dict) or type(payload.get("scheduled_at")) is not int:
         raise HTTPException(422, "Preview a publishing slot before scheduling")
-    result = await to_thread(book, provider, cur_user, article, payload["scheduled_at"])
+    if "caption" in payload and not isinstance(payload["caption"], str):
+        raise HTTPException(422, "Enter a caption")
+    date_reviewed = payload.get("date_reviewed") is True
+    if request.method == "PATCH":
+        if not all(isinstance(payload.get(key), str) for key in ("job_id", "caption_version", "caption")):
+            raise HTTPException(422, "Preview a scheduled post before editing its caption")
+        result = await to_thread(edit_caption, provider, cur_user, article, payload["job_id"], payload["scheduled_at"],
+                                 payload["caption_version"], payload["caption"], date_reviewed=date_reviewed)
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+    result = await to_thread(book, provider, cur_user, article, payload["scheduled_at"], payload.get("caption"),
+                             date_reviewed=date_reviewed)
     return JSONResponse(result, status_code=201, headers={"Cache-Control": "no-store"})
 
 

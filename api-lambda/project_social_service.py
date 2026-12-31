@@ -17,6 +17,7 @@ from app_config import get_config, get_dynamodb_table_name
 from article_sharing import article_media, authorize_article_owner, remember_article_share
 from publishing_credentials import RenewableCredential
 from query_dtos import ArticleStatus, UserStatus
+from social_captions import validate_caption
 from social_post_urls import confirmed_social_post_url
 from shared_utils import (
     DynamoDBTransactionError, Permission, add_dynamodb_delete_transact, add_dynamodb_put_transact,
@@ -447,7 +448,7 @@ def _remember(provider, article, actor, request, link, result, personal):
 
 
 def publish(provider, article, actor, request, event_id, *, personal=False, payload=None,
-            expected_session=None, expected_board=None):
+            expected_session=None, expected_board=None, caption=None):
     authorize(actor, provider, personal=personal)
     if provider == 'youtube':
         raise HTTPException(404, 'YouTube does not support article publishing')
@@ -512,6 +513,10 @@ def publish(provider, article, actor, request, event_id, *, personal=False, payl
         'title': article.title, 'description': html_to_text(article.preview or '')[:500],
         'link': link, 'media': article_media(article, request),
     }
+    if not previous and caption is not None:
+        if personal or not expected_session:
+            raise HTTPException(422, 'Custom captions require a scheduled project post')
+        state['caption'] = validate_caption(provider, article, caption)
     if provider == 'tiktok' and not previous:
         payload = payload or {}
         cover = providers.tiktok_cover(state['media'])

@@ -19,6 +19,7 @@ from api_route_metadata import API_URL_ROUTES
 from app_config import config, get_dynamodb_table_name, get_static_files_dir, get_static_s3_bucket
 from article_sharing import article_media, authorize_article_owner, remember_article_share
 from query_dtos import ArticleStatus, UserStatus
+from social_captions import validate_caption
 from shared_utils import (
     DynamoDBTransactionError, Permission, add_dynamodb_delete_transact,
     add_dynamodb_put_transact, add_dynamodb_update_transact, dynamodb_transact_write,
@@ -429,7 +430,9 @@ def _cover_for_upload(media):
         raise HTTPException(422, 'Could not prepare the article cover for Facebook') from None
 
 
-def _caption(article, link=None):
+def _caption(article, link=None, *, caption=None):
+    if caption is not None:
+        return caption + ('\n\n' + link if link else '')
     hashtags = {}
     for topic in (article.category, *article.topics):
         name = ''.join(re.findall(r'[^\W_]+', topic.title()))
@@ -446,7 +449,7 @@ def _confirmed_share(article, actor, request, target, connection, post_id, *, pe
                                   article_url=target, post_url=response['post_url'], event_id=post_id)
 
 
-def share_article(article, actor, request, event_id, *, personal=False, expected_session=None):
+def share_article(article, actor, request, event_id, *, personal=False, expected_session=None, caption=None):
     _authorize(actor, personal)
     if personal:
         authorize_article_owner(article, actor)
@@ -472,6 +475,10 @@ def share_article(article, actor, request, event_id, *, personal=False, expected
             return _confirmed_share(article, actor, request, target, connection, previous['post_id'], personal=personal)
         return {'shared': False, 'status': 'unconfirmed'}
 
+    if caption is not None:
+        if personal or not expected_session:
+            raise HTTPException(422, 'Custom captions require a scheduled project post')
+        caption = validate_caption('facebook-page', article, caption)
     token = _decrypt(pointer['owner_id'], connection, personal=personal)
     media = article_media(article, request)
     cover = _cover_for_upload(media[0]) if media else None
@@ -514,10 +521,10 @@ def share_article(article, actor, request, event_id, *, personal=False, expected
                 raise FacebookUnconfirmed(502, 'Facebook did not confirm the article cover')
             # A disconnected Page or unpublished article must not produce a public post.
             _write(writes[1:])
-            form = {'message': _caption(article, target),
+            form = {'message': _caption(article, target, caption=caption),
                     'attached_media[0]': json.dumps({'media_fbid': photo_id})}
         else:
-            form = {'message': _caption(article), 'link': target}
+            form = {'message': _caption(article, caption=caption), 'link': target}
         result = facebook_call(page_path + '/feed', method='POST', token=token, form=form)
         post_id = result.get('id')
         if not isinstance(post_id, str) or not re.fullmatch(re.escape(connection['page_id']) + r'_[0-9]+', post_id):

@@ -62,7 +62,13 @@ Inbox delivery uses `user.info.basic` and `video.upload`. The creator completes 
 
 ## Scheduled project publishing
 
-In Utils, enable scheduling for each connected destination and choose an interval from 1 to 168 hours. Scheduling starts disabled with a three-hour interval. TikTok and personal accounts use manual sharing only. On a published article, preview the next available time and confirm it. Use the article controls to cancel a reservation or retry a failed schedule setup. Check the remote account before dismissing an unconfirmed outcome.
+In Utils, enable scheduling for each connected destination and choose an interval from 1 to 168 hours. Scheduling starts disabled with a three-hour interval. TikTok and personal accounts use manual sharing only.
+
+On a published article, choose **Schedule** under **Publish to project accounts**. Review the time and the suggested caption for that destination. Edit the plain text to include a takeaway or a specific question, then choose **Confirm schedule**. The publisher adds the canonical article link. Telegram also keeps the category, title and channel footer. Pinterest keeps the Pin title. The counter accounts for the destination’s text allowance. If the title, preview or caption contains an earlier year or time-sensitive wording, check that the post will still be accurate on its publication date and confirm the warning.
+
+For an upcoming reservation, choose **Edit caption** and then **Save caption**. This preserves the article, destination, publication time, queue position and trigger. Older reservations without a saved caption show a suggestion that takes effect only when saved. If someone else changes the caption or schedule during review, reopen it before saving. Only upcoming posts that have not started publishing can be edited. For posts booked directly on a social network, use that network’s scheduler.
+
+Use the article controls to cancel a reservation or retry a failed schedule setup. Check the remote account before dismissing an unconfirmed outcome.
 
 Scheduled Pins stay bound to the board selected at booking. If the board changes or the job has no recorded board, the article shows **Reschedule**. Check the board in Utils, cancel the old schedule and book again. If the job shows **Needs review**, check Pinterest for an existing Pin before dismissing it.
 

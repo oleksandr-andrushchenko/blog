@@ -441,25 +441,39 @@ def share_article(article, actor, request):
                                   event_id=f"{connection['channel_id']}:{message_id}")
 
 
-def send_article_post(article, request, connection, *, before_post=None):
+def _article_post_template(article, url, channel_url, project):
+    category = find_category(article.category) if article.category else None
+    category_name = category.name if category else (article.category or "other").replace("-", " ").title()
+    template = jinja2_env().get_template("telegram/article-post.html")
+    context = {
+        "category_slug": article.category, "category_name": category_name,
+        "title": article.title, "article_url": url, "channel_url": channel_url, "project": project,
+    }
+    return template, context
+
+
+def article_caption_limit(article):
+    # Reserve both links even for a private channel. The visible labels consume the same space for any URL.
+    template, context = _article_post_template(article, '', 'https://t.me/', project=True)
+    limit = 1024 if getattr(article, 'image_filename', None) else 4096
+    return limit - _telegram_text_units(template.render(context, description='')) - 2
+
+
+def send_article_post(article, request, connection, *, before_post=None, caption=None):
     _require_configuration()
     if connection.get('bot_id') != _bot_id():
         raise HTTPException(409, 'Reconnect the Telegram channel before sharing')
     _verify_posting(connection["channel_id"], connection["telegram_user_id"], connection["bot_id"], timeout=5)
     media = article_media(article, request)
     url = get_article_url(request, article, absolute=True)
-    category = find_category(article.category) if article.category else None
-    category_name = category.name if category else (article.category or "other").replace("-", " ").title()
-    template = jinja2_env().get_template("telegram/article-post.html")
-    context = {
-        "category_slug": article.category, "category_name": category_name,
-        "title": article.title, "article_url": url,
-        "channel_url": f"https://t.me/{connection['channel_username']}" if connection.get("channel_username") else None,
-    }
-    description = html_to_text(article.preview) or ""
+    channel_url = f"https://t.me/{connection['channel_username']}" if connection.get("channel_username") else None
+    template, context = _article_post_template(article, url, channel_url, project='account_id' in connection)
+    description = caption if caption is not None else html_to_text(article.preview)
     text = template.render(context, description=description)
     limit = 1024 if media else 4096
     if _telegram_text_units(text) > limit:
+        if caption is not None:
+            raise HTTPException(422, 'Shorten the scheduled caption to fit Telegram')
         # Reserve the rendered heading, title, CTA and link; only shorten the description.
         fixed_units = _telegram_text_units(template.render(context, description=""))
         available = limit - fixed_units - 3  # Description paragraph separator and ellipsis.

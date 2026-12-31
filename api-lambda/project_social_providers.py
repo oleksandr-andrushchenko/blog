@@ -603,6 +603,8 @@ def _instagram_cover(media):
 
 
 def _caption(state, article, *, link=True):
+    if 'caption' in state:
+        return state['caption'] + ('\n\n' + state['link'] if link else '')
     category = find_category(article.category)
     title = state['title'] + (f' ({category.name})' if category else '')
     return '\n\n'.join(filter(None, [title, state['description'], state['link'] if link else '']))
@@ -644,7 +646,8 @@ def _advance_x(state, token, article):
             raise HTTPException(422, 'X could not process the article cover')
         state['upload_ready'] = True
         return {'retry_after': 0}
-    payload = {'text': _x_text(_caption(state, article, link=False), state['link'])}
+    payload = {'text': (_caption(state, article) if 'caption' in state
+                        else _x_text(_caption(state, article, link=False), state['link']))}
     if state.get('upload'):
         payload['media'] = {'media_ids': [state['upload']]}
     post = authenticated_call(provider_call, X_API + '/tweets', method='POST', token=token, payload=payload).get('data') or {}
@@ -803,7 +806,8 @@ def advance(provider, state, token, connection, article, request, *, before_tele
     if provider == 'telegram':
         from telegram_service import send_article_post
 
-        result = send_article_post(article, request, connection, before_post=before_telegram_post)
+        result = send_article_post(article, request, connection, before_post=before_telegram_post,
+                                   caption=state.get('caption'))
         if result.get('shared'):
             return {'post_id': str(result['message_id']), 'post_url': result.get('post_url')}
         return {}
@@ -812,7 +816,7 @@ def advance(provider, state, token, connection, article, request, *, before_tele
     if provider == 'pinterest':
         result = authenticated_call(pinterest_service.pinterest_call, '/pins', method='POST', token=token, payload={
             'board_id': connection['board_id'], 'title': state['title'][:100],
-            'description': state['description'][:800], 'link': state['link'],
+            'description': state.get('caption') or state['description'][:800], 'link': state['link'],
             'media_source': {'source_type': 'image_url', 'url': _public_cover(state['media'])['url']},
         })
         post_id = _numeric_post_id(result.get('id'))

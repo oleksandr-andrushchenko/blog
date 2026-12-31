@@ -1,4 +1,4 @@
-<b>📚 New article in {{ category_name }}</b>
+<b>📚 {% if not project %}New article in {% endif %}{{ category_name }}</b>
 
 <b>{{ title }}</b>{{ "\n\n" ~ description if description else "" }}
 

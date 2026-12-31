@@ -14,6 +14,7 @@ for directory in ('shared', 'api-lambda'):
     sys.path.insert(0, str(ROOT / directory))
 
 import social_scheduler as scheduler
+import telegram_service
 from notifications import ContextFormatter, TelegramFormatter
 from query_dtos import ArticleStatus, UserStatus
 from shared_utils import Permission
@@ -37,8 +38,10 @@ def publishing(monkeypatch):
     monkeypatch.setattr(scheduler.project_social_service, 'publish', Mock(return_value={
         'shared': True, 'post_url': 'https://www.threads.com/@example/post/sample',
     }))
+    monkeypatch.setattr(telegram_service, 'article_caption_limit', lambda _: 850)
     actor = SimpleNamespace(id='scheduler-admin', status=UserStatus.ACTIVE, permissions=[Permission.ROOT])
-    article = SimpleNamespace(id='sample', status=ArticleStatus.PUBLISHED, source=None, title='Sample article')
+    article = SimpleNamespace(id='sample', status=ArticleStatus.PUBLISHED, source=None, title='Sample article',
+                              user_slug=None, category=None, preview='A message can arrive twice.')
     monkeypatch.setattr(scheduler, 'user_from_dynamodb', lambda _: actor)
     monkeypatch.setattr(scheduler, 'get_article', lambda _: article)
     monkeypatch.setattr(scheduler, '_ready', lambda *_: True)
@@ -95,6 +98,101 @@ def test_disabled_by_default_and_reservations_are_per_account(publishing):
         scheduler.book('threads', actor, article, first['scheduled_at'])
     article.id = 'another'
     assert reserve('threads', actor, article)['scheduled_at'] == first['scheduled_at'] + 3 * scheduler.HOUR
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_caption_edit_keeps_trigger_slot_and_reference_and_rejects_stale_review(publishing, legacy):
+    actor, article, clock = publishing
+    enable(actor)
+    post = reserve('threads', actor, article)
+    key = ('SOCIAL_SCHEDULE#threads', post['job_id'])
+    job = scheduler._read(key)
+    pointer = (key[0], 'ARTICLE#' + article.id)
+    account = scheduler._read(scheduler._account('threads'))
+    if legacy:
+        dynamodb_table.put_item(Item={'pk': pointer[0], 'sk': pointer[1], 'job_id': key[1]})
+    draft = scheduler.preview('threads', actor, article)
+    assert draft['editable'] and draft['caption'] and draft['caption_limit'] > 0
+    assert draft['caption_version'] == ('unreviewed' if legacy else post['caption_version'])
+    args = ('threads', actor, article, key[1], draft['scheduled_at'], draft['caption_version'])
+    saved = scheduler.edit_caption(*args, '  How would you handle the second delivery?  ')
+    current = scheduler.preview('threads', actor, article)
+    assert current['caption'] == 'How would you handle the second delivery?'
+    assert current['caption_version'] == saved['caption_version'] != draft['caption_version']
+    with pytest.raises(HTTPException) as stale:
+        scheduler.edit_caption(*args, 'A second editor with an older preview.')
+    assert stale.value.status_code == 409
+    assert scheduler._read(key) == job
+    assert scheduler._read(scheduler._account('threads')) == account
+    scheduler._arm.assert_called_once()
+    scheduler._disarm.assert_not_called()
+
+    clock[0] = post['scheduled_at']
+    event = {'provider': 'threads', 'job_id': key[1], 'revision': job['revision']}
+    scheduler.run_event(event)
+    scheduler.run_event(event)
+    scheduler.project_social_service.publish.assert_called_once_with(
+        'threads', article, actor, None, job['reference'], expected_session='test-threads',
+        expected_board=None, caption=current['caption'])
+    assert not scheduler._read(pointer)
+
+
+def test_caption_edit_loses_to_concurrent_worker_claim(publishing, monkeypatch):
+    actor, article, _ = publishing
+    enable(actor)
+    post = reserve('threads', actor, article)
+    key = ('SOCIAL_SCHEDULE#threads', post['job_id'])
+    job = scheduler._read(key)
+    original_write = scheduler._write
+
+    def claim_first(writes):
+        claim = []
+        scheduler._replace(claim, key, job, {'state': 'running', 'started_at': scheduler.utc_now()})
+        original_write(claim)
+        original_write(writes)
+
+    monkeypatch.setattr(scheduler, '_write', claim_first)
+    with pytest.raises(HTTPException) as conflict:
+        scheduler.edit_caption('threads', actor, article, key[1], post['scheduled_at'],
+                               post['caption_version'], 'This edit arrived too late.')
+    assert conflict.value.status_code == 409
+    assert not scheduler.preview('threads', actor, article)['editable']
+    assert scheduler._read((key[0], 'ARTICLE#' + article.id))['caption_version'] == post['caption_version']
+
+
+def test_dated_caption_requires_review_at_booking_and_edit(publishing):
+    actor, article, _ = publishing
+    enable(actor)
+    article.title = 'Interview practice for 2025'
+    draft = scheduler.preview('threads', actor, article)
+    assert '2025' in draft['freshness_warning']
+    slot = draft['scheduled_at']
+    with pytest.raises(HTTPException) as missing:
+        scheduler.book('threads', actor, article, slot, 'A retrospective.')
+    assert missing.value.status_code == 422 and 'freshness_warning' in missing.value.detail
+    post = scheduler.book('threads', actor, article, slot, 'A retrospective.', date_reviewed=True)
+    article.title = 'Interview practice'
+    args = ('threads', actor, article, post['job_id'], slot, post['caption_version'], 'What changed in 2025?')
+    with pytest.raises(HTTPException) as stale:
+        scheduler.edit_caption(*args)
+    assert stale.value.status_code == 422
+    scheduler.edit_caption(*args, date_reviewed=True)
+    assert '2025' in scheduler.preview('threads', actor, article)['freshness_warning']
+
+
+def test_pending_continuation_cannot_be_edited(publishing):
+    actor, article, clock = publishing
+    enable(actor)
+    post = reserve('threads', actor, article)
+    key = ('SOCIAL_SCHEDULE#threads', post['job_id'])
+    scheduler.project_social_service.publish.return_value = {'status': 'processing'}
+    clock[0] = post['scheduled_at']
+    scheduler.run_event({'provider': 'threads', 'job_id': key[1], 'revision': scheduler._read(key)['revision']})
+    assert not scheduler.preview('threads', actor, article)['editable']
+    with pytest.raises(HTTPException) as error:
+        scheduler.edit_caption('threads', actor, article, key[1], post['scheduled_at'],
+                               post['caption_version'], 'Do not modify a publication already underway.')
+    assert error.value.status_code == 409
 
 
 def test_large_queue_can_be_booked_and_reconciled_across_pages(publishing, monkeypatch):

@@ -59,6 +59,34 @@
         {% endcall %}
     {% endfor %}
     {% if project_providers and can_share %}
+        <dialog class="border rounded p-3 shadow {{ {"def": 11, "sm": 8, "lg": 5} | col_classes }}"
+                id="schedule-review" aria-labelledby="schedule-heading" aria-describedby="schedule-time">
+            <form novalidate>
+                <h2 class="h5 mb-1" id="schedule-heading"></h2>
+                <p class="small text-secondary mb-2" id="schedule-time"></p>
+                <p class="small fw-semibold mb-2">{{ article.title }}</p>
+                <label class="alert alert-warning small mb-2" data-schedule-warning hidden>
+                    <span></span>
+                    <span class="form-check mt-2 mb-0">
+                        <input class="form-check-input" type="checkbox" name="reviewed">
+                        I checked that this caption is accurate for the publication date.
+                    </span>
+                </label>
+                <label for="schedule-caption" class="form-label" data-caption-label>Caption</label>
+                <textarea class="form-control" id="schedule-caption" name="caption" rows="7"
+                          aria-describedby="schedule-hint schedule-count"></textarea>
+                <div class="d-flex justify-content-between gap-2 small text-secondary mt-1">
+                    <span id="schedule-hint"></span>
+                    <span class="text-nowrap" id="schedule-count"></span>
+                </div>
+                <div class="small text-break mt-2">{{ article_canonical_url }}</div>
+                <p class="small text-danger mt-2 mb-0" role="alert" data-schedule-error></p>
+                <div class="d-flex flex-wrap justify-content-end gap-2 mt-3">
+                    <button type="button" class="btn btn-light btn-sm" data-schedule-close>Close</button>
+                    <button type="submit" class="btn btn-dark btn-sm"></button>
+                </div>
+            </form>
+        </dialog>
         {% include "fragments/publishing-scheduler-script.html" %}
     {% endif %}
     {% include "fragments/article-publishing-script.html" %}

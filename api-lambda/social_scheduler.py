@@ -13,6 +13,7 @@ import facebook_service
 import project_social_service
 from app_config import config, get_publisher_enabled, is_prod
 from query_dtos import ArticleStatus, UserStatus
+from social_captions import caption_preview, freshness_warning, validate_caption
 from social_post_urls import confirmed_social_post_url
 from shared_utils import (
     DynamoDBTransactionError, NotAuthorizedError, ArticleNotFoundError,
@@ -206,16 +207,44 @@ def _schedule_context(provider, actor, article):
 
 
 def preview(provider, actor, article):
-    account, _ = _schedule_context(provider, actor, article)
+    account, session = _schedule_context(provider, actor, article)
     pointer = _read((_account(provider)[0], 'ARTICLE#' + article.id))
     if pointer:
         job = _read((_account(provider)[0], pointer['job_id']))
         if job:
-            return _job_status(provider, job, account)
-    return {'scheduled_at': _next_slot(account)}
+            result = _job_status(provider, job, account)
+            if job['session_hash'] != session:
+                result['editable'] = False
+            if result['editable']:
+                result.update(caption_preview(provider, article, result['scheduled_at']))
+                if 'caption' in pointer:
+                    result['caption'] = pointer['caption']
+                    result['freshness_warning'] = freshness_warning(article, result['scheduled_at'], pointer['caption'])
+                result['caption_version'] = pointer.get('caption_version', 'unreviewed')
+            return result
+    slot = _next_slot(account)
+    return {'scheduled_at': slot, **caption_preview(provider, article, slot)}
 
 
-def book(provider, actor, article, expected_slot):
+def _guard_destination(writes, provider, session, board):
+    _guard(writes, connection_key(provider), {'session_hash': session}, field='session_hash')
+    if provider == 'pinterest':
+        if not board:
+            raise HTTPException(409, 'Choose a public board')
+        guard = writes[-1]['ConditionCheck']
+        guard['ConditionExpression'] += ' AND board_id = :board'
+        guard['ExpressionAttributeValues'][':board'] = board
+
+
+def _review_caption(provider, article, slot, caption, date_reviewed):
+    caption = validate_caption(provider, article, caption)
+    warning = freshness_warning(article, slot, caption)
+    if warning and date_reviewed is not True:
+        raise HTTPException(422, {'freshness_warning': warning})
+    return caption
+
+
+def book(provider, actor, article, expected_slot, caption=None, *, date_reviewed=False):
     account, session = _schedule_context(provider, actor, article)
     partition = _account(provider)[0]
     pointer = (partition, 'ARTICLE#' + article.id)
@@ -225,18 +254,14 @@ def book(provider, actor, article, expected_slot):
     slot = _next_slot(account)
     if slot != expected_slot:
         raise HTTPException(409, 'The next available slot changed. Preview it again')
+    if caption is None:
+        caption = caption_preview(provider, article, slot)['caption']
+    caption = _review_caption(provider, article, slot, caption, date_reviewed)
     writes = []
     _replace(writes, _account(provider), account, {'next_slot': slot + int(account['hours']) * HOUR,
                                                   'pending': int(account.get('pending', 0)) + 1})
-    _guard(writes, connection_key(provider), {'session_hash': session}, field='session_hash')
-    board = None
-    if provider == 'pinterest':
-        board = _read(connection_key(provider)).get('board_id')
-        if not board:
-            raise HTTPException(409, 'Choose a public board')
-        guard = writes[-1]['ConditionCheck']
-        guard['ConditionExpression'] += ' AND board_id = :board'
-        guard['ExpressionAttributeValues'][':board'] = board
+    board = _read(connection_key(provider)).get('board_id') if provider == 'pinterest' else None
+    _guard_destination(writes, provider, session, board)
     project_social_service.add_active_guards(writes, actor.id)
     _guard(writes, (f'POST#{article.id}', 'META'), {'status': ArticleStatus.PUBLISHED}, field='status')
     job = _replace(writes, (partition, job_id), {}, {
@@ -244,14 +269,55 @@ def book(provider, actor, article, expected_slot):
         'reference': str(uuid4()), 'scheduled_at': slot, 'run_at': slot, 'state': 'scheduled',
         'account_generation': account['generation'],
     })
-    add_dynamodb_put_transact(writes, pointer, {'job_id': job_id}, new_pk_only=True)
+    version = uuid4().hex
+    add_dynamodb_put_transact(writes, pointer, {
+        'job_id': job_id, 'caption': caption, 'caption_version': version,
+    }, new_pk_only=True)
     _write(writes)
     armed = _arm_or_mark(provider, job_id, job)
     logger.info('Project publishing scheduled', extra={'context': {
         'provider': provider, 'article_id': article.id, 'job_id': job_id,
         'scheduled_at': slot, 'state': 'scheduled' if armed else 'setup_failed',
     }})
-    return {'job_id': job_id, 'scheduled_at': slot, 'state': 'scheduled' if armed else 'setup_failed'}
+    return {'job_id': job_id, 'scheduled_at': slot, 'state': 'scheduled' if armed else 'setup_failed',
+            'editable': armed, 'caption_version': version}
+
+
+def edit_caption(provider, actor, article, job_id, expected_slot, expected_version, caption, *, date_reviewed=False):
+    account, session = _schedule_context(provider, actor, article)
+    if not isinstance(job_id, str) or not JOB_ID.fullmatch(job_id):
+        raise HTTPException(404, 'Scheduled post not found')
+    partition = _account(provider)[0]
+    job = _read((partition, job_id))
+    if not job or job['article_id'] != article.id:
+        raise HTTPException(404, 'Scheduled post not found')
+    status = _job_status(provider, job, account)
+    if not status['editable'] or status['scheduled_at'] != expected_slot or job['session_hash'] != session:
+        raise HTTPException(409, 'This scheduled post changed or has already started')
+    if not isinstance(expected_version, str) or not expected_version:
+        raise HTTPException(422, 'Preview the scheduled caption before saving')
+    caption = _review_caption(provider, article, expected_slot, caption, date_reviewed)
+    # The trigger identifies the job by revision. Edit only its article pointer, and
+    # guard the job so a worker that has claimed it can never see a subsequent edit.
+    writes = []
+    _guard(writes, (partition, job_id), job)
+    _guard(writes, _account(provider), account, field='generation')
+    _guard_destination(writes, provider, session, job.get('board_id'))
+    project_social_service.add_active_guards(writes, actor.id, job['actor_id'])
+    _guard(writes, (f'POST#{article.id}', 'META'), {'status': ArticleStatus.PUBLISHED}, field='status')
+    version = uuid4().hex
+    add_dynamodb_update_transact(writes, (partition, 'ARTICLE#' + article.id), {
+        'caption': caption, 'caption_version': version,
+    }, add_updated_at=False)
+    update = writes[-1]['Update']
+    update['ExpressionAttributeValues'][':job'] = job_id
+    if expected_version == 'unreviewed':
+        update['ConditionExpression'] = 'job_id = :job AND attribute_not_exists(caption_version)'
+    else:
+        update['ConditionExpression'] = 'job_id = :job AND caption_version = :version'
+        update['ExpressionAttributeValues'][':version'] = expected_version
+    _write(writes)
+    return {**status, 'caption_version': version}
 
 
 def _board_issue(job, connection):
@@ -272,7 +338,9 @@ def _job_status(provider, job, account):
         state = 'unconfirmed'
     if state == 'scheduled' and int(job['run_at']) + 5 * MINUTE <= utc_now():
         state = 'overdue'
-    return {'job_id': job['sk'], 'state': state, 'scheduled_at': int(job['scheduled_at'])}
+    editable = (state == 'scheduled' and not job.get('continuation_pending')
+                and 'attempt_at' not in job and int(job['scheduled_at']) > utc_now())
+    return {'job_id': job['sk'], 'state': state, 'scheduled_at': int(job['scheduled_at']), 'editable': editable}
 
 
 def overview(actor, article=None):
@@ -454,12 +522,18 @@ def run_event(event):
         authorize_scheduler(actor, provider)
         article = get_article(job['article_id'])
         _require_published_article(article)
+        # Read the latest reviewed copy only after the atomic job claim.
+        pointer = _read((key[0], 'ARTICLE#' + job['article_id']))
+        if pointer.get('job_id') != job_id:
+            raise HTTPException(409, 'The scheduled reservation changed')
+        caption = pointer.get('caption')
         if provider == 'facebook-page':
             result = facebook_service.share_article(article, actor, None, job['reference'],
-                                                    expected_session=job['session_hash'])
+                                                    expected_session=job['session_hash'], caption=caption)
         else:
             result = project_social_service.publish(provider, article, actor, None, job['reference'],
-                                                    expected_session=job['session_hash'], expected_board=job.get('board_id'))
+                                                    expected_session=job['session_hash'], expected_board=job.get('board_id'),
+                                                    caption=caption)
     except (HTTPException, NotAuthorizedError, ArticleNotFoundError) as error:
         outcome = 'unconfirmed' if getattr(error, 'status_code', 0) >= 500 else 'failed'
         if provider == 'pinterest' and getattr(error, 'status_code', 0) == 409:
