@@ -1022,6 +1022,7 @@ def get_jinja2_env():
     jinja2_env.globals.update({provider + '_publisher_enabled': get_publisher_enabled(provider)
                               for provider in ('telegram', 'threads', 'linkedin', 'pinterest', 'facebook_page', 'instagram', 'x', 'tiktok')})
     jinja2_env.globals.update({
+        "current_year": lambda: datetime.now(timezone.utc).year,
         "static_url": jinja2_static_url,
         "image_sources": jinja2_image_sources,
         "render_article_content": jinja2_render_article_content,
